@@ -41,7 +41,7 @@ class Peer:
 
     def receive(self):
         size, = struct.unpack('!I', self.exact(4))
-        assert 0 < size <= 16384
+        assert 0 < size <= 65536
         return json.loads(self.exact(size))
 
     def until(self, kind):
@@ -135,17 +135,36 @@ def run():
             assert players[0] == dict(name='Loc', status='ready')
             # Invalid frame disconnects only the offender.
             bad = Peer(port); peers.append(bad)
-            bad.sock.sendall(struct.pack('!I', 16385))
+            bad.sock.sendall(struct.pack('!I', 65537))
             assert bad.sock.recv(1) == b''
             bad.close(); peers.remove(bad)
             a.send('PING'); a.until('PONG')
+            # Threefold repetition draw over real TCP.
+            c = Peer(port); peers.append(c)
+            c.send('HELLO', name='Khanh'); c.until('WELCOME')
+            a.send('CHALLENGE', target='Khanh'); a.until('CHALLENGE_SENT'); c.until('INVITE'); c.send('ACCEPT')
+            draw_room = a.until('STATE')['room_id']; c.until('STATE')
+            for peer, uci in [
+                (a, 'g1f3'), (c, 'g8f6'), (a, 'f3g1'), (c, 'f6g8'),
+                (a, 'g1f3'), (c, 'g8f6'), (a, 'f3g1'), (c, 'f6g8'),
+            ]:
+                peer.send('MOVE', room_id=draw_room, uci=uci)
+                a.until('STATE'); c.until('STATE')
+            draw_over = a.until('GAME_OVER')
+            assert draw_over['result'] == '1/2-1/2' and draw_over['reason'] == 'threefold_repetition'
+            c.until('GAME_OVER')
             with sqlite3.connect(database) as db:
                 games = db.execute('SELECT result,reason FROM games ORDER BY id').fetchall()
-                assert games == [('0-1', 'checkmate'), ('1-0', 'resign'), ('1-0', 'disconnect')], games
-                assert db.execute('SELECT uci FROM moves ORDER BY game_id,ply').fetchall() == [('f2f3',), ('e7e5',), ('g2g4',), ('d8h4',)]
+                assert games == [
+                    ('0-1', 'checkmate'),
+                    ('1-0', 'resign'),
+                    ('1-0', 'disconnect'),
+                    ('1/2-1/2', 'threefold_repetition'),
+                ], games
+                assert db.execute('SELECT uci FROM moves WHERE game_id=1 ORDER BY ply').fetchall() == [('f2f3',), ('e7e5',), ('g2g4',), ('d8h4',)]
                 assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
             db.close()
-            print('PASS TCP: split/coalesced frames, lobby, unique names, invitations, legal moves, turn/room errors, checkmate, resignation, disconnect, SQLite persistence')
+            print('PASS TCP: split/coalesced frames, lobby, unique names, invitations, legal moves, turn/room errors, checkmate, threefold draw, resignation, disconnect, SQLite persistence')
         except BaseException:
             log.flush(); log.seek(0); print(log.read())
             raise

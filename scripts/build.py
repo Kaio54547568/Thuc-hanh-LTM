@@ -17,7 +17,7 @@ os.environ['PATH'] = str(Path(CC).parent) + os.pathsep + os.environ.get('PATH', 
 PKG = shutil.which('pkg-config')
 FLAGS = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Wpedantic', '-Icommon', '-Iserver', '-Ivendor']
 COMMON = ['common/net.c', 'common/protocol.c', 'vendor/cJSON.c']
-NET = ['-lws2_32'] if os.name == 'nt' else []
+NET = ['-lws2_32', '-lm'] if os.name == 'nt' else ['-lm']
 
 
 def package(name, option):
@@ -45,10 +45,16 @@ def main():
     args = parser.parse_args()
     Path('build').mkdir(exist_ok=True)
     if args.target in ('core', 'all', 'test', 'integration'):
-        compile_target('chess-server', ['server/main.c', 'server/match.c', 'server/chess.c', 'server/storage.c'], ['sqlite3'])
-        compile_target('test-core', ['tests/test_core.c', 'server/chess.c', 'server/storage.c'], ['sqlite3'])
+        compile_target('chess-server', [
+            'server/main.c', 'server/match.c', 'server/chess.c', 'server/storage.c', 'server/log.c',
+            'server/auth.c', 'server/udp.c', 'server/tournament.c', 'server/ai.c', 'server/rating.c', 'server/matchmake.c'
+        ], ['sqlite3'])
+        compile_target('test-core', ['tests/test_core.c', 'server/chess.c', 'server/storage.c', 'server/ai.c', 'server/rating.c'], ['sqlite3'])
     if args.target in ('gui', 'all'):
-        compile_target('chess-client', ['client/main.c'], ['gtk4'])
+        compile_target('chess-client', [
+            'client/main.c', 'client/net_worker.c', 'client/ui_board.c',
+            'client/ui_lobby.c', 'client/ui_replay.c', 'client/ui_tournament.c'
+        ], ['gtk4'])
     if args.target == 'test':
         subprocess.run([str(ROOT / 'build' / ('test-core' + EXE))], check=True)
     if args.target == 'integration':

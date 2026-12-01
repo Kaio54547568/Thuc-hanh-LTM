@@ -1,0 +1,26 @@
+/*
+ * rating.c - Cai dat cong thuc tinh diem Elo chuan (Viet phu trach)
+ */
+
+#include "rating.h"
+#include <math.h>
+
+double rating_expected_score(int elo_a, int elo_b) {
+    return 1.0 / (1.0 + pow(10.0, (double)(elo_b - elo_a) / 400.0));
+}
+
+void rating_calc_elo(int elo_white, int elo_black, double white_score, int k_factor,
+                     int *new_white, int *new_black) {
+    int k = (k_factor > 0) ? k_factor : 32;
+    double exp_w = rating_expected_score(elo_white, elo_black);
+    double exp_b = 1.0 - exp_w;
+
+    int next_w = (int)llround((double)elo_white + (double)k * (white_score - exp_w));
+    int next_b = (int)llround((double)elo_black + (double)k * ((1.0 - white_score) - exp_b));
+
+    if (next_w < ELO_FLOOR) next_w = ELO_FLOOR;
+    if (next_b < ELO_FLOOR) next_b = ELO_FLOOR;
+
+    if (new_white) *new_white = next_w;
+    if (new_black) *new_black = next_b;
+}

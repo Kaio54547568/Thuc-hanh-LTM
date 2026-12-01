@@ -47,14 +47,15 @@ vì sao nhập thành/bắt tốt qua đường nên cập nhật toàn bàn; c�
 **Tiếp theo:** UI08 hiển thị Elo; LG07/SV11/UI09 tạm dừng, tiếp tục, mời hòa, đấu lại theo trạng thái server;
 hoàn thiện CSS, xử lý lỗi kết nối, phối hợp UI12. LG12 để sau các mục bắt buộc.
 
-## Quy tắc phối hợp
+## Quy tắc phối hợp & sở hữu file độc lập
 
-- `docs/GIAO_THUC.md` là hợp đồng chung. Thay thông điệp phải cập nhật tài liệu và test cùng lúc.
+- `docs/GIAO_THUC.md` (v1.0) là hợp đồng chung. Thay thông điệp phải cập nhật tài liệu và test cùng lúc.
 - `server/app.h` là cấu trúc tích hợp chung; không tự đổi mà không trao đổi với hai người còn lại.
-- Việt sở hữu trạng thái cờ; Lộc chỉ gọi hàm luật và phát kết quả; Khánh sở hữu kết nối.
-- Khánh phụ trách chính `server/main.c`, Việt phụ trách `chess.*` và `storage.*`, Lộc phụ trách `client/main.c` và `server/match.c`.
-- Trước khi ghép code: chạy core test và integration test. Thay GUI phải chạy hai cửa sổ trên Ubuntu.
-- Mỗi người tạo nhánh theo tính năng khi đưa dự án lên GitHub; không chia ba bản code rời rồi ghép cuối kỳ.
+- **Khánh** phụ trách: `common/net.*`, `server/log.*`, `server/auth.*`, `server/udp.*`, `server/tournament.*`, `server/main.c`, `tests/stress_test.py`.
+- **Việt** phụ trách: `common/protocol.*`, `server/chess.*`, `server/storage.*`, `server/ai.*`, `server/rating.*`, `server/matchmake.*`, `server/match.c`.
+- **Lộc** phụ trách: toàn bộ thư mục `client/` (`client/app.h`, `client/net_worker.c`, `client/ui_board.c`, `client/ui_lobby.c`, `client/ui_replay.c`, `client/ui_tournament.c`, `client/main.c`).
+- Trước khi ghép code: chạy `make test`, `make integration` và `make gui-test`.
+- Mỗi người tạo nhánh theo tính năng trên GitHub; không chia ba bản code rời rồi ghép cuối kỳ.
 
 ## Mốc kế tiếp đề xuất
 
