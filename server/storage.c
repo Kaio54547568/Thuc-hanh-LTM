@@ -428,6 +428,26 @@ int storage_leaderboard(Storage *s, StorageUser *out, int max_count) {
     return n;
 }
 
+/* Doc 15 cot chuan cua bang games vao cau truc StorageGame. */
+static void read_game_row(sqlite3_stmt *q, StorageGame *out) {
+    memset(out, 0, sizeof(*out));
+    out->id = sqlite3_column_int(q, 0);
+    copy_col_text(q, 1, out->white, sizeof(out->white));
+    copy_col_text(q, 2, out->black, sizeof(out->black));
+    copy_col_text(q, 3, out->mode, sizeof(out->mode));
+    copy_col_text(q, 4, out->time_control, sizeof(out->time_control));
+    copy_col_text(q, 5, out->initial_fen, sizeof(out->initial_fen));
+    copy_col_text(q, 6, out->current_fen, sizeof(out->current_fen));
+    copy_col_text(q, 7, out->result, sizeof(out->result));
+    copy_col_text(q, 8, out->reason, sizeof(out->reason));
+    out->white_elo_before = sqlite3_column_int(q, 9);
+    out->white_elo_after = sqlite3_column_int(q, 10);
+    out->black_elo_before = sqlite3_column_int(q, 11);
+    out->black_elo_after = sqlite3_column_int(q, 12);
+    copy_col_text(q, 13, out->started_at, sizeof(out->started_at));
+    copy_col_text(q, 14, out->ended_at, sizeof(out->ended_at));
+}
+
 int storage_user_games(Storage *s, const char *username, StorageGame *out, int max_count) {
     if (!s || !s->db || !username || !out || max_count <= 0) return -1;
 
@@ -445,22 +465,7 @@ int storage_user_games(Storage *s, const char *username, StorageGame *out, int m
 
     int n = 0;
     while (n < max_count && sqlite3_step(q) == SQLITE_ROW) {
-        memset(&out[n], 0, sizeof(out[n]));
-        out[n].id = sqlite3_column_int(q, 0);
-        copy_col_text(q, 1, out[n].white, sizeof(out[n].white));
-        copy_col_text(q, 2, out[n].black, sizeof(out[n].black));
-        copy_col_text(q, 3, out[n].mode, sizeof(out[n].mode));
-        copy_col_text(q, 4, out[n].time_control, sizeof(out[n].time_control));
-        copy_col_text(q, 5, out[n].initial_fen, sizeof(out[n].initial_fen));
-        copy_col_text(q, 6, out[n].current_fen, sizeof(out[n].current_fen));
-        copy_col_text(q, 7, out[n].result, sizeof(out[n].result));
-        copy_col_text(q, 8, out[n].reason, sizeof(out[n].reason));
-        out[n].white_elo_before = sqlite3_column_int(q, 9);
-        out[n].white_elo_after = sqlite3_column_int(q, 10);
-        out[n].black_elo_before = sqlite3_column_int(q, 11);
-        out[n].black_elo_after = sqlite3_column_int(q, 12);
-        copy_col_text(q, 13, out[n].started_at, sizeof(out[n].started_at));
-        copy_col_text(q, 14, out[n].ended_at, sizeof(out[n].ended_at));
+        read_game_row(q, &out[n]);
         n++;
     }
     sqlite3_finalize(q);
@@ -492,4 +497,39 @@ int storage_game_moves(Storage *s, int game_id, StorageMove *out, int max_count)
     }
     sqlite3_finalize(q);
     return n;
+}
+
+int storage_get_game(Storage *s, int game_id, StorageGame *out) {
+    if (!s || !s->db || game_id <= 0 || !out) return 0;
+
+    sqlite3_stmt *q = NULL;
+    const char *sql =
+        "SELECT id, white, black, mode, time_control, initial_fen, current_fen, "
+        "result, reason, white_elo_before, white_elo_after, black_elo_before, "
+        "black_elo_after, started_at, COALESCE(ended_at, '') "
+        "FROM games WHERE id=?";
+    if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) != SQLITE_OK) return 0;
+
+    sqlite3_bind_int(q, 1, game_id);
+    int found = 0;
+    if (sqlite3_step(q) == SQLITE_ROW) {
+        read_game_row(q, out);
+        found = 1;
+    }
+    sqlite3_finalize(q);
+    return found;
+}
+
+int storage_set_pgn(Storage *s, int game_id, const char *pgn) {
+    if (!s || !s->db || game_id <= 0 || !pgn) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    if (sqlite3_prepare_v2(s->db, "UPDATE games SET pgn=? WHERE id=?", -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, pgn, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(q, 2, game_id);
+        ok = (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) == 1);
+    }
+    sqlite3_finalize(q);
+    return ok;
 }

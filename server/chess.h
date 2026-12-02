@@ -68,6 +68,15 @@ int chess_has_moves(const Chess *g);
 int chess_legal_moves(const Chess *g, char out[][6], int max_moves);
 
 /**
+ * @brief Chuyen mot nuoc di UCI hop le thanh ky hieu dai so chuan SAN (vd "Nf3", "O-O", "exd6", "e8=Q#").
+ * @param before Trang thai ban co truoc khi di nuoc nay.
+ * @param uci Chuoi nuoc di UCI can chuyen.
+ * @param out Bo dem nhan chuoi SAN (it nhat 16 byte).
+ * @return 1 neu nuoc di hop le va sinh SAN thanh cong, 0 neu nuoc di bat hop le.
+ */
+int chess_move_san(const Chess *before, const char *uci, char out[16]);
+
+/**
  * @brief Xuat trang thai ban co day du ra chuoi FEN (6 truong).
  * @param g Trang thai ban co.
  * @param out Bo dem ket qua co kich thuoc it nhat 128 byte.

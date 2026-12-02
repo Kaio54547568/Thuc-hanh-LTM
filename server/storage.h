@@ -166,4 +166,18 @@ int storage_user_games(Storage *s, const char *username, StorageGame *out, int m
  */
 int storage_game_moves(Storage *s, int game_id, StorageMove *out, int max_count);
 
+/**
+ * @brief Lay thong tin chi tiet mot van dau theo game_id.
+ * @param game_id ID van dau can truy van.
+ * @param out Cau truc StorageGame nhan ket qua.
+ * @return 1 neu tim thay, 0 neu khong ton tai hoac loi DB.
+ */
+int storage_get_game(Storage *s, int game_id, StorageGame *out);
+
+/**
+ * @brief Luu chuoi bien ban PGN da sinh vao dong van dau tuong ung trong bang games.
+ * @return 1 neu cap nhat thanh cong, 0 neu loi DB.
+ */
+int storage_set_pgn(Storage *s, int game_id, const char *pgn);
+
 #endif

@@ -153,6 +153,63 @@ def run():
             draw_over = a.until('GAME_OVER')
             assert draw_over['result'] == '1/2-1/2' and draw_over['reason'] == 'threefold_repetition'
             c.until('GAME_OVER')
+            # Rematch (color swap), LEGAL_MOVES, idempotent MOVE, pause/resume, chat, draw offer/accept, EXPORT_PGN.
+            a.send('REMATCH_REQ', room_id=draw_room)
+            assert c.until('REMATCH_OFFERED')['from'] == 'Loc'
+            a.until('OK')
+            c.send('REMATCH_RES', room_id=draw_room, accept=True)
+            c.until('OK')
+            rematch_a = a.until('STATE')
+            rematch_c = c.until('STATE')
+            assert rematch_a['white'] == 'Khanh' and rematch_c['black'] == 'Loc'
+            r_room = rematch_a['room_id']
+            c.send('LEGAL_MOVES', room_id=r_room)
+            legal_resp = c.until('LEGAL_MOVES_LIST')
+            assert len(legal_resp['moves']) == 20 and 'e2e4' in legal_resp['moves']
+            # Idempotency: re-sending exact same MOVE request_id returns OK without re-applying.
+            dup_id = c.send('MOVE', room_id=r_room, uci='e2e4')
+            assert a.until('STATE')['last_move'] == 'e2e4'
+            assert c.until('STATE')['last_move'] == 'e2e4'
+            c.sock.sendall(encode(dict(type='MOVE', request_id=dup_id, room_id=r_room, uci='e2e4')))
+            assert c.until('OK')['request_id'] == dup_id
+            # Pause / Resume blocks moves while paused.
+            a.send('PAUSE_REQ', room_id=r_room)
+            assert c.until('PAUSE_OFFERED')['from'] == 'Loc'
+            a.until('OK')
+            c.send('PAUSE_RES', room_id=r_room, accept=True)
+            c.until('OK')
+            assert a.until('STATE')['paused'] is True
+            assert c.until('STATE')['paused'] is True
+            a.send('MOVE', room_id=r_room, uci='e7e5')
+            assert a.until('ERROR')['code'] == 'GAME_PAUSED'
+            a.send('RESUME_GAME', room_id=r_room)
+            a.until('OK')
+            assert a.until('STATE')['paused'] is False
+            assert c.until('STATE')['paused'] is False
+            # Match chat.
+            a.send('CHAT', room_id=r_room, channel='match', text='glhf')
+            assert c.until('CHAT_MSG')['text'] == 'glhf'
+            assert a.until('CHAT_MSG')['from'] == 'Loc'
+            a.until('OK')
+            # Draw offer decline then accept.
+            a.send('DRAW_OFFER', room_id=r_room)
+            assert c.until('DRAW_OFFERED')['from'] == 'black'
+            a.until('OK')
+            c.send('DRAW_DECLINE', room_id=r_room)
+            assert a.until('DRAW_DECLINED')['room_id'] == r_room
+            c.until('OK')
+            c.send('DRAW_OFFER', room_id=r_room)
+            assert a.until('DRAW_OFFERED')['from'] == 'white'
+            c.until('OK')
+            a.send('DRAW_ACCEPT', room_id=r_room)
+            a.until('OK')
+            agreed = a.until('GAME_OVER')
+            assert agreed['result'] == '1/2-1/2' and agreed['reason'] == 'draw_agreed'
+            c.until('GAME_OVER')
+            # Export PGN for Fool's mate (game 1).
+            a.send('EXPORT_PGN', game_id=1)
+            pgn_resp = a.until('PGN_DATA')
+            assert '1. f3 e5 2. g4 Qh4# 0-1' in pgn_resp['pgn'], pgn_resp['pgn']
             with sqlite3.connect(database) as db:
                 games = db.execute('SELECT result,reason FROM games ORDER BY id').fetchall()
                 assert games == [
@@ -160,11 +217,14 @@ def run():
                     ('1-0', 'resign'),
                     ('1-0', 'disconnect'),
                     ('1/2-1/2', 'threefold_repetition'),
+                    ('1/2-1/2', 'draw_agreed'),
                 ], games
-                assert db.execute('SELECT uci FROM moves WHERE game_id=1 ORDER BY ply').fetchall() == [('f2f3',), ('e7e5',), ('g2g4',), ('d8h4',)]
+                assert db.execute('SELECT uci,san FROM moves WHERE game_id=1 ORDER BY ply').fetchall() == [
+                    ('f2f3', 'f3'), ('e7e5', 'e5'), ('g2g4', 'g4'), ('d8h4', 'Qh4#')
+                ]
                 assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
             db.close()
-            print('PASS TCP: split/coalesced frames, lobby, unique names, invitations, legal moves, turn/room errors, checkmate, threefold draw, resignation, disconnect, SQLite persistence')
+            print('PASS TCP: frames, lobby, invites, moves/SAN, idempotency, pause/draw/rematch/chat, PGN, SQLite')
         except BaseException:
             log.flush(); log.seek(0); print(log.read())
             raise

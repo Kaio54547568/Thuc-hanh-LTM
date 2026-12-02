@@ -200,6 +200,26 @@ static void test_rules_and_draws(void) {
     CHECK(chess_is_insufficient_material(&custom)); /* f6 va f2 cung mau o trang */
     CHECK(chess_from_fen(&custom, "4k3/8/4b3/8/8/8/5B2/4K3 w - - 0 1", err, sizeof(err)));
     CHECK(!chess_is_insufficient_material(&custom)); /* e6 va f2 khac mau o */
+
+    /* Kiem tra sinh SAN: nhap thanh, bat tot qua duong, phong cap, trung ten quan, chieu het */
+    char san[16];
+    chess_init(&g);
+    CHECK(chess_move_san(&g, "g1f3", san) && !strcmp(san, "Nf3"));
+    CHECK(chess_move_san(&g, "f2f3", san) && !strcmp(san, "f3") && move(&g, "f2f3"));
+    CHECK(chess_move_san(&g, "e7e5", san) && !strcmp(san, "e5") && move(&g, "e7e5"));
+    CHECK(chess_move_san(&g, "g2g4", san) && !strcmp(san, "g4") && move(&g, "g2g4"));
+    CHECK(chess_move_san(&g, "d8h4", san) && !strcmp(san, "Qh4#"));
+
+    CHECK(chess_from_fen(&custom, "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", err, sizeof(err)));
+    CHECK(chess_move_san(&custom, "e1g1", san) && !strcmp(san, "O-O"));
+    CHECK(chess_move_san(&custom, "e1c1", san) && !strcmp(san, "O-O-O"));
+
+    CHECK(chess_from_fen(&custom, "4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1", err, sizeof(err)));
+    CHECK(chess_move_san(&custom, "b1d2", san) && !strcmp(san, "Nbd2"));
+    CHECK(chess_from_fen(&custom, "4k3/8/8/8/8/R7/8/R3K3 w - - 0 1", err, sizeof(err)));
+    CHECK(chess_move_san(&custom, "a1a2", san) && !strcmp(san, "R1a2"));
+    CHECK(chess_from_fen(&custom, "4k3/P7/8/8/8/8/8/4K3 w - - 0 1", err, sizeof(err)));
+    CHECK(chess_move_san(&custom, "a7a8q", san) && !strcmp(san, "a8=Q+"));
 }
 
 static void test_framing_and_udp(void) {
@@ -329,6 +349,10 @@ static void test_storage(void) {
     StorageMove replay[8];
     CHECK(storage_game_moves(&s, id, replay, 8) == 2);
     CHECK(!strcmp(replay[0].uci, "e2e4") && !strcmp(replay[1].uci, "e7e5"));
+
+    StorageGame one;
+    CHECK(storage_get_game(&s, id, &one) && one.id == id && !strcmp(one.white, "Viet"));
+    CHECK(storage_set_pgn(&s, id, "1. e4 e5 1-0"));
 
     storage_close(&s);
 }

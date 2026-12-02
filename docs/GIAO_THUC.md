@@ -177,8 +177,11 @@ Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tour
 * `result`: `"1-0"`, `"0-1"`, `"1/2-1/2"`, `"aborted"`.
 * `reason`: `"checkmate"`, `"stalemate"`, `"insufficient_material"`, `"fifty_move"`, `"threefold_repetition"`, `"resign"`, `"timeout"`, `"draw_agreed"`, `"disconnect"`, `"server_shutdown"`.
 
-### 4.2. Điều khiển ván (Mời hòa, Tạm dừng, Đấu lại)
+### 4.2. Điều khiển ván & Nước đi hợp lệ
 ```json
+{"type":"LEGAL_MOVES","request_id":"lm1","room_id":1}
+// Phản hồi: {"type":"LEGAL_MOVES_LIST","request_id":"lm1","room_id":1,"moves":["e2e4","g1f3",...]}
+
 {"type":"DRAW_OFFER","request_id":"d1","room_id":1}
 {"type":"DRAW_ACCEPT","request_id":"d2","room_id":1}
 {"type":"DRAW_DECLINE","request_id":"d3","room_id":1}
@@ -188,7 +191,7 @@ Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tour
 {"type":"REMATCH_REQ","request_id":"rm1","room_id":1}
 {"type":"REMATCH_RES","request_id":"rm2","room_id":1,"accept":true}
 ```
-Server phát sự kiện thông báo tương ứng (`DRAW_OFFERED`, `PAUSE_OFFERED`, `REMATCH_OFFERED`, hoặc `STATE`/`GAME_OVER` mới).
+Server phát sự kiện thông báo tương ứng (`DRAW_OFFERED`, `DRAW_DECLINED`, `PAUSE_OFFERED`, `PAUSE_DECLINED`, `REMATCH_OFFERED`, `REMATCH_CLOSED`, hoặc `STATE`/`GAME_OVER` mới).
 
 ---
 

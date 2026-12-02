@@ -99,6 +99,10 @@ static void disconnect_client(int i) {
 
     clear_invites(i, "disconnect");
     matchmake_remove_client(i);
+    for (int k = 0; k < MAX_CLIENTS; k++) {
+        if (clients[k].last_opponent == i) clients[k].last_opponent = -1;
+        if (clients[k].rematch_from == i) clients[k].rematch_from = -1;
+    }
     log_write(LOG_NET, "Disconnected slot=%d name=%s", i,
               clients[i].name[0] ? clients[i].name : "<guest>");
 
@@ -107,6 +111,8 @@ static void disconnect_client(int i) {
     clients[i].fd = NET_INVALID;
     clients[i].room = -1;
     clients[i].invite = -1;
+    clients[i].last_opponent = -1;
+    clients[i].rematch_from = -1;
     lobby();
 }
 
@@ -167,6 +173,8 @@ static void handle_request(int i, cJSON *req) {
             }
         }
         snprintf(c->name, sizeof(c->name), "%s", name);
+        c->user_id = 0;
+        c->elo = 1200;
         log_write(LOG_INFO, "Client slot=%d joined as '%s'", i, c->name);
         reply(i, "WELCOME", req, NULL);
         lobby();
@@ -243,42 +251,17 @@ static void handle_request(int i, cJSON *req) {
             return;
         }
 
-        int r = -1;
-        for (int k = 0; k < MAX_ROOMS; k++) {
-            if (!rooms[k].active) {
-                r = k;
-                break;
-            }
-        }
-        if (r < 0) {
+        int r = match_create_room(other, i, "pvp", "untimed", NULL);
+        if (r == -1) {
             error(i, "SERVER_FULL", req);
             return;
         }
-
-        Room room;
-        memset(&room, 0, sizeof(room));
-        room.players[0] = other; /* Nguoi gui loi moi cam quan Trang */
-        room.players[1] = i;     /* Nguoi nhan loi moi cam quan Den */
-        chess_init(&room.chess);
-        chess_position_key(&room.chess, room.pos_history[0]);
-        room.pos_count = 1;
-
-        char fen[128];
-        chess_fen(&room.chess, fen);
-        room.game = storage_start(&db, clients[other].name, c->name, fen);
-        if (room.game == 0) {
+        if (r < 0) {
             error(i, "STORAGE_ERROR", req);
             return;
         }
 
-        room.active = 1;
-        rooms[r] = room;
         c->invite = -1;
-        c->room = r;
-        clients[other].room = r;
-
-        log_write(LOG_INFO, "Match started room=%d game=%d (%s vs %s)",
-                  r, room.game, clients[other].name, c->name);
         reply(i, "OK", req, NULL);
         state(r, "", id);
         lobby();
@@ -346,6 +329,8 @@ int main(int argc, char **argv) {
         clients[i].fd = NET_INVALID;
         clients[i].room = -1;
         clients[i].invite = -1;
+        clients[i].last_opponent = -1;
+        clients[i].rematch_from = -1;
     }
     signal(SIGINT, stop_server);
     signal(SIGTERM, stop_server);

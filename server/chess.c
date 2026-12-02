@@ -429,3 +429,91 @@ int chess_is_insufficient_material(const Chess *g) {
     if (knights == 0 && white_bishops == 1 && black_bishops == 1) return 1; /* K+B vs K+B cung mau o */
     return 0;
 }
+
+int chess_move_san(const Chess *before, const char *uci, char out[16]) {
+    if (!before || !uci || !out) return 0;
+
+    Chess after = *before;
+    if (!chess_move(&after, uci, NULL, 0)) return 0;
+
+    int from = chess_square(uci);
+    int to = chess_square(uci + 2);
+    char piece = before->board[from];
+    char kind = (char)tolower((unsigned char)piece);
+    char promo = uci[4];
+
+    /* Xac dinh hau to chieu ('+') hoac chieu het ('#') sau nuoc di. */
+    char check_suffix = '\0';
+    if (chess_in_check(&after, after.turn)) {
+        check_suffix = chess_has_moves(&after) ? '+' : '#';
+    }
+
+    char *w = out;
+    int capture = (before->board[to] != '.') ||
+                  (kind == 'p' && to == before->ep && abs(to % 8 - from % 8) == 1);
+
+    /* Buoc 1: Truong hop nhap thanh gan/xa. */
+    if (kind == 'k' && abs(to % 8 - from % 8) == 2) {
+        if (to % 8 > from % 8) {
+            memcpy(w, "O-O", 3);
+            w += 3;
+        } else {
+            memcpy(w, "O-O-O", 5);
+            w += 5;
+        }
+        if (check_suffix) *w++ = check_suffix;
+        *w = '\0';
+        return 1;
+    }
+
+    /* Buoc 2: Nuoc di cua Tot (an quan ghi cot xuat phat, phong cap ghi '=Q/R/B/N'). */
+    if (kind == 'p') {
+        if (capture) {
+            *w++ = (char)('a' + from % 8);
+            *w++ = 'x';
+        }
+        *w++ = uci[2];
+        *w++ = uci[3];
+        if (promo) {
+            *w++ = '=';
+            *w++ = (char)toupper((unsigned char)promo);
+        }
+        if (check_suffix) *w++ = check_suffix;
+        *w = '\0';
+        return 1;
+    }
+
+    /* Buoc 3: Nuoc di cua quan N/B/R/Q/K va xu ly trung ten quan cung den o dich. */
+    *w++ = (char)toupper((unsigned char)kind);
+    if (kind != 'k') {
+        char legal[256][6];
+        int count = chess_legal_moves(before, legal, 256);
+        int ambig = 0, same_file = 0, same_rank = 0;
+
+        for (int i = 0; i < count; i++) {
+            int other_from = chess_square(legal[i]);
+            int other_to = chess_square(legal[i] + 2);
+            if (other_from == from || other_to != to) continue;
+            if (before->board[other_from] != piece) continue;
+            ambig = 1;
+            if (other_from % 8 == from % 8) same_file = 1;
+            if (other_from / 8 == from / 8) same_rank = 1;
+        }
+
+        if (ambig) {
+            if (!same_file) *w++ = uci[0];
+            else if (!same_rank) *w++ = uci[1];
+            else {
+                *w++ = uci[0];
+                *w++ = uci[1];
+            }
+        }
+    }
+
+    if (capture) *w++ = 'x';
+    *w++ = uci[2];
+    *w++ = uci[3];
+    if (check_suffix) *w++ = check_suffix;
+    *w = '\0';
+    return 1;
+}
