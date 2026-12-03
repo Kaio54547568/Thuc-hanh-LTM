@@ -210,6 +210,41 @@ def run():
             a.send('EXPORT_PGN', game_id=1)
             pgn_resp = a.until('PGN_DATA')
             assert '1. f3 e5 2. g4 Qh4# 0-1' in pgn_resp['pgn'], pgn_resp['pgn']
+            # Reject invalid time_control and invalid FEN in CHALLENGE.
+            a.send('CHALLENGE', target='Khanh', time_control='bad_tc')
+            assert a.until('ERROR')['code'] == 'BAD_TIME_CONTROL'
+            a.send('CHALLENGE', target='Khanh', time_control='untimed', fen='not-a-fen')
+            assert a.until('ERROR')['code'] == 'INVALID_FEN'
+            # Custom FEN challenge (mate in 1: e1e8#).
+            custom_fen = '6k1/5ppp/8/8/8/8/8/4R1K1 w - - 12 30'
+            a.send('CHALLENGE', target='Khanh', time_control='untimed', fen=custom_fen)
+            a.until('CHALLENGE_SENT')
+            assert c.until('INVITE')['fen'] == custom_fen
+            c.send('ACCEPT')
+            cs_a = a.until('STATE')
+            cs_c = c.until('STATE')
+            assert cs_a['mode'] == 'custom' and cs_a['fen'] == custom_fen, cs_a
+            assert cs_c['mode'] == 'custom'
+            white_p = a if cs_a['white'] == 'Loc' else c
+            black_p = c if white_p is a else a
+            white_p.send('MOVE', room_id=cs_a['room_id'], uci='e1e8')
+            assert white_p.until('GAME_OVER')['reason'] == 'checkmate'
+            assert black_p.until('GAME_OVER')['result'] == '1-0'
+            # Server-side chess clock timeout using sec:1+0.
+            c.send('CHALLENGE', target='Loc', time_control='sec:1+0')
+            c.until('CHALLENGE_SENT')
+            assert a.until('INVITE')['time_control'] == 'sec:1+0'
+            a.send('ACCEPT')
+            ts_a = a.until('STATE')
+            ts_c = c.until('STATE')
+            assert ts_a['time_control'] == 'sec:1+0'
+            assert ts_a['white_time_ms'] == 1000 and ts_a['black_time_ms'] == 1000, ts_a
+            assert ts_c['white_time_ms'] == 1000
+            time.sleep(1.25)
+            to_a = a.until('GAME_OVER')
+            to_c = c.until('GAME_OVER')
+            assert to_a['result'] == '0-1' and to_a['reason'] == 'timeout', to_a
+            assert to_c['reason'] == 'timeout', to_c
             with sqlite3.connect(database) as db:
                 games = db.execute('SELECT result,reason FROM games ORDER BY id').fetchall()
                 assert games == [
@@ -218,7 +253,11 @@ def run():
                     ('1-0', 'disconnect'),
                     ('1/2-1/2', 'threefold_repetition'),
                     ('1/2-1/2', 'draw_agreed'),
+                    ('1-0', 'checkmate'),
+                    ('0-1', 'timeout'),
                 ], games
+                assert db.execute('SELECT mode,time_control FROM games WHERE id=6').fetchone() == ('custom', 'untimed')
+                assert db.execute('SELECT mode,time_control FROM games WHERE id=7').fetchone() == ('pvp', 'sec:1+0')
                 assert db.execute('SELECT uci,san FROM moves WHERE game_id=1 ORDER BY ply').fetchall() == [
                     ('f2f3', 'f3'), ('e7e5', 'e5'), ('g2g4', 'g4'), ('d8h4', 'Qh4#')
                 ]

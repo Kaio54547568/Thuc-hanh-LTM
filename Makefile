@@ -5,7 +5,7 @@ CPPFLAGS += -Icommon -Iserver -Ivendor
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Wpedantic
 COMMON = common/net.c common/protocol.c vendor/cJSON.c
 SERVER_SRCS = server/main.c server/match.c server/chess.c server/storage.c server/log.c \
-              server/auth.c server/udp.c server/tournament.c server/ai.c server/rating.c server/matchmake.c
+              server/auth.c server/udp.c server/tournament.c server/ai.c server/rating.c server/matchmake.c server/clock.c
 CLIENT_PARTS = client/net_worker.c client/ui_board.c client/ui_lobby.c client/ui_replay.c client/ui_tournament.c
 ifeq ($(OS),Windows_NT)
 EXE = .exe
@@ -33,8 +33,8 @@ build/chess-server$(EXE): $(SERVER_SRCS) $(COMMON) common/*.h server/*.h vendor/
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) $(SERVER_SRCS) $(COMMON) -o $@ $(SQL_LIBS) $(NETLIB) -lm
 build/chess-client$(EXE): client/main.c $(CLIENT_PARTS) $(COMMON) common/*.h client/*.h vendor/cJSON.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_FLAGS) client/main.c $(CLIENT_PARTS) $(COMMON) -o $@ $(GTK_LIBS) $(NETLIB)
-build/test-core$(EXE): tests/test_core.c server/chess.c server/storage.c server/ai.c server/rating.c $(COMMON) common/*.h server/*.h vendor/cJSON.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) tests/test_core.c server/chess.c server/storage.c server/ai.c server/rating.c $(COMMON) -o $@ $(SQL_LIBS) $(NETLIB) -lm
+build/test-core$(EXE): tests/test_core.c server/chess.c server/storage.c server/ai.c server/rating.c server/clock.c $(COMMON) common/*.h server/*.h vendor/cJSON.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) tests/test_core.c server/chess.c server/storage.c server/ai.c server/rating.c server/clock.c $(COMMON) -o $@ $(SQL_LIBS) $(NETLIB) -lm
 test: core
 	./build/test-core$(EXE)
 integration: core

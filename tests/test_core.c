@@ -7,6 +7,7 @@
 #include "storage.h"
 #include "ai.h"
 #include "rating.h"
+#include "clock.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -374,11 +375,38 @@ static void test_ai_and_rating(void) {
     CHECK(!strcmp(uci, "d2d5") && eval_cp > 500);
 }
 
+static void test_clock(void) {
+    int timed = -1;
+    int64_t base_ms = -1, inc_ms = -1;
+
+    CHECK(clock_now_ms() > 0);
+    CHECK(clock_parse_control("untimed", &timed, &base_ms, &inc_ms) == 1);
+    CHECK(timed == 0 && base_ms == 0 && inc_ms == 0);
+
+    CHECK(clock_parse_control("", &timed, &base_ms, &inc_ms) == 1);
+    CHECK(timed == 0);
+
+    CHECK(clock_parse_control("3+2", &timed, &base_ms, &inc_ms) == 1);
+    CHECK(timed == 1 && base_ms == 180000 && inc_ms == 2000);
+
+    CHECK(clock_parse_control("10", &timed, &base_ms, &inc_ms) == 1);
+    CHECK(timed == 1 && base_ms == 600000 && inc_ms == 0);
+
+    CHECK(clock_parse_control("sec:2+1", &timed, &base_ms, &inc_ms) == 1);
+    CHECK(timed == 1 && base_ms == 2000 && inc_ms == 1000);
+
+    CHECK(clock_parse_control("0+0", &timed, &base_ms, &inc_ms) == 0);
+    CHECK(clock_parse_control("abc", &timed, &base_ms, &inc_ms) == 0);
+    CHECK(clock_parse_control("sec:0+1", &timed, &base_ms, &inc_ms) == 0);
+    CHECK(clock_parse_control("3+2x", &timed, &base_ms, &inc_ms) == 0);
+}
+
 int main(void) {
     test_rules_and_draws();
     test_framing_and_udp();
     test_storage();
     test_ai_and_rating();
-    printf("PASS %d checks (rules + draws + FEN + perft + UDP/DNS + framing + SQLite + AI/Elo)\n", checks);
+    test_clock();
+    printf("PASS %d checks (rules + draws + FEN + perft + UDP/DNS + framing + SQLite + AI/Elo + clock)\n", checks);
     return 0;
 }

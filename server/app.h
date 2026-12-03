@@ -13,6 +13,7 @@
 #include "storage.h"
 #include "log.h"
 #include "udp.h"
+#include "clock.h"
 #include <time.h>
 
 #define MAX_CLIENTS 32      /* So ket noi TCP dong thoi toi da trong event loop */
@@ -32,10 +33,13 @@ typedef struct {
     int closing;                /* Co danh dau ngat ket noi an toan cuoi vong lap */
     time_t connected;           /* Moc thoi gian accept() de kiem tra timeout HELLO (15s) */
     time_t invited;             /* Moc thoi gian nhan loi moi de kiem tra het han (30s) */
+    char invite_tc[24];         /* Cau hinh dong ho di kem loi moi */
+    char invite_fen[128];       /* Chuoi FEN tuy bien di kem loi moi (neu co) */
     char last_game_req_id[65];  /* request_id gan nhat da commit MOVE/RESIGN (chong gui dup) */
     int last_game_id;           /* ID van dau gan nhat (games.id) de phuc vu REMATCH */
     int last_opponent;          /* Slot doi thu gan nhat (-1 neu khong co) */
     int last_side;              /* Mau quan o van gan nhat: 0 = Trang, 1 = Den */
+    char last_time_control[24]; /* Cau hinh dong ho cua van gan nhat de dung khi REMATCH */
     int rematch_from;           /* Slot doi thu dang moi dau lai (-1 neu khong co) */
     int rematch_game;           /* game_id gan voi loi moi dau lai */
 } Client;
@@ -50,6 +54,10 @@ typedef struct {
     char mode[16];                          /* Che do: pvp, vs_ai, custom, tournament */
     char time_control[24];                  /* Cau hinh dong ho (mac dinh "untimed") */
     char initial_fen[128];                  /* FEN khoi tao cua phong */
+    int timed;                              /* 1 neu tran co gioi han thoi gian, 0 neu untimed */
+    int64_t time_left_ms[2];                /* Thoi gian con lai cua Trang [0] va Den [1] (ms) */
+    int64_t increment_ms;                   /* So ms cong them sau moi nuoc hop le */
+    int64_t last_turn_ms;                   /* Moc monotonic luc bat dau luot hien tai */
     int paused;                             /* 1 neu tran dang tam dung, 0 neu dang chay */
     int pause_offer_side;                   /* Phe dang xin tam dung (-1 neu khong co, 0/1) */
     int draw_offer_side;                    /* Phe dang moi hoa (-1 neu khong co, 0/1) */
@@ -95,10 +103,15 @@ void end_room(int r, const char *result, const char *reason);
 
 /**
  * @brief Tao phong dau moi giua white_idx va black_idx, khoi tao DB va tra chi so phong (>= 0).
- * @return Chi so phong (0..MAX_ROOMS-1), -1 neu SERVER_FULL, -2 neu STORAGE_ERROR, -3 neu INVALID_FEN.
+ * @return Chi so phong (0..MAX_ROOMS-1), -1 neu SERVER_FULL, -2 neu STORAGE_ERROR, -3 neu INVALID_FEN, -4 neu BAD_TIME_CONTROL.
  */
 int match_create_room(int white_idx, int black_idx, const char *mode,
                       const char *time_control, const char *custom_fen);
+
+/**
+ * @brief Kiem tra dong ho cua tat ca phong dang chay va tu xu thua neu het gio (timeout).
+ */
+void match_tick(void);
 
 /**
  * @brief Kiem tra ten lenh JSON co thuoc nhom tran dau / AI / ho so / lich su (Viet phu trach) khong.

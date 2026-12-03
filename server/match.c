@@ -1,5 +1,5 @@
 /*
- * match.c - Dieu phoi van dau giua mang, luat co vua va luu tru SQLite
+ * match.c - Dieu phoi van dau giua mang, luat co vua, dong ho va luu tru SQLite
  *
  * Nguyen tac an toan: luon kiem tra nuoc di tren ban sao (copy) va ghi DB thanh cong
  * truoc khi cap nhat Room va phat STATE/GAME_OVER toi hai client.
@@ -22,11 +22,20 @@ static int count_position_repeats(const Room *room, const char *key) {
     return count;
 }
 
-/* Tra ve chuoi ten phe hien tai cho draw_offer_from. */
 static const char *offer_side_str(int side) {
     if (side == 0) return "white";
     if (side == 1) return "black";
     return "";
+}
+
+/* Tinh thoi gian con lai theo thoi gian thuc (khong am) cho phe 'side'. */
+static int64_t live_time_left_ms(const Room *room, int side, int64_t now_ms) {
+    if (!room->timed) return 0;
+    int64_t rem = room->time_left_ms[side];
+    if (!room->paused && room->chess.turn == side) {
+        rem -= (now_ms - room->last_turn_ms);
+    }
+    return rem > 0 ? rem : 0;
 }
 
 /* Kiem tra phong va room_id khop voi socket hien tai. */
@@ -49,6 +58,11 @@ static int require_active_room(int i, const cJSON *req, int *out_room_idx, int *
 
 int match_create_room(int white_idx, int black_idx, const char *mode,
                       const char *time_control, const char *custom_fen) {
+    int timed = 0;
+    int64_t base_ms = 0, inc_ms = 0;
+    const char *tc = (time_control && *time_control) ? time_control : "untimed";
+    if (!clock_parse_control(tc, &timed, &base_ms, &inc_ms)) return -4;
+
     int r = -1;
     for (int k = 0; k < MAX_ROOMS; k++) {
         if (!rooms[k].active) {
@@ -65,8 +79,12 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
     room.pause_offer_side = -1;
     room.draw_offer_side = -1;
     snprintf(room.mode, sizeof(room.mode), "%s", (mode && *mode) ? mode : "pvp");
-    snprintf(room.time_control, sizeof(room.time_control), "%s",
-             (time_control && *time_control) ? time_control : "untimed");
+    snprintf(room.time_control, sizeof(room.time_control), "%s", tc);
+    room.timed = timed;
+    room.time_left_ms[0] = base_ms;
+    room.time_left_ms[1] = base_ms;
+    room.increment_ms = inc_ms;
+    room.last_turn_ms = clock_now_ms();
 
     if (custom_fen && *custom_fen) {
         if (!chess_from_fen(&room.chess, custom_fen, NULL, 0)) return -3;
@@ -97,6 +115,8 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
         clients[white_idx].last_game_id = room.game;
         clients[white_idx].last_opponent = black_idx;
         clients[white_idx].last_side = 0;
+        snprintf(clients[white_idx].last_time_control,
+                 sizeof(clients[white_idx].last_time_control), "%s", tc);
         clients[white_idx].rematch_from = -1;
         clients[white_idx].last_game_req_id[0] = '\0';
     }
@@ -105,12 +125,14 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
         clients[black_idx].last_game_id = room.game;
         clients[black_idx].last_opponent = white_idx;
         clients[black_idx].last_side = 1;
+        snprintf(clients[black_idx].last_time_control,
+                 sizeof(clients[black_idx].last_time_control), "%s", tc);
         clients[black_idx].rematch_from = -1;
         clients[black_idx].last_game_req_id[0] = '\0';
     }
 
-    log_write(LOG_INFO, "Match started room=%d game=%d mode=%s (%s vs %s)",
-              r, room.game, room.mode, w_name, b_name);
+    log_write(LOG_INFO, "Match started room=%d game=%d mode=%s tc=%s (%s vs %s)",
+              r, room.game, room.mode, room.time_control, w_name, b_name);
     return r;
 }
 
@@ -122,6 +144,10 @@ void state(int r, const char *last, const char *request_id) {
     memcpy(board, g->board, 64);
     board[64] = '\0';
     chess_fen(g, fen);
+
+    int64_t now_ms = clock_now_ms();
+    int64_t w_ms = live_time_left_ms(room, 0, now_ms);
+    int64_t b_ms = live_time_left_ms(room, 1, now_ms);
 
     cJSON *j = message("STATE");
     cJSON_AddNumberToObject(j, "room_id", room->game);
@@ -135,8 +161,8 @@ void state(int r, const char *last, const char *request_id) {
     cJSON_AddStringToObject(j, "last_move", last);
     cJSON_AddStringToObject(j, "mode", room->mode[0] ? room->mode : "pvp");
     cJSON_AddStringToObject(j, "time_control", room->time_control[0] ? room->time_control : "untimed");
-    cJSON_AddNumberToObject(j, "white_time_ms", 0);
-    cJSON_AddNumberToObject(j, "black_time_ms", 0);
+    cJSON_AddNumberToObject(j, "white_time_ms", (double)w_ms);
+    cJSON_AddNumberToObject(j, "black_time_ms", (double)b_ms);
     cJSON_AddBoolToObject(j, "paused", room->paused != 0);
     cJSON_AddStringToObject(j, "draw_offer_from", offer_side_str(room->draw_offer_side));
     if (request_id && *request_id) {
@@ -172,6 +198,25 @@ void end_room(int r, const char *result, const char *reason) {
     lobby();
 }
 
+void match_tick(void) {
+    int64_t now_ms = clock_now_ms();
+    for (int r = 0; r < MAX_ROOMS; r++) {
+        Room *room = &rooms[r];
+        if (!room->active || !room->timed || room->paused) continue;
+
+        int turn = room->chess.turn;
+        int64_t rem = room->time_left_ms[turn] - (now_ms - room->last_turn_ms);
+        if (rem <= 0) {
+            room->time_left_ms[turn] = 0;
+            const char *res = (turn == 0) ? "0-1" : "1-0";
+            if (storage_finish(&db, room->game, res, "timeout")) {
+                state(r, "", "");
+                end_room(r, res, "timeout");
+            }
+        }
+    }
+}
+
 int match_is_command(const char *type) {
     return strcmp(type, "MOVE") == 0 ||
            strcmp(type, "RESIGN") == 0 ||
@@ -194,7 +239,6 @@ int match_is_command(const char *type) {
            strcmp(type, "REPLAY") == 0;
 }
 
-/* Xu ly danh sach nuoc di hop le cho UI highlight. */
 static void handle_legal_moves(int i, const cJSON *req) {
     int r = -1;
     if (!require_active_room(i, req, &r, NULL)) return;
@@ -212,7 +256,6 @@ static void handle_legal_moves(int i, const cJSON *req) {
     cJSON_Delete(j);
 }
 
-/* Xu ly nhom lenh moi hoa: DRAW_OFFER, DRAW_ACCEPT, DRAW_DECLINE. */
 static void handle_draw(int i, const char *type, const cJSON *req) {
     int r = -1, side = 0;
     if (!require_active_room(i, req, &r, &side)) return;
@@ -252,7 +295,6 @@ static void handle_draw(int i, const char *type, const cJSON *req) {
         return;
     }
 
-    /* DRAW_ACCEPT: ghi DB thanh cong truoc khi phat GAME_OVER. */
     if (!storage_finish(&db, room->game, "1/2-1/2", "draw_agreed")) {
         error(i, "STORAGE_ERROR", req);
         return;
@@ -261,7 +303,6 @@ static void handle_draw(int i, const char *type, const cJSON *req) {
     end_room(r, "1/2-1/2", "draw_agreed");
 }
 
-/* Xu ly tam dung va tiep tuc tran dau: PAUSE_REQ, PAUSE_RES, RESUME_GAME. */
 static void handle_pause(int i, const char *type, const cJSON *req) {
     int r = -1, side = 0;
     if (!require_active_room(i, req, &r, &side)) return;
@@ -291,6 +332,11 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
         const cJSON *acc = cJSON_GetObjectItemCaseSensitive(req, "accept");
         room->pause_offer_side = -1;
         if (cJSON_IsTrue(acc)) {
+            /* Dong bang thoi gian con lai cua nguoi dang den luot truoc khi tam dung. */
+            if (room->timed) {
+                room->time_left_ms[room->chess.turn] =
+                    live_time_left_ms(room, room->chess.turn, clock_now_ms());
+            }
             room->paused = 1;
             reply(i, "OK", req, NULL);
             state(r, "", id);
@@ -304,17 +350,17 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
         return;
     }
 
-    /* RESUME_GAME */
+    /* RESUME_GAME: dat lai moc bat dau luot de thoi gian tam dung khong bi tinh. */
     if (!room->paused) {
         error(i, "BUSY", req);
         return;
     }
     room->paused = 0;
+    room->last_turn_ms = clock_now_ms();
     reply(i, "OK", req, NULL);
     state(r, "", id);
 }
 
-/* Xu ly xin dau lai sau khi ket thuc van: REMATCH_REQ, REMATCH_RES. */
 static void handle_rematch(int i, const char *type, const cJSON *req) {
     Client *c = &clients[i];
     if (c->room >= 0) {
@@ -347,7 +393,6 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
         return;
     }
 
-    /* REMATCH_RES */
     int other = c->rematch_from;
     if (other < 0 || c->rematch_game != game_id || clients[other].fd == NET_INVALID ||
         clients[other].room >= 0) {
@@ -369,10 +414,10 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
         return;
     }
 
-    /* Dao mau quan cho van dau lai: ben cam Den cu cam Trang moi. */
     int new_white = (c->last_side == 1) ? i : other;
     int new_black = (new_white == i) ? other : i;
-    int r = match_create_room(new_white, new_black, "pvp", "untimed", NULL);
+    const char *tc = c->last_time_control[0] ? c->last_time_control : "untimed";
+    int r = match_create_room(new_white, new_black, "pvp", tc, NULL);
     if (r == -1) {
         error(i, "SERVER_FULL", req);
         return;
@@ -387,7 +432,6 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
     lobby();
 }
 
-/* Xu ly CHAT trong phong dau (kenh 'match' gui rieng cho hai ky thu). */
 static void handle_chat(int i, const cJSON *req) {
     const char *channel = json_string(req, "channel");
     const char *text = json_string(req, "text");
@@ -416,7 +460,6 @@ static void handle_chat(int i, const cJSON *req) {
     reply(i, "OK", req, NULL);
 }
 
-/* Xuat bien ban PGN chuan cho mot van dau da luu trong SQLite. */
 static void handle_export_pgn(int i, const cJSON *req) {
     const cJSON *gid = cJSON_GetObjectItemCaseSensitive(req, "game_id");
     if (!cJSON_IsNumber(gid) || gid->valueint <= 0) {
@@ -489,7 +532,6 @@ void handle_game(int i, cJSON *req) {
     const char *type = json_string(req, "type");
     const char *id = json_string(req, "request_id");
 
-    /* Buoc 0: Dinh tuyen cac lenh Chang 1 (dieu khien van, LEGAL_MOVES, CHAT, PGN). */
     if (strcmp(type, "LEGAL_MOVES") == 0) {
         handle_legal_moves(i, req);
         return;
@@ -517,7 +559,6 @@ void handle_game(int i, cJSON *req) {
         return;
     }
     if (strcmp(type, "MOVE") != 0 && strcmp(type, "RESIGN") != 0) {
-        /* Cac lenh Chang 2-4 (AI_START, HINT, PROFILE, LEADERBOARD, HISTORY, REPLAY). */
         error(i, "NOT_IMPLEMENTED", req);
         return;
     }
@@ -526,13 +567,11 @@ void handle_game(int i, cJSON *req) {
     if (!require_active_room(i, req, &r, &side)) return;
     Room *room = &rooms[r];
 
-    /* Chong gui dup (idempotency): neu request_id trung voi lenh vua thuc thi thanh cong -> tra OK. */
     if (*id && strcmp(c->last_game_req_id, id) == 0) {
         reply(i, "OK", req, NULL);
         return;
     }
 
-    /* Xu ly lenh chiu thua (RESIGN). */
     if (strcmp(type, "RESIGN") == 0) {
         const char *res = (side == 0) ? "0-1" : "1-0";
         if (!storage_finish(&db, room->game, res, "resign")) {
@@ -550,10 +589,28 @@ void handle_game(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 1: Kiem tra dung luot di cua socket hien tai. */
     if (room->players[room->chess.turn] != i) {
         error(i, "NOT_YOUR_TURN", req);
         return;
+    }
+
+    /* Buoc 1: Kiem tra het gio truoc khi chap nhan nuoc di moi (neu van co dong ho). */
+    int64_t now_ms = clock_now_ms();
+    int64_t next_time_ms = 0;
+    if (room->timed) {
+        int64_t rem = room->time_left_ms[side] - (now_ms - room->last_turn_ms);
+        if (rem <= 0) {
+            room->time_left_ms[side] = 0;
+            const char *t_res = (side == 0) ? "0-1" : "1-0";
+            if (!storage_finish(&db, room->game, t_res, "timeout")) {
+                error(i, "STORAGE_ERROR", req);
+                return;
+            }
+            state(r, "", id);
+            end_room(r, t_res, "timeout");
+            return;
+        }
+        next_time_ms = rem + room->increment_ms;
     }
 
     /* Buoc 2: Thu nuoc di tren ban sao 'next' va sinh SAN truoc khi thay doi Room. */
@@ -572,7 +629,7 @@ void handle_game(int i, cJSON *req) {
     }
     chess_move_san(&room->chess, uci, san);
 
-    /* Buoc 3: Xac dinh ket qua van dau (chieu het, stalemate, thieu luc luong, 50 nuoc, lap 3 lan). */
+    /* Buoc 3: Xac dinh ket qua van dau. */
     const char *res = NULL;
     const char *reason = NULL;
     char pos_key[96];
@@ -593,20 +650,24 @@ void handle_game(int i, cJSON *req) {
         reason = "threefold_repetition";
     }
 
-    /* Buoc 4: Ghi DB truoc (transaction, kem SAN); chi khi commit OK moi cap nhat Room va phat STATE. */
+    /* Buoc 4: Ghi DB truoc (transaction, kem SAN va dong ho); chi commit OK moi cap nhat Room. */
     char fen[128];
     chess_fen(&next, fen);
-    if (!storage_move_ex(&db, room->game, room->ply + 1, uci, san, fen, 0, 0, res, reason)) {
+    if (!storage_move_ex(&db, room->game, room->ply + 1, uci, san, fen,
+                         (int)next_time_ms, 0, res, reason)) {
         error(i, "STORAGE_ERROR", req);
         return;
     }
 
     snprintf(c->last_game_req_id, sizeof(c->last_game_req_id), "%s", id);
+    if (room->timed) {
+        room->time_left_ms[side] = next_time_ms;
+        room->last_turn_ms = now_ms;
+    }
     room->chess = next;
     room->ply++;
-    room->draw_offer_side = -1; /* Di nuoc moi tu dong huy loi moi hoa dang cho */
+    room->draw_offer_side = -1;
     if (next.halfmove == 0) {
-        /* Nuoc di tot/an quan khong the lap lai cac the co truoc do -> reset mang dem. */
         room->pos_count = 0;
     }
     if (room->pos_count < MAX_POS_HISTORY) {

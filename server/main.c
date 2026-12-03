@@ -83,6 +83,8 @@ static void clear_invites(int i, const char *reason) {
         if (clients[other].fd != NET_INVALID) emit(other, j);
         cJSON_Delete(j);
         clients[k].invite = -1;
+        clients[k].invite_tc[0] = '\0';
+        clients[k].invite_fen[0] = '\0';
     }
 }
 
@@ -220,11 +222,36 @@ static void handle_request(int i, cJSON *req) {
             return;
         }
 
+        const char *tc = json_string(req, "time_control");
+        const char *fen = json_string(req, "fen");
+        if (*tc && !clock_parse_control(tc, NULL, NULL, NULL)) {
+            error(i, "BAD_TIME_CONTROL", req);
+            return;
+        }
+        if (*fen) {
+            Chess tmp;
+            char why[100];
+            if (!chess_from_fen(&tmp, fen, why, sizeof(why))) {
+                cJSON *err = message("ERROR");
+                cJSON_AddStringToObject(err, "code", "INVALID_FEN");
+                cJSON_AddStringToObject(err, "detail", why);
+                cJSON_AddStringToObject(err, "request_id", id);
+                emit(i, err);
+                cJSON_Delete(err);
+                return;
+            }
+        }
+
         clients[target].invite = i;
         clients[target].invited = time(NULL);
+        snprintf(clients[target].invite_tc, sizeof(clients[target].invite_tc), "%s",
+                 *tc ? tc : "untimed");
+        snprintf(clients[target].invite_fen, sizeof(clients[target].invite_fen), "%s", fen);
 
         cJSON *j = message("INVITE");
         cJSON_AddStringToObject(j, "from", c->name);
+        cJSON_AddStringToObject(j, "time_control", clients[target].invite_tc);
+        if (*fen) cJSON_AddStringToObject(j, "fen", fen);
         cJSON_AddNumberToObject(j, "expires_in", 30);
         emit(target, j);
         cJSON_Delete(j);
@@ -251,9 +278,18 @@ static void handle_request(int i, cJSON *req) {
             return;
         }
 
-        int r = match_create_room(other, i, "pvp", "untimed", NULL);
+        const char *mode = c->invite_fen[0] ? "custom" : "pvp";
+        int r = match_create_room(other, i, mode, c->invite_tc, c->invite_fen);
         if (r == -1) {
             error(i, "SERVER_FULL", req);
+            return;
+        }
+        if (r == -3) {
+            error(i, "INVALID_FEN", req);
+            return;
+        }
+        if (r == -4) {
+            error(i, "BAD_TIME_CONTROL", req);
             return;
         }
         if (r < 0) {
@@ -262,6 +298,8 @@ static void handle_request(int i, cJSON *req) {
         }
 
         c->invite = -1;
+        c->invite_tc[0] = '\0';
+        c->invite_fen[0] = '\0';
         reply(i, "OK", req, NULL);
         state(r, "", id);
         lobby();
@@ -422,6 +460,7 @@ int main(int argc, char **argv) {
         }
 
         time_t now = time(NULL);
+        match_tick();
         matchmake_tick(now);
         udp_hub_prune_stale(&udp_hub, now);
     }

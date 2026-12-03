@@ -47,9 +47,9 @@ def main():
     if args.target in ('core', 'all', 'test', 'integration'):
         compile_target('chess-server', [
             'server/main.c', 'server/match.c', 'server/chess.c', 'server/storage.c', 'server/log.c',
-            'server/auth.c', 'server/udp.c', 'server/tournament.c', 'server/ai.c', 'server/rating.c', 'server/matchmake.c'
+            'server/auth.c', 'server/udp.c', 'server/tournament.c', 'server/ai.c', 'server/rating.c', 'server/matchmake.c', 'server/clock.c'
         ], ['sqlite3'])
-        compile_target('test-core', ['tests/test_core.c', 'server/chess.c', 'server/storage.c', 'server/ai.c', 'server/rating.c'], ['sqlite3'])
+        compile_target('test-core', ['tests/test_core.c', 'server/chess.c', 'server/storage.c', 'server/ai.c', 'server/rating.c', 'server/clock.c'], ['sqlite3'])
     if args.target in ('gui', 'all'):
         compile_target('chess-client', [
             'client/main.c', 'client/net_worker.c', 'client/ui_board.c',

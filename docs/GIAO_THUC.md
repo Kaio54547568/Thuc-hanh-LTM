@@ -125,7 +125,7 @@ Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tour
 {"type":"CHALLENGE_SENT","request_id":"c1","invite_id":101,"expires_in":30}
 
 // Server -> Người nhận (có thể nhận nhiều INVITE vào hàng đợi theo thứ tự gửi)
-{"type":"INVITE","invite_id":101,"from":"Loc","from_elo":1240,"time_control":"5+0","expires_in":30,"queue_pos":1}
+{"type":"INVITE","invite_id":101,"from":"Loc","from_elo":1240,"time_control":"5+0","fen":"","expires_in":30,"queue_pos":1}
 
 // Server -> Hai bên khi lời mời đóng
 {"type":"INVITE_CLOSED","invite_id":101,"reason":"declined"} // declined | expired | disconnect | accepted_other | cancelled
@@ -155,7 +155,7 @@ Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tour
 | `check` | bool | Bên đến lượt có đang bị chiếu không |
 | `last_move` | string | UCI nước vừa đi (`""` lúc bắt đầu) |
 | `mode` | string | `"pvp"` / `"vs_ai"` / `"custom"` / `"tournament"` |
-| `time_control` | string | `"untimed"` / `"1+0"` / `"3+2"` / `"5+0"` / `"10+0"` |
+| `time_control` | string | `"untimed"` / `"1+0"` / `"3+2"` / `"5+0"` / `"10+0"` (hoặc `"sec:<s >[+<inc>]"` khi test) |
 | `white_time_ms` / `black_time_ms` | int | Thời gian còn lại của mỗi bên (ms, `0` nếu `untimed`) |
 | `paused` | bool | Trận có đang tạm dừng không |
 | `draw_offer_from` | string | `""` / `"white"` / `"black"` |
@@ -269,6 +269,6 @@ Format chung:
 ```
 Bảng mã lỗi chuẩn:
 * **Khung & Phiên:** `BAD_REQUEST_ID`, `ALREADY_JOINED`, `BAD_NAME`, `BAD_PASSWORD`, `NAME_TAKEN`, `AUTH_FAILED`, `SESSION_EXPIRED`, `HELLO_REQUIRED`, `UNKNOWN_COMMAND`, `NOT_IMPLEMENTED`, `RATE_LIMITED`.
-* **Lobby & Thách đấu:** `BUSY`, `BAD_TARGET`, `TARGET_BUSY`, `NO_INVITE`, `INVITE_EXPIRED`, `SERVER_FULL`, `STORAGE_ERROR`.
+* **Lobby & Thách đấu:** `BUSY`, `BAD_TARGET`, `TARGET_BUSY`, `NO_INVITE`, `INVITE_EXPIRED`, `BAD_TIME_CONTROL`, `SERVER_FULL`, `STORAGE_ERROR`.
 * **Trận đấu & Luật:** `NOT_IN_GAME`, `BAD_ROOM`, `NOT_YOUR_TURN`, `GAME_PAUSED`, `ILLEGAL_MOVE`, `INVALID_FEN`, `DRAW_PENDING`, `HINT_NOT_ALLOWED`.
 * **Giải đấu & Khán giả:** `TOURNAMENT_FULL`, `TOURNAMENT_STARTED`, `BAD_TOURNAMENT`.
