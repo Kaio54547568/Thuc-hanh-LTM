@@ -24,3 +24,9 @@ void rating_calc_elo(int elo_white, int elo_black, double white_score, int k_fac
     if (new_white) *new_white = next_w;
     if (new_black) *new_black = next_b;
 }
+
+int rating_match_window(int wait_sec) {
+    if (wait_sec < 0) wait_sec = 0;
+    int range = 100 + 50 * (wait_sec / 5);
+    return (range > 400) ? 400 : range;
+}

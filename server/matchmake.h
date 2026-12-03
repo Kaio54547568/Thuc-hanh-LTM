@@ -27,6 +27,11 @@ void matchmake_handle(int i, const cJSON *req);
 void matchmake_remove_client(int i);
 
 /**
+ * @brief Kiem tra client i co dang trong hang doi tim tran khong.
+ */
+int matchmake_is_queued(int client_idx);
+
+/**
  * @brief Chay dinh ky trong event loop de tim va ghep cap hai nguoi choi phu hop Elo.
  */
 void matchmake_tick(time_t now);

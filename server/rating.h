@@ -28,4 +28,11 @@ double rating_expected_score(int elo_a, int elo_b);
 void rating_calc_elo(int elo_white, int elo_black, double white_score, int k_factor,
                      int *new_white, int *new_black);
 
+/**
+ * @brief Tinh bien do chenh lech Elo toi da cho phep khi ghep tran theo thoi gian cho.
+ * @param wait_sec So giay da cho trong hang doi (>= 0).
+ * @return Nguong chenh lech Elo toi da: min(400, 100 + 50 * (wait_sec / 5)).
+ */
+int rating_match_window(int wait_sec);
+
 #endif

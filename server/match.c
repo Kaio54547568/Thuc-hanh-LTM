@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "rating.h"
 #include "tournament.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,6 +132,7 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
         clients[black_idx].last_game_req_id[0] = '\0';
     }
 
+    rooms[r].last_turn_ms = clock_now_ms();
     log_write(LOG_INFO, "Match started room=%d game=%d mode=%s tc=%s (%s vs %s)",
               r, room.game, room.mode, room.time_control, w_name, b_name);
     return r;
@@ -152,8 +154,10 @@ void state(int r, const char *last, const char *request_id) {
     cJSON *j = message("STATE");
     cJSON_AddNumberToObject(j, "room_id", room->game);
     cJSON_AddNumberToObject(j, "ply", room->ply);
-    cJSON_AddStringToObject(j, "white", clients[room->players[0]].name);
-    cJSON_AddStringToObject(j, "black", clients[room->players[1]].name);
+    cJSON_AddStringToObject(j, "white",
+                            (room->players[0] >= 0) ? clients[room->players[0]].name : "AI");
+    cJSON_AddStringToObject(j, "black",
+                            (room->players[1] >= 0) ? clients[room->players[1]].name : "AI");
     cJSON_AddStringToObject(j, "board", board);
     cJSON_AddStringToObject(j, "fen", fen);
     cJSON_AddStringToObject(j, "turn", g->turn ? "black" : "white");
@@ -170,23 +174,81 @@ void state(int r, const char *last, const char *request_id) {
     }
 
     for (int side = 0; side < 2; side++) {
-        emit(room->players[side], j);
+        if (room->players[side] >= 0) emit(room->players[side], j);
     }
     cJSON_Delete(j);
     udp_hub_broadcast_room(&udp_hub, r, last, "", "");
 }
 
+/* Cap nhat Elo sau tran neu che do xep hang (pvp/tournament) va ca hai ben co tai khoan. */
+static void apply_match_rating(int r, const char *result,
+                               int *w_before, int *w_after,
+                               int *b_before, int *b_after) {
+    Room *room = &rooms[r];
+    int w_idx = room->players[0];
+    int b_idx = room->players[1];
+
+    int w_elo = (w_idx >= 0 && clients[w_idx].elo > 0) ? clients[w_idx].elo : ELO_DEFAULT;
+    int b_elo = (b_idx >= 0 && clients[b_idx].elo > 0) ? clients[b_idx].elo : ELO_DEFAULT;
+    *w_before = *w_after = w_elo;
+    *b_before = *b_after = b_elo;
+
+    int ranked_mode = (strcmp(room->mode, "pvp") == 0 || strcmp(room->mode, "tournament") == 0);
+    if (!ranked_mode || w_idx < 0 || b_idx < 0) return;
+    if (clients[w_idx].user_id <= 0 || clients[b_idx].user_id <= 0) return;
+
+    double w_score = -1.0;
+    int w_win = 0, w_loss = 0, w_draw = 0;
+    int b_win = 0, b_loss = 0, b_draw = 0;
+    if (strcmp(result, "1-0") == 0) {
+        w_score = 1.0; w_win = 1; b_loss = 1;
+    } else if (strcmp(result, "0-1") == 0) {
+        w_score = 0.0; w_loss = 1; b_win = 1;
+    } else if (strcmp(result, "1/2-1/2") == 0) {
+        w_score = 0.5; w_draw = 1; b_draw = 1;
+    } else {
+        return;
+    }
+
+    StorageUser wu, bu;
+    if (storage_find_user(&db, clients[w_idx].name, &wu)) w_elo = wu.elo;
+    if (storage_find_user(&db, clients[b_idx].name, &bu)) b_elo = bu.elo;
+
+    int next_w = w_elo, next_b = b_elo;
+    rating_calc_elo(w_elo, b_elo, w_score, 32, &next_w, &next_b);
+
+    if (storage_record_elo(&db, room->game, clients[w_idx].user_id, next_w, w_win, w_loss, w_draw) &&
+        storage_record_elo(&db, room->game, clients[b_idx].user_id, next_b, b_win, b_loss, b_draw)) {
+        clients[w_idx].elo = next_w;
+        clients[b_idx].elo = next_b;
+        *w_before = w_elo;
+        *w_after = next_w;
+        *b_before = b_elo;
+        *b_after = next_b;
+    }
+}
+
 void end_room(int r, const char *result, const char *reason) {
     Room *room = &rooms[r];
+    int w_before = ELO_DEFAULT, w_after = ELO_DEFAULT;
+    int b_before = ELO_DEFAULT, b_after = ELO_DEFAULT;
+    apply_match_rating(r, result, &w_before, &w_after, &b_before, &b_after);
+
     cJSON *j = message("GAME_OVER");
     cJSON_AddNumberToObject(j, "room_id", room->game);
     cJSON_AddStringToObject(j, "result", result);
     cJSON_AddStringToObject(j, "reason", reason);
+    cJSON_AddNumberToObject(j, "white_elo_before", w_before);
+    cJSON_AddNumberToObject(j, "white_elo_after", w_after);
+    cJSON_AddNumberToObject(j, "black_elo_before", b_before);
+    cJSON_AddNumberToObject(j, "black_elo_after", b_after);
 
     for (int side = 0; side < 2; side++) {
         int i = room->players[side];
-        emit(i, j);
-        clients[i].room = -1;
+        if (i >= 0) {
+            emit(i, j);
+            clients[i].room = -1;
+        }
     }
     cJSON_Delete(j);
 
@@ -527,6 +589,193 @@ static void handle_export_pgn(int i, const cJSON *req) {
     free(pgn);
 }
 
+static void handle_profile(int i, const cJSON *req) {
+    const char *uname = json_string(req, "username");
+    if (!uname || !*uname) uname = clients[i].name;
+
+    StorageUser user;
+    if (!*uname || !storage_find_user(&db, uname, &user)) {
+        error(i, "BAD_TARGET", req);
+        return;
+    }
+
+    StorageEloPoint points[32];
+    int n = storage_elo_history(&db, user.id, points, 32);
+    if (n < 0) {
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+
+    cJSON *resp = message("PROFILE_DATA");
+    cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
+    cJSON_AddNumberToObject(resp, "user_id", user.id);
+    cJSON_AddStringToObject(resp, "username", user.username);
+    cJSON_AddNumberToObject(resp, "elo", user.elo);
+    cJSON_AddNumberToObject(resp, "wins", user.wins);
+    cJSON_AddNumberToObject(resp, "losses", user.losses);
+    cJSON_AddNumberToObject(resp, "draws", user.draws);
+
+    cJSON *hist = cJSON_AddArrayToObject(resp, "elo_history");
+    for (int k = 0; k < n; k++) {
+        cJSON *pt = cJSON_CreateObject();
+        cJSON_AddNumberToObject(pt, "game_id", points[k].game_id);
+        cJSON_AddNumberToObject(pt, "old_elo", points[k].old_elo);
+        cJSON_AddNumberToObject(pt, "new_elo", points[k].new_elo);
+        cJSON_AddNumberToObject(pt, "delta", points[k].delta);
+        cJSON_AddStringToObject(pt, "recorded_at", points[k].recorded_at);
+        cJSON_AddItemToArray(hist, pt);
+    }
+    emit(i, resp);
+    cJSON_Delete(resp);
+}
+
+static void handle_leaderboard(int i, const cJSON *req) {
+    const cJSON *lim_item = cJSON_GetObjectItemCaseSensitive(req, "limit");
+    int limit = cJSON_IsNumber(lim_item) ? lim_item->valueint : 20;
+    if (limit < 1) limit = 1;
+    if (limit > 100) limit = 100;
+
+    StorageUser *users = (StorageUser *)calloc((size_t)limit, sizeof(StorageUser));
+    if (!users) {
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+
+    int n = storage_leaderboard(&db, users, limit);
+    if (n < 0) {
+        free(users);
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+
+    cJSON *resp = message("LEADERBOARD_DATA");
+    cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
+    cJSON *arr = cJSON_AddArrayToObject(resp, "players");
+    for (int k = 0; k < n; k++) {
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddNumberToObject(p, "rank", k + 1);
+        cJSON_AddNumberToObject(p, "user_id", users[k].id);
+        cJSON_AddStringToObject(p, "username", users[k].username);
+        cJSON_AddNumberToObject(p, "elo", users[k].elo);
+        cJSON_AddNumberToObject(p, "wins", users[k].wins);
+        cJSON_AddNumberToObject(p, "losses", users[k].losses);
+        cJSON_AddNumberToObject(p, "draws", users[k].draws);
+        cJSON_AddItemToArray(arr, p);
+    }
+    emit(i, resp);
+    cJSON_Delete(resp);
+    free(users);
+}
+
+static void handle_history(int i, const cJSON *req) {
+    const char *uname = json_string(req, "username");
+    if (!uname || !*uname) uname = clients[i].name;
+    if (!*uname) {
+        error(i, "BAD_TARGET", req);
+        return;
+    }
+
+    const cJSON *page_item = cJSON_GetObjectItemCaseSensitive(req, "page");
+    const cJSON *lim_item = cJSON_GetObjectItemCaseSensitive(req, "limit");
+    int page = (cJSON_IsNumber(page_item) && page_item->valueint > 0) ? page_item->valueint : 1;
+    int limit = cJSON_IsNumber(lim_item) ? lim_item->valueint : 20;
+    if (limit < 1) limit = 1;
+    if (limit > 50) limit = 50;
+
+    StorageGame *games = (StorageGame *)calloc((size_t)limit, sizeof(StorageGame));
+    if (!games) {
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+
+    int n = storage_user_games_paged(&db, uname, (page - 1) * limit, games, limit);
+    if (n < 0) {
+        free(games);
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+
+    cJSON *resp = message("HISTORY_DATA");
+    cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
+    cJSON_AddStringToObject(resp, "username", uname);
+    cJSON_AddNumberToObject(resp, "page", page);
+    cJSON_AddNumberToObject(resp, "limit", limit);
+    cJSON *arr = cJSON_AddArrayToObject(resp, "games");
+    for (int k = 0; k < n; k++) {
+        cJSON *g = cJSON_CreateObject();
+        cJSON_AddNumberToObject(g, "game_id", games[k].id);
+        cJSON_AddStringToObject(g, "white", games[k].white);
+        cJSON_AddStringToObject(g, "black", games[k].black);
+        cJSON_AddStringToObject(g, "mode", games[k].mode);
+        cJSON_AddStringToObject(g, "time_control", games[k].time_control);
+        cJSON_AddStringToObject(g, "result", games[k].result);
+        cJSON_AddStringToObject(g, "reason", games[k].reason);
+        cJSON_AddNumberToObject(g, "white_elo_before", games[k].white_elo_before);
+        cJSON_AddNumberToObject(g, "white_elo_after", games[k].white_elo_after);
+        cJSON_AddNumberToObject(g, "black_elo_before", games[k].black_elo_before);
+        cJSON_AddNumberToObject(g, "black_elo_after", games[k].black_elo_after);
+        cJSON_AddStringToObject(g, "started_at", games[k].started_at);
+        cJSON_AddStringToObject(g, "ended_at", games[k].ended_at);
+        cJSON_AddItemToArray(arr, g);
+    }
+    emit(i, resp);
+    cJSON_Delete(resp);
+    free(games);
+}
+
+static void handle_replay(int i, const cJSON *req) {
+    const cJSON *gid = cJSON_GetObjectItemCaseSensitive(req, "game_id");
+    if (!cJSON_IsNumber(gid) || gid->valueint <= 0) {
+        error(i, "BAD_ROOM", req);
+        return;
+    }
+
+    StorageGame game;
+    if (!storage_get_game(&db, gid->valueint, &game)) {
+        error(i, "BAD_ROOM", req);
+        return;
+    }
+
+    StorageMove *moves = (StorageMove *)calloc(512, sizeof(StorageMove));
+    if (!moves) {
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+    int n = storage_game_moves(&db, gid->valueint, moves, 512);
+    if (n < 0) {
+        free(moves);
+        error(i, "STORAGE_ERROR", req);
+        return;
+    }
+
+    cJSON *resp = message("REPLAY_DATA");
+    cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
+    cJSON_AddNumberToObject(resp, "game_id", game.id);
+    cJSON_AddStringToObject(resp, "white", game.white);
+    cJSON_AddStringToObject(resp, "black", game.black);
+    cJSON_AddStringToObject(resp, "mode", game.mode);
+    cJSON_AddStringToObject(resp, "time_control", game.time_control);
+    cJSON_AddStringToObject(resp, "initial_fen", game.initial_fen);
+    cJSON_AddStringToObject(resp, "current_fen", game.current_fen);
+    cJSON_AddStringToObject(resp, "result", game.result);
+    cJSON_AddStringToObject(resp, "reason", game.reason);
+
+    cJSON *arr = cJSON_AddArrayToObject(resp, "moves");
+    for (int k = 0; k < n; k++) {
+        cJSON *m = cJSON_CreateObject();
+        cJSON_AddNumberToObject(m, "ply", moves[k].ply);
+        cJSON_AddStringToObject(m, "uci", moves[k].uci);
+        cJSON_AddStringToObject(m, "san", moves[k].san);
+        cJSON_AddStringToObject(m, "fen", moves[k].fen);
+        cJSON_AddNumberToObject(m, "time_left_ms", moves[k].time_left_ms);
+        cJSON_AddNumberToObject(m, "eval_cp", moves[k].eval_cp);
+        cJSON_AddItemToArray(arr, m);
+    }
+    emit(i, resp);
+    cJSON_Delete(resp);
+    free(moves);
+}
+
 void handle_game(int i, cJSON *req) {
     Client *c = &clients[i];
     const char *type = json_string(req, "type");
@@ -556,6 +805,22 @@ void handle_game(int i, cJSON *req) {
     }
     if (strcmp(type, "EXPORT_PGN") == 0) {
         handle_export_pgn(i, req);
+        return;
+    }
+    if (strcmp(type, "PROFILE") == 0) {
+        handle_profile(i, req);
+        return;
+    }
+    if (strcmp(type, "LEADERBOARD") == 0) {
+        handle_leaderboard(i, req);
+        return;
+    }
+    if (strcmp(type, "HISTORY") == 0) {
+        handle_history(i, req);
+        return;
+    }
+    if (strcmp(type, "REPLAY") == 0) {
+        handle_replay(i, req);
         return;
     }
     if (strcmp(type, "MOVE") != 0 && strcmp(type, "RESIGN") != 0) {

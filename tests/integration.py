@@ -238,13 +238,65 @@ def run():
             ts_a = a.until('STATE')
             ts_c = c.until('STATE')
             assert ts_a['time_control'] == 'sec:1+0'
-            assert ts_a['white_time_ms'] == 1000 and ts_a['black_time_ms'] == 1000, ts_a
-            assert ts_c['white_time_ms'] == 1000
+            assert 800 <= ts_a['white_time_ms'] <= 1000 and ts_a['black_time_ms'] == 1000, ts_a
+            assert 800 <= ts_c['white_time_ms'] <= 1000
             time.sleep(1.25)
             to_a = a.until('GAME_OVER')
             to_c = c.until('GAME_OVER')
             assert to_a['result'] == '0-1' and to_a['reason'] == 'timeout', to_a
             assert to_c['reason'] == 'timeout', to_c
+            # Seed users + elo_history to verify PROFILE and LEADERBOARD.
+            with sqlite3.connect(database) as seed_db:
+                seed_db.execute("INSERT INTO users(username,password_hash,elo,wins,losses,draws) VALUES('Viet','h1',1320,3,1,0)")
+                seed_db.execute("INSERT INTO users(username,password_hash,elo,wins,losses,draws) VALUES('Loc','h2',1250,2,2,1)")
+                vid = seed_db.execute("SELECT id FROM users WHERE username='Viet'").fetchone()[0]
+                seed_db.execute("INSERT INTO elo_history(user_id,game_id,old_elo,new_elo,delta) VALUES(?,1,1300,1320,20)", (vid,))
+                seed_db.commit()
+            seed_db.close()
+            a.send('PROFILE', username='Viet')
+            prof = a.until('PROFILE_DATA')
+            assert prof['username'] == 'Viet' and prof['elo'] == 1320 and prof['wins'] == 3
+            assert len(prof['elo_history']) == 1 and prof['elo_history'][0]['delta'] == 20
+            a.send('PROFILE', username='NoSuchUser')
+            assert a.until('ERROR')['code'] == 'BAD_TARGET'
+            a.send('LEADERBOARD', limit=5)
+            lb = a.until('LEADERBOARD_DATA')
+            assert [p['username'] for p in lb['players']] == ['Viet', 'Loc'], lb
+            # HISTORY pagination and REPLAY over real TCP games.
+            a.send('HISTORY', username='Loc', page=1, limit=3)
+            h1 = a.until('HISTORY_DATA')
+            assert [g['game_id'] for g in h1['games']] == [7, 6, 5], h1
+            a.send('HISTORY', username='Loc', page=2, limit=3)
+            h2 = a.until('HISTORY_DATA')
+            assert [g['game_id'] for g in h2['games']] == [4, 3, 2], h2
+            a.send('REPLAY', game_id=1)
+            rep = a.until('REPLAY_DATA')
+            assert rep['result'] == '0-1' and [m['san'] for m in rep['moves']] == ['f3', 'e5', 'g4', 'Qh4#'], rep
+            a.send('REPLAY', game_id=999)
+            assert a.until('ERROR')['code'] == 'BAD_ROOM'
+            # Matchmaking queue: join, cancel, then pair two peers.
+            a.send('MATCHMAKE_JOIN', time_control='invalid_tc')
+            assert a.until('ERROR')['code'] == 'BAD_TIME_CONTROL'
+            a.send('MATCHMAKE_JOIN', time_control='3+2')
+            assert a.until('MATCHMAKE_STATUS')['status'] == 'queued'
+            matching_lobby = a.until('LOBBY')
+            assert any(p['name'] == 'Loc' and p['status'] == 'matching' for p in matching_lobby['players']), matching_lobby
+            a.send('MATCHMAKE_CANCEL')
+            assert a.until('MATCHMAKE_STATUS')['status'] == 'cancelled'
+            a.send('MATCHMAKE_JOIN', time_control='3+2')
+            assert a.until('MATCHMAKE_STATUS')['status'] == 'queued'
+            c.send('MATCHMAKE_JOIN', time_control='3+2')
+            assert c.until('MATCHMAKE_STATUS')['status'] == 'queued'
+            mm_a = a.until('STATE')
+            mm_c = c.until('STATE')
+            assert mm_a['mode'] == 'pvp' and mm_a['time_control'] == '3+2'
+            assert 175000 <= mm_a['white_time_ms'] <= 180000, mm_a
+            assert mm_a['white'] == 'Loc' and mm_c['black'] == 'Khanh'
+            c.send('RESIGN', room_id=mm_a['room_id'])
+            mm_go_a = a.until('GAME_OVER')
+            mm_go_c = c.until('GAME_OVER')
+            assert mm_go_a['result'] == '1-0' and mm_go_a['reason'] == 'resign'
+            assert mm_go_a['white_elo_before'] == 1200 and mm_go_c['black_elo_after'] == 1200
             with sqlite3.connect(database) as db:
                 games = db.execute('SELECT result,reason FROM games ORDER BY id').fetchall()
                 assert games == [
@@ -255,6 +307,7 @@ def run():
                     ('1/2-1/2', 'draw_agreed'),
                     ('1-0', 'checkmate'),
                     ('0-1', 'timeout'),
+                    ('1-0', 'resign'),
                 ], games
                 assert db.execute('SELECT mode,time_control FROM games WHERE id=6').fetchone() == ('custom', 'untimed')
                 assert db.execute('SELECT mode,time_control FROM games WHERE id=7').fetchone() == ('pvp', 'sec:1+0')

@@ -448,20 +448,22 @@ static void read_game_row(sqlite3_stmt *q, StorageGame *out) {
     copy_col_text(q, 14, out->ended_at, sizeof(out->ended_at));
 }
 
-int storage_user_games(Storage *s, const char *username, StorageGame *out, int max_count) {
-    if (!s || !s->db || !username || !out || max_count <= 0) return -1;
+int storage_user_games_paged(Storage *s, const char *username, int offset,
+                             StorageGame *out, int max_count) {
+    if (!s || !s->db || !username || offset < 0 || !out || max_count <= 0) return -1;
 
     sqlite3_stmt *q = NULL;
     const char *sql =
         "SELECT id, white, black, mode, time_control, initial_fen, current_fen, "
         "result, reason, white_elo_before, white_elo_after, black_elo_before, "
         "black_elo_after, started_at, COALESCE(ended_at, '') "
-        "FROM games WHERE white=? OR black=? ORDER BY id DESC LIMIT ?";
+        "FROM games WHERE white=? OR black=? ORDER BY id DESC LIMIT ? OFFSET ?";
     if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) != SQLITE_OK) return -1;
 
     sqlite3_bind_text(q, 1, username, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(q, 2, username, -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(q, 3, max_count);
+    sqlite3_bind_int(q, 4, offset);
 
     int n = 0;
     while (n < max_count && sqlite3_step(q) == SQLITE_ROW) {
@@ -470,6 +472,54 @@ int storage_user_games(Storage *s, const char *username, StorageGame *out, int m
     }
     sqlite3_finalize(q);
     return n;
+}
+
+int storage_user_games(Storage *s, const char *username, StorageGame *out, int max_count) {
+    return storage_user_games_paged(s, username, 0, out, max_count);
+}
+
+int storage_elo_history(Storage *s, int user_id, StorageEloPoint *out, int max_count) {
+    if (!s || !s->db || user_id <= 0 || !out || max_count <= 0) return -1;
+
+    /* Lay max_count moc moi nhat nhung tra ra theo thu tu thoi gian tang dan de ve bieu do. */
+    sqlite3_stmt *q = NULL;
+    const char *sql =
+        "SELECT game_id, old_elo, new_elo, delta, recorded_at FROM ("
+        "  SELECT id, COALESCE(game_id, 0) AS game_id, old_elo, new_elo, delta, recorded_at "
+        "  FROM elo_history WHERE user_id=? ORDER BY id DESC LIMIT ?"
+        ") ORDER BY id ASC";
+    if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) != SQLITE_OK) return -1;
+
+    sqlite3_bind_int(q, 1, user_id);
+    sqlite3_bind_int(q, 2, max_count);
+
+    int n = 0;
+    while (n < max_count && sqlite3_step(q) == SQLITE_ROW) {
+        memset(&out[n], 0, sizeof(out[n]));
+        out[n].game_id = sqlite3_column_int(q, 0);
+        out[n].old_elo = sqlite3_column_int(q, 1);
+        out[n].new_elo = sqlite3_column_int(q, 2);
+        out[n].delta = sqlite3_column_int(q, 3);
+        copy_col_text(q, 4, out[n].recorded_at, sizeof(out[n].recorded_at));
+        n++;
+    }
+    sqlite3_finalize(q);
+    return n;
+}
+
+int storage_touch_login(Storage *s, int user_id) {
+    if (!s || !s->db || user_id <= 0) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    if (sqlite3_prepare_v2(s->db,
+            "UPDATE users SET last_login_at=CURRENT_TIMESTAMP WHERE id=?",
+            -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(q, 1, user_id);
+        ok = (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) == 1);
+    }
+    sqlite3_finalize(q);
+    return ok;
 }
 
 int storage_game_moves(Storage *s, int game_id, StorageMove *out, int max_count) {

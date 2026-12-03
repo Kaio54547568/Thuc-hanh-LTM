@@ -56,6 +56,15 @@ typedef struct {
     int eval_cp;            /* Diem danh gia the co (centipawn) */
 } StorageMove;
 
+/* Mot moc bien dong diem Elo trong lich su nguoi choi (bang elo_history). */
+typedef struct {
+    int game_id;            /* ID van dau lien quan (0 neu khong gan van) */
+    int old_elo;            /* Elo truoc khi cap nhat */
+    int new_elo;            /* Elo sau khi cap nhat */
+    int delta;              /* Muc thay doi (+/-) */
+    char recorded_at[32];   /* Thoi diem ghi nhan */
+} StorageEloPoint;
+
 /**
  * @brief Mo file SQLite, bat foreign_keys va khoi tao/nang cap cac bang du lieu.
  * @param s Con tro doi tuong Storage.
@@ -149,6 +158,17 @@ int storage_record_elo(Storage *s, int game_id, int user_id, int new_elo,
 int storage_leaderboard(Storage *s, StorageUser *out, int max_count);
 
 /**
+ * @brief Lay danh sach lich su cac van dau gan nhat cua mot nguoi choi (co phan trang).
+ * @param username Ten nguoi choi (khop Trang hoac Den).
+ * @param offset Vi tri ban ghi bat dau (>= 0).
+ * @param out Mang StorageGame dau ra.
+ * @param max_count So luong van toi da can lay.
+ * @return So ban ghi thuc te da doc (>= 0), -1 neu loi DB.
+ */
+int storage_user_games_paged(Storage *s, const char *username, int offset,
+                             StorageGame *out, int max_count);
+
+/**
  * @brief Lay danh sach lich su cac van dau gan nhat cua mot nguoi choi.
  * @param username Ten nguoi choi (khop Trang hoac Den).
  * @param out Mang StorageGame dau ra.
@@ -156,6 +176,21 @@ int storage_leaderboard(Storage *s, StorageUser *out, int max_count);
  * @return So ban ghi thuc te da doc (>= 0), -1 neu loi DB.
  */
 int storage_user_games(Storage *s, const char *username, StorageGame *out, int max_count);
+
+/**
+ * @brief Lay lich su bien dong Elo cua nguoi choi theo thu tu thoi gian tang dan.
+ * @param user_id ID nguoi choi trong bang users.
+ * @param out Mang StorageEloPoint dau ra.
+ * @param max_count So moc toi da can lay.
+ * @return So ban ghi da doc (>= 0), -1 neu loi DB.
+ */
+int storage_elo_history(Storage *s, int user_id, StorageEloPoint *out, int max_count);
+
+/**
+ * @brief Cap nhat moc thoi gian dang nhap gan nhat (last_login_at) cho nguoi choi.
+ * @return 1 neu cap nhat thanh cong, 0 neu khong tim thay hoac loi DB.
+ */
+int storage_touch_login(Storage *s, int user_id);
 
 /**
  * @brief Lay toan bo chuoi nuoc di cua mot van dau theo thu tu ply tang dan (Replay).

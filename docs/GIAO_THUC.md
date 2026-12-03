@@ -226,13 +226,18 @@ Server phát sự kiện thông báo tương ứng (`DRAW_OFFERED`, `DRAW_DECLIN
 {"type":"MATCHMAKE_JOIN","request_id":"mm1","time_control":"5+0"}
 {"type":"MATCHMAKE_CANCEL","request_id":"mm2"}
 // Server -> Client
-{"type":"MATCHMAKE_STATUS","request_id":"mm1","status":"queued|cancelled"}
+{"type":"MATCHMAKE_STATUS","request_id":"mm1","status":"queued|cancelled","time_control":"5+0"}
+// Khi tìm được đối thủ phù hợp Elo, server tạo phòng và phát STATE + LOBBY tới hai bên.
 
 // Hồ sơ, BXH, Lịch sử, Replay
 {"type":"PROFILE","request_id":"pr1","username":"Viet"}
+// Phản hồi: {"type":"PROFILE_DATA","request_id":"pr1","user_id":2,"username":"Viet","elo":1216,"wins":1,"losses":0,"draws":0,"elo_history":[...]}
 {"type":"LEADERBOARD","request_id":"lb1","limit":20}
+// Phản hồi: {"type":"LEADERBOARD_DATA","request_id":"lb1","players":[{"rank":1,"user_id":2,"username":"Viet","elo":1216,"wins":1,"losses":0,"draws":0}]}
 {"type":"HISTORY","request_id":"hs1","username":"Viet","page":1,"limit":20}
+// Phản hồi: {"type":"HISTORY_DATA","request_id":"hs1","username":"Viet","page":1,"limit":20,"games":[...]}
 {"type":"REPLAY","request_id":"rp1","game_id":1}
+// Phản hồi: {"type":"REPLAY_DATA","request_id":"rp1","game_id":1,"white":"Loc","black":"Viet","mode":"pvp","time_control":"untimed","initial_fen":"...","current_fen":"...","result":"0-1","reason":"checkmate","moves":[...]}
 
 // Khách xem (điều khiển TCP + luồng UDP)
 {"type":"WATCH_JOIN","request_id":"w1","room_id":1}

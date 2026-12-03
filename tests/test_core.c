@@ -354,17 +354,37 @@ static void test_storage(void) {
     StorageGame one;
     CHECK(storage_get_game(&s, id, &one) && one.id == id && !strcmp(one.white, "Viet"));
     CHECK(storage_set_pgn(&s, id, "1. e4 e5 1-0"));
+    CHECK(storage_touch_login(&s, u1));
+
+    StorageEloPoint epts[4];
+    CHECK(storage_elo_history(&s, u1, epts, 4) == 1);
+    CHECK(epts[0].game_id == id && epts[0].old_elo == 1200 && epts[0].new_elo == 1218 && epts[0].delta == 18);
+
+    StorageGame paged[2];
+    CHECK(storage_user_games_paged(&s, "Viet", 0, paged, 1) == 1);
+    CHECK(storage_user_games_paged(&s, "Viet", 1, paged, 1) == 0);
 
     storage_close(&s);
 }
 
 static void test_ai_and_rating(void) {
-    /* Kiem tra cong thuc Elo can bang khi 2 nguoi cung 1200 */
+    /* Kiem tra cong thuc Elo can bang, truong hop lech trinh do va nguong san ELO_FLOOR */
     int nw = 0, nb = 0;
     rating_calc_elo(1200, 1200, 1.0, 32, &nw, &nb);
     CHECK(nw == 1216 && nb == 1184);
     rating_calc_elo(1200, 1200, 0.5, 32, &nw, &nb);
     CHECK(nw == 1200 && nb == 1200);
+    rating_calc_elo(1000, 1400, 1.0, 32, &nw, &nb);
+    CHECK(nw > 1025 && nb < 1375);
+    rating_calc_elo(105, 1600, 0.0, 32, &nw, &nb);
+    CHECK(nw >= ELO_FLOOR);
+
+    /* Kiem tra bien do Elo mo rong theo thoi gian cho ghep tran */
+    CHECK(rating_match_window(0) == 100);
+    CHECK(rating_match_window(5) == 150);
+    CHECK(rating_match_window(15) == 250);
+    CHECK(rating_match_window(30) == 400);
+    CHECK(rating_match_window(60) == 400);
 
     /* Kiem tra AI chon duoc nuoc bat quan mien phi (hau Trang an hau Den) */
     Chess g;

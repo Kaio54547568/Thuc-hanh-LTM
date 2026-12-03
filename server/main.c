@@ -57,7 +57,9 @@ void lobby(void) {
         if (clients[i].fd != NET_INVALID && clients[i].name[0] && !clients[i].closing) {
             cJSON *p = cJSON_CreateObject();
             cJSON_AddStringToObject(p, "name", clients[i].name);
-            cJSON_AddStringToObject(p, "status", clients[i].room < 0 ? "ready" : "playing");
+            cJSON_AddStringToObject(p, "status",
+                clients[i].room >= 0 ? "playing" :
+                (matchmake_is_queued(i) ? "matching" : "ready"));
             cJSON_AddItemToArray(list, p);
         }
     }
@@ -200,7 +202,7 @@ static void handle_request(int i, cJSON *req) {
 
     /* Buoc 3: Thach dau nguoi choi khac dang san sang. */
     if (strcmp(type, "CHALLENGE") == 0) {
-        if (c->room >= 0 || has_invite(i)) {
+        if (c->room >= 0 || has_invite(i) || matchmake_is_queued(i)) {
             error(i, "BUSY", req);
             return;
         }
@@ -217,7 +219,7 @@ static void handle_request(int i, cJSON *req) {
             error(i, "BAD_TARGET", req);
             return;
         }
-        if (clients[target].room >= 0 || has_invite(target)) {
+        if (clients[target].room >= 0 || has_invite(target) || matchmake_is_queued(target)) {
             error(i, "TARGET_BUSY", req);
             return;
         }
