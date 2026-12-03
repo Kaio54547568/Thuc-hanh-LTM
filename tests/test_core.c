@@ -386,13 +386,34 @@ static void test_ai_and_rating(void) {
     CHECK(rating_match_window(30) == 400);
     CHECK(rating_match_window(60) == 400);
 
-    /* Kiem tra AI chon duoc nuoc bat quan mien phi (hau Trang an hau Den) */
+    /* Kiem tra AI parser do kho, chieu het 1 nuoc, chieu het 2 nuoc, bat quan va ne mat hau */
+    CHECK(ai_parse_difficulty("easy") == 1);
+    CHECK(ai_parse_difficulty("medium") == 2);
+    CHECK(ai_parse_difficulty("") == 2);
+    CHECK(ai_parse_difficulty("hard") == 3);
+    CHECK(ai_parse_difficulty("impossible") == 0);
+
     Chess g;
     char err[100], uci[6];
     int eval_cp = 0;
     CHECK(chess_from_fen(&g, "4k3/8/8/3q4/8/8/3Q4/4K3 w - - 0 1", err, sizeof(err)));
     CHECK(ai_best_move(&g, 1, uci, &eval_cp) == 1);
     CHECK(!strcmp(uci, "d2d5") && eval_cp > 500);
+
+    /* Chieu het 1 nuoc: Re8# */
+    CHECK(chess_from_fen(&g, "6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", err, sizeof(err)));
+    CHECK(ai_best_move(&g, 2, uci, &eval_cp) == 1);
+    CHECK(!strcmp(uci, "e1e8") && eval_cp > 29000);
+
+    /* Chieu het 2 nuoc bat buoc: 1. Qe8+ Rxe8 2. Rxe8# */
+    CHECK(chess_from_fen(&g, "3r2k1/5ppp/8/8/8/8/4Q1PP/4R1K1 w - - 0 1", err, sizeof(err)));
+    CHECK(ai_best_move(&g, 3, uci, &eval_cp) == 1);
+    CHECK(!strcmp(uci, "e2e8") && eval_cp > 29000);
+
+    /* Khong lay Hau an tot co Ma bao ve (c3d5 -> Nxd5) */
+    CHECK(chess_from_fen(&g, "4k3/8/5n2/3p4/8/2Q5/8/4K3 w - - 0 1", err, sizeof(err)));
+    CHECK(ai_best_move(&g, 2, uci, &eval_cp) == 1);
+    CHECK(strcmp(uci, "c3d5") != 0);
 }
 
 static void test_clock(void) {

@@ -12,6 +12,12 @@
 #include "chess.h"
 
 /**
+ * @brief Chuyen ten do kho ("easy", "medium", "hard") thanh do sau tim kiem.
+ * @return 1 (easy), 2 (medium), 3 (hard), hoac 0 neu chuoi khong hop le.
+ */
+int ai_parse_difficulty(const char *diff);
+
+/**
  * @brief Danh gia loi the the co hien tai (don vi centipawn; >0 la Trang uu the).
  * @param g Trang thai ban co can danh gia.
  * @return Diem loi the tinh bang centipawn.

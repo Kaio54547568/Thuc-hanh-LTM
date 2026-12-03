@@ -63,6 +63,9 @@ typedef struct {
     int draw_offer_side;                    /* Phe dang moi hoa (-1 neu khong co, 0/1) */
     int pos_count;                          /* So vi tri da luu ke tu nuoc di tot/an quan cuoi */
     char pos_history[MAX_POS_HISTORY][96];  /* Khoa vi tri de phat hien hoa lap lai 3 lan */
+    int ai_difficulty;                      /* Do sau AI (1=easy, 2=medium, 3=hard), 0 neu PvP */
+    int ai_side;                            /* Phe cua AI (-1 neu khong co AI, 0=Trang, 1=Den) */
+    int last_eval_cp;                       /* Diem danh gia the co moi nhat (centipawn cho Trang) */
 } Room;
 
 extern Client clients[MAX_CLIENTS];

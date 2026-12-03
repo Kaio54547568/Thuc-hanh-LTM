@@ -292,11 +292,38 @@ def run():
             assert mm_a['mode'] == 'pvp' and mm_a['time_control'] == '3+2'
             assert 175000 <= mm_a['white_time_ms'] <= 180000, mm_a
             assert mm_a['white'] == 'Loc' and mm_c['black'] == 'Khanh'
+            # HINT is forbidden in PvP ranked mode.
+            a.send('HINT', room_id=mm_a['room_id'])
+            assert a.until('ERROR')['code'] == 'HINT_NOT_ALLOWED'
             c.send('RESIGN', room_id=mm_a['room_id'])
             mm_go_a = a.until('GAME_OVER')
             mm_go_c = c.until('GAME_OVER')
             assert mm_go_a['result'] == '1-0' and mm_go_a['reason'] == 'resign'
             assert mm_go_a['white_elo_before'] == 1200 and mm_go_c['black_elo_after'] == 1200
+            # AI_START (player plays Black -> AI makes White's first move immediately) + HINT.
+            a.send('AI_START', difficulty='bad_level', color='black')
+            assert a.until('ERROR')['code'] == 'BAD_OPTION'
+            a.send('AI_START', difficulty='easy', color='black', time_control='untimed')
+            ai_init = a.until('STATE')
+            assert ai_init['mode'] == 'vs_ai' and ai_init['white'] == 'AI' and ai_init['black'] == 'Loc' and ai_init['ply'] == 0
+            ai_open = a.until('STATE')
+            assert ai_open['ply'] == 1 and ai_open['turn'] == 'black' and ai_open['last_move'] != '' and 'eval_cp' in ai_open
+            a.send('HINT', room_id=ai_open['room_id'])
+            hint = a.until('HINT_RESULT')
+            assert len(hint['best_uci']) >= 4 and isinstance(hint['eval_cp'], int), hint
+            a.send('RESIGN', room_id=ai_open['room_id'])
+            assert a.until('GAME_OVER')['result'] == '1-0'
+            # AI_START (player plays White -> sends MOVE, AI responds automatically).
+            a.send('AI_START', difficulty='medium', color='white', time_control='untimed')
+            ai_w0 = a.until('STATE')
+            assert ai_w0['mode'] == 'vs_ai' and ai_w0['white'] == 'Loc' and ai_w0['black'] == 'AI'
+            a.send('MOVE', room_id=ai_w0['room_id'], uci='e2e4')
+            ai_w1 = a.until('STATE')
+            assert ai_w1['ply'] == 1 and ai_w1['last_move'] == 'e2e4' and ai_w1['eval_cp'] != 0
+            ai_w2 = a.until('STATE')
+            assert ai_w2['ply'] == 2 and ai_w2['turn'] == 'white' and ai_w2['last_move'] != ''
+            a.send('RESIGN', room_id=ai_w0['room_id'])
+            assert a.until('GAME_OVER')['result'] == '0-1'
             with sqlite3.connect(database) as db:
                 games = db.execute('SELECT result,reason FROM games ORDER BY id').fetchall()
                 assert games == [
@@ -308,7 +335,11 @@ def run():
                     ('1-0', 'checkmate'),
                     ('0-1', 'timeout'),
                     ('1-0', 'resign'),
+                    ('1-0', 'resign'),
+                    ('0-1', 'resign'),
                 ], games
+                assert db.execute('SELECT mode FROM games WHERE id=9').fetchone()[0] == 'vs_ai'
+                assert db.execute('SELECT eval_cp FROM moves WHERE game_id=10 AND ply=1').fetchone()[0] != 0
                 assert db.execute('SELECT mode,time_control FROM games WHERE id=6').fetchone() == ('custom', 'untimed')
                 assert db.execute('SELECT mode,time_control FROM games WHERE id=7').fetchone() == ('pvp', 'sec:1+0')
                 assert db.execute('SELECT uci,san FROM moves WHERE game_id=1 ORDER BY ply').fetchall() == [
