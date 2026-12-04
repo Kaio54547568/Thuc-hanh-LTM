@@ -31,7 +31,7 @@ static gboolean tick(gpointer data){
     int white=!strcmp(test_name,"Loc");
     if((phase==2 || phase==3) && !app.playing && moves>0){
         const char *result=gtk_label_get_text(GTK_LABEL(app.result));
-        if(!strstr(result,"0-1") || !strstr(result,"checkmate")){g_printerr("Wrong result %s\n",result);g_application_quit(G_APPLICATION(application));return G_SOURCE_REMOVE;}
+        if(!strstr(result,"0-1") || (!strstr(result,"Chiếu hết") && !strstr(result,"checkmate"))){g_printerr("Wrong result %s\n",result);g_application_quit(G_APPLICATION(application));return G_SOURCE_REMOVE;}
         if(gtk_widget_get_sensitive(app.squares[0])||gtk_widget_get_sensitive(app.resign)){g_printerr("Board not locked\n");g_application_quit(G_APPLICATION(application));return G_SOURCE_REMOVE;}
         finished_at=now;phase=4;
     }

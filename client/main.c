@@ -10,6 +10,12 @@
 
 App app;
 
+static GtkWidget *header_title = NULL;
+static GtkWidget *tab_play = NULL, *tab_replay = NULL, *tab_tourney = NULL;
+static gboolean has_game_over_result = FALSE;
+static char go_result[16], go_reason[32];
+static int go_elo_before = 0, go_elo_after = 0;
+
 void ui_board_set_check_flag(gboolean in_check);
 
 void client_set_status(const char *s) {
@@ -54,7 +60,9 @@ static void handle_state_event(const cJSON *j) {
     app.room = rid->valueint;
     app.playing = TRUE;
     app.matching = FALSE;
-    app.my_side = !strcmp(app.username, json_string(j, "black")) ? 1 : 0;
+    g_strlcpy(app.white_player, json_string(j, "white"), sizeof(app.white_player));
+    g_strlcpy(app.black_player, json_string(j, "black"), sizeof(app.black_player));
+    app.my_side = !strcmp(app.username, app.black_player) ? 1 : 0;
     memcpy(app.board, board, 65);
     g_strlcpy(app.turn, json_string(j, "turn"), sizeof(app.turn));
     g_strlcpy(app.mode, json_string(j, "mode"), sizeof(app.mode));
@@ -84,24 +92,17 @@ static void handle_state_event(const cJSON *j) {
     app.state_synced_us = g_get_monotonic_time();
     app.last_eval_cp = cJSON_IsNumber(eval_j) ? eval_j->valueint : 0;
 
-    gboolean in_check = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "check"));
-    ui_board_set_check_flag(in_check);
+    app.in_check = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "check"));
+    ui_board_set_check_flag(app.in_check);
+    has_game_over_result = FALSE;
 
-    char info[256];
-    g_snprintf(info, sizeof(info), "%s vs %s  [%s · %s]\nYou: %s · Turn: %s%s%s",
-               json_string(j, "white"), json_string(j, "black"),
-               app.mode[0] ? app.mode : "pvp",
-               app.time_control[0] ? app.time_control : "untimed",
-               app.my_side ? "Black" : "White", app.turn,
-               in_check ? " · CHECK" : "",
-               app.game_paused ? " · PAUSED" : "");
-    gtk_label_set_text(GTK_LABEL(app.info), info);
+    ui_board_apply_lang();
     gtk_label_set_text(GTK_LABEL(app.result), "");
     ui_lobby_clear_invites();
     ui_lobby_on_auth_state();
     ui_board_update_controls();
     ui_render_board();
-    client_set_status("Board confirmed by server.");
+    client_set_status(tr(T_ST_BOARD_CONFIRMED));
 }
 
 static void show_offer_banner(int kind, int room_id, const char *text) {
@@ -128,11 +129,11 @@ static gboolean process_events(gpointer data) {
                 gtk_editable_set_text(GTK_EDITABLE(app.name), app.username);
                 app.user_id = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "user_id"));
                 app.my_elo = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "elo"));
-                client_set_status("Authenticated. Ready to play.");
+                client_set_status(tr(T_ST_AUTH_OK));
             } else {
                 app.user_id = 0;
                 app.my_elo = 1200;
-                client_set_status("Joined as guest. Challenge an available player.");
+                client_set_status(tr(T_ST_GUEST_OK));
             }
             const char *tok = json_string(j, "session_token");
             if (*tok) g_strlcpy(app.session_token, tok, sizeof(app.session_token));
@@ -147,8 +148,10 @@ static gboolean process_events(gpointer data) {
                 if (app.last_rtt_ms < 0) app.last_rtt_ms = 0;
                 app.ping_sent_ms = 0;
                 if (app.rtt_label) {
-                    char rtxt[32];
-                    g_snprintf(rtxt, sizeof(rtxt), "RTT: %d ms", app.last_rtt_ms);
+                    char rtxt[48];
+                    g_snprintf(rtxt, sizeof(rtxt), "%s: %d ms",
+                               i18n_get_lang() == LANG_VI ? "Độ trễ" : "RTT",
+                               app.last_rtt_ms);
                     gtk_label_set_text(GTK_LABEL(app.rtt_label), rtxt);
                 }
             }
@@ -179,29 +182,32 @@ static gboolean process_events(gpointer data) {
             app.hint_to_sq = (strlen(best) >= 4) ? uci_sq(best + 2) : -1;
             const cJSON *ecp = cJSON_GetObjectItemCaseSensitive(j, "eval_cp");
             char msg_buf[96];
-            g_snprintf(msg_buf, sizeof(msg_buf), "Hint: %s (eval %+d cp)",
+            g_snprintf(msg_buf, sizeof(msg_buf), tr(T_ST_HINT_FMT),
                        best, cJSON_IsNumber(ecp) ? ecp->valueint : 0);
             client_set_status(msg_buf);
             ui_render_board();
         } else if (!strcmp(type, "DRAW_OFFERED")) {
             char msg_buf[96];
-            g_snprintf(msg_buf, sizeof(msg_buf), "%s offers a draw.", json_string(j, "from"));
+            g_snprintf(msg_buf, sizeof(msg_buf), tr(T_OFFER_DRAW), json_string(j, "from"));
             show_offer_banner(1, (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "room_id")), msg_buf);
         } else if (!strcmp(type, "PAUSE_OFFERED")) {
             char msg_buf[96];
-            g_snprintf(msg_buf, sizeof(msg_buf), "%s requests a pause.", json_string(j, "from"));
+            g_snprintf(msg_buf, sizeof(msg_buf), tr(T_OFFER_PAUSE), json_string(j, "from"));
             show_offer_banner(2, (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "room_id")), msg_buf);
         } else if (!strcmp(type, "REMATCH_OFFERED")) {
             char msg_buf[96];
-            g_snprintf(msg_buf, sizeof(msg_buf), "%s invites you to a rematch!", json_string(j, "from"));
+            g_snprintf(msg_buf, sizeof(msg_buf), tr(T_OFFER_REMATCH), json_string(j, "from"));
             show_offer_banner(3, (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(j, "room_id")), msg_buf);
-        } else if (!strcmp(type, "DRAW_DECLINED") || !strcmp(type, "PAUSE_DECLINED") ||
-                   !strcmp(type, "REMATCH_CLOSED")) {
-            client_set_status(type);
+        } else if (!strcmp(type, "DRAW_DECLINED")) {
+            client_set_status(tr(T_ST_DRAW_DECLINED));
+        } else if (!strcmp(type, "PAUSE_DECLINED")) {
+            client_set_status(tr(T_ST_PAUSE_DECLINED));
+        } else if (!strcmp(type, "REMATCH_CLOSED")) {
+            client_set_status(tr(T_ST_REMATCH_CLOSED));
         } else if (!strcmp(type, "MATCHMAKE_STATUS")) {
             app.matching = !strcmp(json_string(j, "status"), "queued");
             ui_lobby_on_auth_state();
-            client_set_status(app.matching ? "Searching for Elo match..." : "Matchmaking cancelled.");
+            client_set_status(app.matching ? tr(T_ST_SEARCHING) : tr(T_ST_MATCH_CANCELLED));
         } else if (!strcmp(type, "PGN_DATA")) {
             ui_board_show_pgn_dialog(json_string(j, "pgn"));
         } else if (!strcmp(type, "CHAT_MSG")) {
@@ -223,28 +229,35 @@ static gboolean process_events(gpointer data) {
                                        : (cJSON_IsNumber(wa) ? wa->valueint : my_before);
             if (app.user_id > 0) app.my_elo = my_after;
 
+            has_game_over_result = TRUE;
+            g_strlcpy(go_result, json_string(j, "result"), sizeof(go_result));
+            g_strlcpy(go_reason, json_string(j, "reason"), sizeof(go_reason));
+            go_elo_before = my_before;
+            go_elo_after = my_after;
+
             char text[160];
             if (my_after != my_before) {
-                g_snprintf(text, sizeof(text), "Result %s · %s · Elo %d -> %d (%+d)",
-                           json_string(j, "result"), json_string(j, "reason"),
+                g_snprintf(text, sizeof(text), "%s %s · %s · Elo %d -> %d (%+d)",
+                           tr(T_RESULT_WORD), go_result, i18n_reason(go_reason),
                            my_before, my_after, my_after - my_before);
             } else {
-                g_snprintf(text, sizeof(text), "Result %s · %s",
-                           json_string(j, "result"), json_string(j, "reason"));
+                g_snprintf(text, sizeof(text), "%s %s · %s",
+                           tr(T_RESULT_WORD), go_result, i18n_reason(go_reason));
             }
             gtk_label_set_text(GTK_LABEL(app.result), text);
             app.rematch_room_id = cJSON_IsNumber(rid) ? rid->valueint : app.room;
             app.playing = FALSE;
             app.game_paused = FALSE;
+            app.in_check = FALSE;
             app.selected = -1;
             app.offer_kind = 0;
             if (app.offer_banner) gtk_widget_set_visible(app.offer_banner, FALSE);
             memset(app.legal_targets, 0, sizeof(app.legal_targets));
-            gtk_label_set_text(GTK_LABEL(app.invite), "Game finished");
+            gtk_label_set_text(GTK_LABEL(app.invite), tr(T_GAME_FINISHED));
             ui_lobby_on_auth_state();
             ui_board_update_controls();
             ui_render_board();
-            client_set_status("Game finished. Rematch or challenge again.");
+            client_set_status(tr(T_ST_GAME_OVER));
         } else if (!strcmp(type, "ERROR")) {
             char text[256];
             g_snprintf(text, sizeof(text), "%s %s",
@@ -252,7 +265,7 @@ static gboolean process_events(gpointer data) {
             client_set_status(text);
             if (!app.connected) g_atomic_int_set(&app.stop, 1);
         } else if (!strcmp(type, "CHALLENGE_SENT")) {
-            client_set_status("Challenge sent. Waiting for acceptance (30s).");
+            client_set_status(tr(T_ST_CHALLENGE_SENT));
         } else if (!strcmp(type, "DISCONNECTED")) {
             client_on_disconnected(json_string(j, "detail"));
         } else {
@@ -292,16 +305,63 @@ static gboolean on_close(GtkWindow *window, gpointer data) {
     return FALSE;
 }
 
+void ui_apply_language(void) {
+    if (app.window) gtk_window_set_title(GTK_WINDOW(app.window), tr(T_WIN_TITLE));
+    if (header_title) gtk_label_set_text(GTK_LABEL(header_title), tr(T_HEADER_TITLE));
+    if (app.lang_btn) gtk_button_set_label(GTK_BUTTON(app.lang_btn), tr(T_LANG_BTN));
+    if (app.stack && tab_play) {
+        gtk_stack_page_set_title(gtk_stack_get_page(GTK_STACK(app.stack), tab_play), tr(T_TAB_ARENA));
+        gtk_stack_page_set_title(gtk_stack_get_page(GTK_STACK(app.stack), tab_replay), tr(T_TAB_PROFILE));
+        gtk_stack_page_set_title(gtk_stack_get_page(GTK_STACK(app.stack), tab_tourney), tr(T_TAB_TOURNEY));
+    }
+    if (app.rtt_label) {
+        if (app.last_rtt_ms > 0) {
+            char rtxt[48];
+            g_snprintf(rtxt, sizeof(rtxt), "%s: %d ms",
+                       i18n_get_lang() == LANG_VI ? "Độ trễ" : "RTT", app.last_rtt_ms);
+            gtk_label_set_text(GTK_LABEL(app.rtt_label), rtxt);
+        } else {
+            gtk_label_set_text(GTK_LABEL(app.rtt_label), tr(T_RTT_UNKNOWN));
+        }
+    }
+    if (!app.connected && app.status) client_set_status(tr(T_STATUS_NOT_CONNECTED));
+    if (has_game_over_result && app.result) {
+        char text[160];
+        if (go_elo_after != go_elo_before) {
+            g_snprintf(text, sizeof(text), "%s %s · %s · Elo %d -> %d (%+d)",
+                       tr(T_RESULT_WORD), go_result, i18n_reason(go_reason),
+                       go_elo_before, go_elo_after, go_elo_after - go_elo_before);
+        } else {
+            g_snprintf(text, sizeof(text), "%s %s · %s",
+                       tr(T_RESULT_WORD), go_result, i18n_reason(go_reason));
+        }
+        gtk_label_set_text(GTK_LABEL(app.result), text);
+    }
+
+    ui_lobby_apply_lang();
+    ui_board_apply_lang();
+    ui_replay_apply_lang();
+    ui_tournament_apply_lang();
+}
+
+static void on_toggle_language(GtkButton *btn, gpointer data) {
+    (void)btn;
+    (void)data;
+    i18n_toggle_lang();
+    ui_apply_language();
+}
+
 /* Khoi tao cua so chinh GTK 4, CSS theme, GtkStack va cac timer su kien. */
 static void activate(GtkApplication *application, gpointer data) {
     (void)data;
+    i18n_init();
     app.last_from_sq = app.last_to_sq = -1;
     app.hint_from_sq = app.hint_to_sq = -1;
     app.my_elo = 1200;
 
     app.window = gtk_application_window_new(application);
-    gtk_window_set_title(GTK_WINDOW(app.window), "Chess Network Lab · v1.0");
-    gtk_window_set_default_size(GTK_WINDOW(app.window), 1240, 820);
+    gtk_window_set_title(GTK_WINDOW(app.window), tr(T_WIN_TITLE));
+    gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 840);
     g_signal_connect(app.window, "close-request", G_CALLBACK(on_close), NULL);
 
     GtkCssProvider *css = gtk_css_provider_new();
@@ -347,36 +407,41 @@ static void activate(GtkApplication *application, gpointer data) {
     app.stack = gtk_stack_new();
     gtk_widget_set_vexpand(app.stack, TRUE);
 
-    GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    GtkWidget *title = ui_label("CHESS / NETWORK LAB");
-    gtk_widget_add_css_class(title, "title");
+    GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    header_title = ui_label(tr(T_HEADER_TITLE));
+    gtk_widget_add_css_class(header_title, "title");
     GtkWidget *switcher = gtk_stack_switcher_new();
     gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(app.stack));
 
-    app.self_badge = gtk_label_new("Offline");
+    app.self_badge = gtk_label_new(tr(T_OFFLINE));
     gtk_widget_add_css_class(app.self_badge, "clock-pill");
-    app.rtt_label = gtk_label_new("RTT: -- ms");
+    app.rtt_label = gtk_label_new(tr(T_RTT_UNKNOWN));
     gtk_widget_add_css_class(app.rtt_label, "clock-pill");
-    gtk_widget_set_hexpand(title, TRUE);
-    gtk_box_append(GTK_BOX(header), title);
+    app.lang_btn = gtk_button_new_with_label(tr(T_LANG_BTN));
+    g_signal_connect(app.lang_btn, "clicked", G_CALLBACK(on_toggle_language), NULL);
+    gtk_widget_set_hexpand(header_title, TRUE);
+    gtk_box_append(GTK_BOX(header), header_title);
     gtk_box_append(GTK_BOX(header), switcher);
     gtk_box_append(GTK_BOX(header), app.self_badge);
     gtk_box_append(GTK_BOX(header), app.rtt_label);
+    gtk_box_append(GTK_BOX(header), app.lang_btn);
     gtk_box_append(GTK_BOX(root), header);
 
     gtk_box_append(GTK_BOX(root), ui_build_connection_bar());
 
-    GtkWidget *play_content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-    gtk_widget_set_vexpand(play_content, TRUE);
-    gtk_box_append(GTK_BOX(play_content), ui_build_board_panel());
-    gtk_box_append(GTK_BOX(play_content), ui_build_lobby_panel());
+    tab_play = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+    gtk_widget_set_vexpand(tab_play, TRUE);
+    gtk_box_append(GTK_BOX(tab_play), ui_build_board_panel());
+    gtk_box_append(GTK_BOX(tab_play), ui_build_lobby_panel());
+    tab_replay = ui_build_replay_panel();
+    tab_tourney = ui_build_tournament_panel();
 
-    gtk_stack_add_titled(GTK_STACK(app.stack), play_content, "play", "Play Arena");
-    gtk_stack_add_titled(GTK_STACK(app.stack), ui_build_replay_panel(), "replay", "Profile & Replay");
-    gtk_stack_add_titled(GTK_STACK(app.stack), ui_build_tournament_panel(), "tourney", "Watch & Tourney");
+    gtk_stack_add_titled(GTK_STACK(app.stack), tab_play, "play", tr(T_TAB_ARENA));
+    gtk_stack_add_titled(GTK_STACK(app.stack), tab_replay, "replay", tr(T_TAB_PROFILE));
+    gtk_stack_add_titled(GTK_STACK(app.stack), tab_tourney, "tourney", tr(T_TAB_TOURNEY));
     gtk_box_append(GTK_BOX(root), app.stack);
 
-    app.status = ui_label("Not connected");
+    app.status = ui_label(tr(T_STATUS_NOT_CONNECTED));
     gtk_box_append(GTK_BOX(root), app.status);
 
     memcpy(app.board, "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR", 65);

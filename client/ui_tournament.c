@@ -11,6 +11,7 @@
 #include <string.h>
 
 static struct {
+    GtkWidget *lbl_spec, *lbl_tourney;
     GtkWidget *rooms_refresh, *watch_leave, *rooms_list, *watch_info;
     GtkWidget *spec_squares[64], *spec_chat_view, *spec_chat_entry, *spec_chat_send;
     GtkWidget *t_name, *t_size, *t_tc, *t_fill_ai, *t_create_btn;
@@ -19,6 +20,7 @@ static struct {
     int watched_room_id;
     int selected_tid;
     char watch_white[25], watch_black[25];
+    cJSON *cached_rooms, *cached_tourneys, *cached_t_state, *cached_watch_state;
 } ut;
 
 static void render_spectator_board(const char *board) {
@@ -42,7 +44,11 @@ static void on_watch_leave(GtkButton *btn, gpointer data) {
     cJSON_AddNumberToObject(req, "room_id", ut.watched_room_id);
     client_send_command(req);
     ut.watched_room_id = 0;
-    gtk_label_set_text(GTK_LABEL(ut.watch_info), "Left spectator room.");
+    if (ut.cached_watch_state) {
+        cJSON_Delete(ut.cached_watch_state);
+        ut.cached_watch_state = NULL;
+    }
+    gtk_label_set_text(GTK_LABEL(ut.watch_info), tr(T_WATCH_LEFT));
     gtk_widget_set_sensitive(ut.watch_leave, FALSE);
     gtk_widget_set_sensitive(ut.spec_chat_entry, FALSE);
     gtk_widget_set_sensitive(ut.spec_chat_send, FALSE);
@@ -100,7 +106,7 @@ static void on_t_refresh(GtkButton *btn, gpointer data) {
 static void on_t_action(GtkButton *btn, gpointer data) {
     (void)btn;
     if (ut.selected_tid <= 0) {
-        client_set_status("Select a tournament first.");
+        client_set_status(tr(T_ST_SELECT_TOURNEY));
         return;
     }
     cJSON *req = client_command((const char *)data);
@@ -128,18 +134,22 @@ static void set_tourney_buttons_enabled(gboolean online) {
 }
 
 static void render_tournament_bracket(const cJSON *t) {
+    if (!t) {
+        if (ut.t_summary) gtk_label_set_text(GTK_LABEL(ut.t_summary), tr(T_T_NONE_SELECTED));
+        return;
+    }
     int tid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(t, "tournament_id"));
     ut.selected_tid = tid;
 
     char sum[192];
     const char *winner = json_string(t, "winner");
-    g_snprintf(sum, sizeof(sum), "Cup #%d: %s · %s · Round %d%s%s",
-               tid, json_string(t, "name"), json_string(t, "status"),
+    g_snprintf(sum, sizeof(sum), tr(T_T_CUP_FMT),
+               tid, json_string(t, "name"), i18n_tourney_status(json_string(t, "status")),
                (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(t, "round")),
-               *winner ? " · Winner: " : "", winner);
+               *winner ? tr(T_T_WINNER_PREFIX) : "", winner);
     gtk_label_set_text(GTK_LABEL(ut.t_summary), sum);
 
-    GString *txt = g_string_new("Participants:\n");
+    GString *txt = g_string_new(tr(T_T_PARTICIPANTS));
     const cJSON *players = cJSON_GetObjectItemCaseSensitive(t, "players");
     const cJSON *p;
     cJSON_ArrayForEach(p, players) {
@@ -148,7 +158,7 @@ static void render_tournament_bracket(const cJSON *t) {
                                (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(p, "elo")),
                                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "is_ai")) ? " [AI]" : "");
     }
-    g_string_append(txt, "\nKnockout Bracket:\n");
+    g_string_append(txt, tr(T_T_BRACKET));
     const cJSON *matches = cJSON_GetObjectItemCaseSensitive(t, "matches");
     const cJSON *m;
     cJSON_ArrayForEach(m, matches) {
@@ -157,7 +167,7 @@ static void render_tournament_bracket(const cJSON *t) {
                                (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(m, "round")),
                                (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(m, "slot")) + 1,
                                json_string(m, "white"), json_string(m, "black"),
-                               json_string(m, "status"),
+                               i18n_tourney_status(json_string(m, "status")),
                                *mw ? " -> " : "", mw);
     }
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ut.t_bracket_view)),
@@ -175,13 +185,13 @@ GtkWidget *ui_build_tournament_panel(void) {
     gtk_box_append(GTK_BOX(root), left);
 
     GtkWidget *lhdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *ltitle = ui_label("LIVE UDP SPECTATOR");
-    gtk_widget_set_hexpand(ltitle, TRUE);
-    ut.rooms_refresh = gtk_button_new_with_label("Refresh Rooms");
-    ut.watch_leave = gtk_button_new_with_label("Leave Watch");
+    ut.lbl_spec = ui_label(tr(T_HDR_SPECTATOR));
+    gtk_widget_set_hexpand(ut.lbl_spec, TRUE);
+    ut.rooms_refresh = gtk_button_new_with_label(tr(T_BTN_REFRESH_ROOMS));
+    ut.watch_leave = gtk_button_new_with_label(tr(T_BTN_LEAVE_WATCH));
     g_signal_connect(ut.rooms_refresh, "clicked", G_CALLBACK(on_refresh_rooms), NULL);
     g_signal_connect(ut.watch_leave, "clicked", G_CALLBACK(on_watch_leave), NULL);
-    gtk_box_append(GTK_BOX(lhdr), ltitle);
+    gtk_box_append(GTK_BOX(lhdr), ut.lbl_spec);
     gtk_box_append(GTK_BOX(lhdr), ut.rooms_refresh);
     gtk_box_append(GTK_BOX(lhdr), ut.watch_leave);
     gtk_box_append(GTK_BOX(left), lhdr);
@@ -194,7 +204,7 @@ GtkWidget *ui_build_tournament_panel(void) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(rscroll), ut.rooms_list);
     gtk_box_append(GTK_BOX(left), rscroll);
 
-    ut.watch_info = ui_label("Select a live room to watch over UDP.");
+    ut.watch_info = ui_label(tr(T_WATCH_SELECT));
     gtk_box_append(GTK_BOX(left), ut.watch_info);
 
     GtkWidget *aspect = gtk_aspect_frame_new(0.5f, 0.5f, 1.0f, FALSE);
@@ -223,9 +233,9 @@ GtkWidget *ui_build_tournament_panel(void) {
 
     GtkWidget *crow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     ut.spec_chat_entry = ui_entry("", 160);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(ut.spec_chat_entry), "Spectator chat...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ut.spec_chat_entry), tr(T_PH_SPEC_CHAT));
     gtk_widget_set_hexpand(ut.spec_chat_entry, TRUE);
-    ut.spec_chat_send = gtk_button_new_with_label("Send");
+    ut.spec_chat_send = gtk_button_new_with_label(tr(T_BTN_SEND));
     g_signal_connect(ut.spec_chat_send, "clicked", G_CALLBACK(on_send_spec_chat), NULL);
     g_signal_connect(ut.spec_chat_entry, "activate", G_CALLBACK(on_send_spec_chat), NULL);
     gtk_box_append(GTK_BOX(crow), ut.spec_chat_entry);
@@ -234,21 +244,22 @@ GtkWidget *ui_build_tournament_panel(void) {
 
     /* Nua phai: Giai dau Knockout 4/8 nguoi. */
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_size_request(right, 450, -1);
+    gtk_widget_set_size_request(right, 470, -1);
     gtk_widget_add_css_class(right, "panel");
     gtk_box_append(GTK_BOX(root), right);
 
-    gtk_box_append(GTK_BOX(right), ui_label("MINI KNOCKOUT TOURNAMENTS"));
+    ut.lbl_tourney = ui_label(tr(T_HDR_TOURNEY));
+    gtk_box_append(GTK_BOX(right), ut.lbl_tourney);
     GtkWidget *form = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     ut.t_name = ui_entry("Mini Cup", 110);
     gtk_widget_set_hexpand(ut.t_name, TRUE);
-    const char *sizes[] = {"4 Players", "8 Players", NULL};
-    const char *tcs[] = {"Untimed", "1+0", "3+2", "5+0", "10+0", NULL};
+    const char *sizes[] = {tr(T_T_SIZE_4), tr(T_T_SIZE_8), NULL};
+    const char *tcs[] = {tr(T_TC_UNTIMED), "1+0", "3+2", "5+0", "10+0", NULL};
     ut.t_size = gtk_drop_down_new_from_strings(sizes);
     ut.t_tc = gtk_drop_down_new_from_strings(tcs);
-    ut.t_fill_ai = gtk_check_button_new_with_label("Fill AI");
+    ut.t_fill_ai = gtk_check_button_new_with_label(tr(T_BTN_FILL_AI));
     gtk_check_button_set_active(GTK_CHECK_BUTTON(ut.t_fill_ai), TRUE);
-    ut.t_create_btn = gtk_button_new_with_label("Create");
+    ut.t_create_btn = gtk_button_new_with_label(tr(T_BTN_CREATE));
     gtk_widget_add_css_class(ut.t_create_btn, "primary");
     g_signal_connect(ut.t_create_btn, "clicked", G_CALLBACK(on_t_create), NULL);
     gtk_box_append(GTK_BOX(form), ut.t_name);
@@ -259,10 +270,10 @@ GtkWidget *ui_build_tournament_panel(void) {
     gtk_box_append(GTK_BOX(right), form);
 
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    ut.t_refresh_btn = gtk_button_new_with_label("List");
-    ut.t_join_btn = gtk_button_new_with_label("Join");
-    ut.t_leave_btn = gtk_button_new_with_label("Leave");
-    ut.t_start_btn = gtk_button_new_with_label("Start");
+    ut.t_refresh_btn = gtk_button_new_with_label(tr(T_BTN_LIST));
+    ut.t_join_btn = gtk_button_new_with_label(tr(T_BTN_JOIN));
+    ut.t_leave_btn = gtk_button_new_with_label(tr(T_BTN_LEAVE));
+    ut.t_start_btn = gtk_button_new_with_label(tr(T_BTN_START));
     g_signal_connect(ut.t_refresh_btn, "clicked", G_CALLBACK(on_t_refresh), NULL);
     g_signal_connect(ut.t_join_btn, "clicked", G_CALLBACK(on_t_action), "TOURNAMENT_JOIN");
     g_signal_connect(ut.t_leave_btn, "clicked", G_CALLBACK(on_t_action), "TOURNAMENT_LEAVE");
@@ -281,7 +292,7 @@ GtkWidget *ui_build_tournament_panel(void) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(tl_scroll), ut.t_list);
     gtk_box_append(GTK_BOX(right), tl_scroll);
 
-    ut.t_summary = ui_label("No tournament selected.");
+    ut.t_summary = ui_label(tr(T_T_NONE_SELECTED));
     gtk_box_append(GTK_BOX(right), ut.t_summary);
 
     ut.t_bracket_view = gtk_text_view_new();
@@ -295,6 +306,110 @@ GtkWidget *ui_build_tournament_panel(void) {
     return root;
 }
 
+static void render_rooms_rows(const cJSON *arr) {
+    if (!ut.rooms_list) return;
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(ut.rooms_list))) {
+        gtk_list_box_remove(GTK_LIST_BOX(ut.rooms_list), child);
+    }
+    if (!arr) return;
+    const cJSON *rm;
+    cJSON_ArrayForEach(rm, arr) {
+        int rid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(rm, "room_id"));
+        char line[160];
+        g_snprintf(line, sizeof(line), tr(T_ROOM_LINE_FMT),
+                   rid, json_string(rm, "white"), json_string(rm, "black"),
+                   i18n_mode(json_string(rm, "mode")), json_string(rm, "time_control"),
+                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(rm, "ply")),
+                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(rm, "spectators_count")));
+        GtkWidget *row = gtk_list_box_row_new();
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), ui_label(line));
+        g_object_set_data(G_OBJECT(row), "watch-room-id", GINT_TO_POINTER(rid));
+        gtk_list_box_append(GTK_LIST_BOX(ut.rooms_list), row);
+    }
+}
+
+static void render_tourney_rows(const cJSON *arr) {
+    if (!ut.t_list) return;
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(ut.t_list))) {
+        gtk_list_box_remove(GTK_LIST_BOX(ut.t_list), child);
+    }
+    if (!arr) return;
+    const cJSON *t;
+    cJSON_ArrayForEach(t, arr) {
+        int tid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(t, "tournament_id"));
+        const cJSON *pl = cJSON_GetObjectItemCaseSensitive(t, "players");
+        char line[160];
+        g_snprintf(line, sizeof(line), "#%d %s · %s · %d/%d · %s",
+                   tid, json_string(t, "name"), i18n_tourney_status(json_string(t, "status")),
+                   cJSON_GetArraySize(pl),
+                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(t, "max_players")),
+                   json_string(t, "time_control"));
+        GtkWidget *row = gtk_list_box_row_new();
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), ui_label(line));
+        g_object_set_data(G_OBJECT(row), "tid", GINT_TO_POINTER(tid));
+        gtk_list_box_append(GTK_LIST_BOX(ut.t_list), row);
+    }
+}
+
+static void render_watch_info_from_cache(void) {
+    if (!ut.watch_info) return;
+    if (ut.watched_room_id <= 0 || !ut.cached_watch_state) {
+        gtk_label_set_text(GTK_LABEL(ut.watch_info), tr(T_WATCH_SELECT));
+        return;
+    }
+    const cJSON *msg = ut.cached_watch_state;
+    char info[192];
+    if (!strcmp(json_string(msg, "type"), "WATCH_OK")) {
+        const cJSON *st = cJSON_GetObjectItemCaseSensitive(msg, "state");
+        g_snprintf(info, sizeof(info), tr(T_WATCH_START_FMT),
+                   ut.watched_room_id, ut.watch_white, ut.watch_black,
+                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "udp_port")),
+                   i18n_side(json_string(st, "turn")));
+    } else {
+        const char *res = json_string(msg, "result");
+        if (*res) {
+            g_snprintf(info, sizeof(info), tr(T_WATCH_END_FMT),
+                       ut.watched_room_id, ut.watch_white, ut.watch_black,
+                       res, i18n_reason(json_string(msg, "reason")));
+        } else {
+            g_snprintf(info, sizeof(info), tr(T_WATCH_LIVE_FMT),
+                       ut.watched_room_id,
+                       (unsigned)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "seq")),
+                       ut.watch_white, ut.watch_black, i18n_side(json_string(msg, "turn")),
+                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "spectators_count")),
+                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "eval_cp")));
+        }
+    }
+    gtk_label_set_text(GTK_LABEL(ut.watch_info), info);
+}
+
+void ui_tournament_apply_lang(void) {
+    if (ut.lbl_spec) gtk_label_set_text(GTK_LABEL(ut.lbl_spec), tr(T_HDR_SPECTATOR));
+    if (ut.rooms_refresh) gtk_button_set_label(GTK_BUTTON(ut.rooms_refresh), tr(T_BTN_REFRESH_ROOMS));
+    if (ut.watch_leave) gtk_button_set_label(GTK_BUTTON(ut.watch_leave), tr(T_BTN_LEAVE_WATCH));
+    if (ut.spec_chat_entry) gtk_entry_set_placeholder_text(GTK_ENTRY(ut.spec_chat_entry), tr(T_PH_SPEC_CHAT));
+    if (ut.spec_chat_send) gtk_button_set_label(GTK_BUTTON(ut.spec_chat_send), tr(T_BTN_SEND));
+
+    if (ut.lbl_tourney) gtk_label_set_text(GTK_LABEL(ut.lbl_tourney), tr(T_HDR_TOURNEY));
+    const char *sizes[] = {tr(T_T_SIZE_4), tr(T_T_SIZE_8), NULL};
+    const char *tcs[] = {tr(T_TC_UNTIMED), "1+0", "3+2", "5+0", "10+0", NULL};
+    i18n_dropdown_set_strings(ut.t_size, sizes);
+    i18n_dropdown_set_strings(ut.t_tc, tcs);
+    if (ut.t_fill_ai) gtk_check_button_set_label(GTK_CHECK_BUTTON(ut.t_fill_ai), tr(T_BTN_FILL_AI));
+    if (ut.t_create_btn) gtk_button_set_label(GTK_BUTTON(ut.t_create_btn), tr(T_BTN_CREATE));
+    if (ut.t_refresh_btn) gtk_button_set_label(GTK_BUTTON(ut.t_refresh_btn), tr(T_BTN_LIST));
+    if (ut.t_join_btn) gtk_button_set_label(GTK_BUTTON(ut.t_join_btn), tr(T_BTN_JOIN));
+    if (ut.t_leave_btn) gtk_button_set_label(GTK_BUTTON(ut.t_leave_btn), tr(T_BTN_LEAVE));
+    if (ut.t_start_btn) gtk_button_set_label(GTK_BUTTON(ut.t_start_btn), tr(T_BTN_START));
+
+    render_watch_info_from_cache();
+    render_rooms_rows(ut.cached_rooms);
+    render_tourney_rows(ut.cached_tourneys);
+    render_tournament_bracket(ut.cached_t_state);
+}
+
 void ui_tournament_handle_event(const char *type, const cJSON *msg) {
     if (!strcmp(type, "WELCOME") || !strcmp(type, "AUTH_OK")) {
         set_tourney_buttons_enabled(TRUE);
@@ -306,25 +421,10 @@ void ui_tournament_handle_event(const char *type, const cJSON *msg) {
         return;
     }
     if (!strcmp(type, "ROOMS_LIST")) {
-        GtkWidget *child;
-        while ((child = gtk_widget_get_first_child(ut.rooms_list))) {
-            gtk_list_box_remove(GTK_LIST_BOX(ut.rooms_list), child);
-        }
+        if (ut.cached_rooms) cJSON_Delete(ut.cached_rooms);
         const cJSON *arr = cJSON_GetObjectItemCaseSensitive(msg, "rooms");
-        const cJSON *rm;
-        cJSON_ArrayForEach(rm, arr) {
-            int rid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(rm, "room_id"));
-            char line[160];
-            g_snprintf(line, sizeof(line), "#%d · %s vs %s · %s/%s · Ply %d · Viewers: %d",
-                       rid, json_string(rm, "white"), json_string(rm, "black"),
-                       json_string(rm, "mode"), json_string(rm, "time_control"),
-                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(rm, "ply")),
-                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(rm, "spectators_count")));
-            GtkWidget *row = gtk_list_box_row_new();
-            gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), ui_label(line));
-            g_object_set_data(G_OBJECT(row), "watch-room-id", GINT_TO_POINTER(rid));
-            gtk_list_box_append(GTK_LIST_BOX(ut.rooms_list), row);
-        }
+        ut.cached_rooms = arr ? cJSON_Duplicate(arr, 1) : NULL;
+        render_rooms_rows(ut.cached_rooms);
         return;
     }
     if (!strcmp(type, "WATCH_OK")) {
@@ -333,33 +433,18 @@ void ui_tournament_handle_event(const char *type, const cJSON *msg) {
         g_strlcpy(ut.watch_white, json_string(st, "white"), sizeof(ut.watch_white));
         g_strlcpy(ut.watch_black, json_string(st, "black"), sizeof(ut.watch_black));
         render_spectator_board(json_string(st, "board"));
-        char info[160];
-        g_snprintf(info, sizeof(info), "Watching #%d: %s vs %s (UDP port %d) · Turn: %s",
-                   ut.watched_room_id, ut.watch_white, ut.watch_black,
-                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "udp_port")),
-                   json_string(st, "turn"));
-        gtk_label_set_text(GTK_LABEL(ut.watch_info), info);
+        if (ut.cached_watch_state) cJSON_Delete(ut.cached_watch_state);
+        ut.cached_watch_state = cJSON_Duplicate(msg, 1);
+        render_watch_info_from_cache();
         gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(ut.spec_chat_view)), "", -1);
         set_tourney_buttons_enabled(app.connected);
         return;
     }
     if (!strcmp(type, "UDP_STATE")) {
         render_spectator_board(json_string(msg, "board"));
-        const char *res = json_string(msg, "result");
-        char info[192];
-        if (*res) {
-            g_snprintf(info, sizeof(info), "Watching #%d: %s vs %s · %s (%s)",
-                       ut.watched_room_id, ut.watch_white, ut.watch_black,
-                       res, json_string(msg, "reason"));
-        } else {
-            g_snprintf(info, sizeof(info), "Watching #%d (UDP seq %u): %s vs %s · Turn: %s · Viewers: %d · Eval %+d",
-                       ut.watched_room_id,
-                       (unsigned)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "seq")),
-                       ut.watch_white, ut.watch_black, json_string(msg, "turn"),
-                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "spectators_count")),
-                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "eval_cp")));
-        }
-        gtk_label_set_text(GTK_LABEL(ut.watch_info), info);
+        if (ut.cached_watch_state) cJSON_Delete(ut.cached_watch_state);
+        ut.cached_watch_state = cJSON_Duplicate(msg, 1);
+        render_watch_info_from_cache();
         return;
     }
     if (!strcmp(type, "CHAT_MSG") && !strcmp(json_string(msg, "channel"), "spectator")) {
@@ -370,29 +455,15 @@ void ui_tournament_handle_event(const char *type, const cJSON *msg) {
         return;
     }
     if (!strcmp(type, "TOURNAMENT_LIST_DATA")) {
-        GtkWidget *child;
-        while ((child = gtk_widget_get_first_child(ut.t_list))) {
-            gtk_list_box_remove(GTK_LIST_BOX(ut.t_list), child);
-        }
+        if (ut.cached_tourneys) cJSON_Delete(ut.cached_tourneys);
         const cJSON *arr = cJSON_GetObjectItemCaseSensitive(msg, "tournaments");
-        const cJSON *t;
-        cJSON_ArrayForEach(t, arr) {
-            int tid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(t, "tournament_id"));
-            const cJSON *pl = cJSON_GetObjectItemCaseSensitive(t, "players");
-            char line[160];
-            g_snprintf(line, sizeof(line), "#%d %s · %s · %d/%d · %s",
-                       tid, json_string(t, "name"), json_string(t, "status"),
-                       cJSON_GetArraySize(pl),
-                       (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(t, "max_players")),
-                       json_string(t, "time_control"));
-            GtkWidget *row = gtk_list_box_row_new();
-            gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), ui_label(line));
-            g_object_set_data(G_OBJECT(row), "tid", GINT_TO_POINTER(tid));
-            gtk_list_box_append(GTK_LIST_BOX(ut.t_list), row);
-        }
+        ut.cached_tourneys = arr ? cJSON_Duplicate(arr, 1) : NULL;
+        render_tourney_rows(ut.cached_tourneys);
         return;
     }
     if (!strcmp(type, "TOURNAMENT_STATE")) {
-        render_tournament_bracket(msg);
+        if (ut.cached_t_state) cJSON_Delete(ut.cached_t_state);
+        ut.cached_t_state = cJSON_Duplicate(msg, 1);
+        render_tournament_bracket(ut.cached_t_state);
     }
 }

@@ -15,6 +15,7 @@
 
 #include <gtk/gtk.h>
 #include "protocol.h"
+#include "i18n.h"
 
 #define CLIENT_MAX_INVITES 8
 
@@ -37,7 +38,7 @@ typedef struct {
 
     /* Widget mo rong Chặng 7: Auth, Stack, Clock, Eval, Controls, Chat, Lobby queue & AI. */
     GtkWidget *stack, *password, *login_btn, *register_btn, *resume_btn, *disconnect_btn;
-    GtkWidget *self_badge, *rtt_label;
+    GtkWidget *self_badge, *rtt_label, *lang_btn;
     GtkWidget *clock_top, *clock_bottom, *eval_bar, *eval_label, *move_log;
     GtkWidget *draw_btn, *pause_btn, *resume_game_btn, *rematch_btn, *hint_btn, *pgn_btn;
     GtkWidget *chat_view, *chat_entry, *chat_send;
@@ -54,13 +55,14 @@ typedef struct {
     int ply, last_eval_cp, rematch_room_id, pending_invite_id, active_invite_count;
     int last_from_sq, last_to_sq, hint_from_sq, hint_to_sq;
     gint64 white_time_ms, black_time_ms, state_synced_us, ping_sent_ms;
-    gboolean timed_game, game_paused;
+    gboolean timed_game, game_paused, in_check;
     gboolean legal_targets[64];
     int offer_kind;                     /* 0=none, 1=draw_offer, 2=pause_offer, 3=rematch_offer */
     int offer_room_id;
 
     unsigned request;                   /* Bo dem sinh request_id duy nhat cho moi lenh */
     char username[25], session_token[65], board[65], turn[8];
+    char white_player[25], black_player[25];
     char mode[16], time_control[24];
     ClientInvite invites[CLIENT_MAX_INVITES];
 } App;
@@ -119,5 +121,12 @@ GtkWidget *ui_build_replay_panel(void);
 GtkWidget *ui_build_tournament_panel(void);
 void ui_replay_handle_event(const char *type, const cJSON *msg);
 void ui_tournament_handle_event(const char *type, const cJSON *msg);
+
+/* Cap nhat chuoi khi doi ngon ngu truc tiep (client/i18n.c). */
+void ui_apply_language(void);
+void ui_board_apply_lang(void);
+void ui_lobby_apply_lang(void);
+void ui_replay_apply_lang(void);
+void ui_tournament_apply_lang(void);
 
 #endif

@@ -12,6 +12,7 @@
 
 static gboolean board_check_active = FALSE;
 static GString *move_log_buf = NULL;
+static GtkWidget *lbl_promote = NULL, *lbl_moves = NULL, *lbl_chat = NULL;
 
 const char *ui_piece_symbol(char p) {
     switch (p) {
@@ -55,7 +56,7 @@ void ui_append_text_view(GtkWidget *tv, const char *line) {
 
 static void format_clock_ms(gint64 ms, gboolean timed, char *out, size_t cap) {
     if (!timed) {
-        g_snprintf(out, cap, "Untimed");
+        g_snprintf(out, cap, "%s", tr(T_UNTIMED));
         return;
     }
     if (ms < 0) ms = 0;
@@ -85,11 +86,11 @@ void ui_board_update_clocks(void) {
     format_clock_ms(b_ms, app.timed_game, b_str, sizeof(b_str));
 
     if (app.my_side == 1) {
-        g_snprintf(top_txt, sizeof(top_txt), "White  ·  %s", w_str);
-        g_snprintf(bot_txt, sizeof(bot_txt), "Black (You)  ·  %s", b_str);
+        g_snprintf(top_txt, sizeof(top_txt), "%s  ·  %s", tr(T_SIDE_WHITE), w_str);
+        g_snprintf(bot_txt, sizeof(bot_txt), "%s (%s)  ·  %s", tr(T_SIDE_BLACK), tr(T_YOU), b_str);
     } else {
-        g_snprintf(top_txt, sizeof(top_txt), "Black  ·  %s", b_str);
-        g_snprintf(bot_txt, sizeof(bot_txt), "White (You)  ·  %s", w_str);
+        g_snprintf(top_txt, sizeof(top_txt), "%s  ·  %s", tr(T_SIDE_BLACK), b_str);
+        g_snprintf(bot_txt, sizeof(bot_txt), "%s (%s)  ·  %s", tr(T_SIDE_WHITE), tr(T_YOU), w_str);
     }
     gtk_label_set_text(GTK_LABEL(app.clock_top), top_txt);
     gtk_label_set_text(GTK_LABEL(app.clock_bottom), bot_txt);
@@ -140,11 +141,11 @@ void ui_board_update_controls(void) {
         if (frac > 0.96) frac = 0.96;
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(app.eval_bar), frac);
 
-        char eval_txt[24];
+        char eval_txt[32];
         if (abs(app.last_eval_cp) > 20000) {
-            g_snprintf(eval_txt, sizeof(eval_txt), "Eval: %sM", app.last_eval_cp > 0 ? "+" : "-");
+            g_snprintf(eval_txt, sizeof(eval_txt), tr(T_EVAL_MATE_FMT), app.last_eval_cp > 0 ? "+" : "-");
         } else {
-            g_snprintf(eval_txt, sizeof(eval_txt), "Eval: %+.2f", (double)app.last_eval_cp / 100.0);
+            g_snprintf(eval_txt, sizeof(eval_txt), tr(T_EVAL_NUM_FMT), (double)app.last_eval_cp / 100.0);
         }
         gtk_label_set_text(GTK_LABEL(app.eval_label), eval_txt);
     }
@@ -183,7 +184,7 @@ static void on_copy_pgn(GtkButton *button, gpointer data) {
     const char *pgn = (const char *)data;
     GdkClipboard *cb = gtk_widget_get_clipboard(app.window);
     if (cb && pgn) gdk_clipboard_set_text(cb, pgn);
-    client_set_status("PGN copied to clipboard.");
+    client_set_status(tr(T_ST_PGN_COPIED));
 }
 
 static void on_close_dialog(GtkButton *button, gpointer dialog) {
@@ -193,7 +194,7 @@ static void on_close_dialog(GtkButton *button, gpointer dialog) {
 
 void ui_board_show_pgn_dialog(const char *pgn) {
     GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Exported PGN");
+    gtk_window_set_title(GTK_WINDOW(dialog), tr(T_DLG_PGN_TITLE));
     gtk_window_set_default_size(GTK_WINDOW(dialog), 520, 360);
     gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(app.window));
     gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
@@ -216,8 +217,8 @@ void ui_board_show_pgn_dialog(const char *pgn) {
     gtk_box_append(GTK_BOX(box), scroll);
 
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *copy_btn = gtk_button_new_with_label("Copy PGN");
-    GtkWidget *close_btn = gtk_button_new_with_label("Close");
+    GtkWidget *copy_btn = gtk_button_new_with_label(tr(T_BTN_COPY_PGN));
+    GtkWidget *close_btn = gtk_button_new_with_label(tr(T_BTN_CLOSE));
     gtk_widget_add_css_class(copy_btn, "primary");
     gtk_box_append(GTK_BOX(actions), copy_btn);
     gtk_box_append(GTK_BOX(actions), close_btn);
@@ -284,11 +285,11 @@ static void on_square(GtkButton *button, gpointer user) {
     int square = (app.my_side == 1) ? (63 - view) : view;
     if (!app.playing || !app.connected) return;
     if (app.game_paused) {
-        client_set_status("Game is paused. Click Resume first.");
+        client_set_status(tr(T_ST_PAUSED_WAIT));
         return;
     }
     if (strcmp(app.turn, app.my_side ? "black" : "white")) {
-        client_set_status("Wait for your opponent.");
+        client_set_status(tr(T_ST_WAIT_OPP));
         return;
     }
 
@@ -305,7 +306,7 @@ static void on_square(GtkButton *button, gpointer user) {
         return;
     }
     if (app.selected < 0) {
-        client_set_status("Select one of your pieces first.");
+        client_set_status(tr(T_ST_PICK_PIECE));
         return;
     }
 
@@ -331,7 +332,7 @@ static void on_square(GtkButton *button, gpointer user) {
     app.selected = -1;
     memset(app.legal_targets, 0, sizeof(app.legal_targets));
     ui_render_board();
-    client_set_status("Move sent; waiting for server validation.");
+    client_set_status(tr(T_ST_MOVE_SENT));
 }
 
 static void resign_confirm(GtkButton *button, gpointer dialog) {
@@ -348,7 +349,7 @@ static void on_resign(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
     GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Confirm resignation");
+    gtk_window_set_title(GTK_WINDOW(dialog), tr(T_DLG_RESIGN_TITLE));
     gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(app.window));
     gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
@@ -359,10 +360,10 @@ static void on_resign(GtkButton *button, gpointer data) {
     gtk_widget_set_margin_start(box, 24);
     gtk_widget_set_margin_end(box, 24);
     gtk_window_set_child(GTK_WINDOW(dialog), box);
-    gtk_box_append(GTK_BOX(box), gtk_label_new("Resign this game?"));
+    gtk_box_append(GTK_BOX(box), gtk_label_new(tr(T_DLG_RESIGN_MSG)));
 
-    GtkWidget *yes = gtk_button_new_with_label("Resign");
-    GtkWidget *no = gtk_button_new_with_label("Cancel");
+    GtkWidget *yes = gtk_button_new_with_label(tr(T_BTN_RESIGN));
+    GtkWidget *no = gtk_button_new_with_label(tr(T_BTN_CANCEL));
     gtk_box_append(GTK_BOX(box), no);
     gtk_box_append(GTK_BOX(box), yes);
     g_signal_connect(yes, "clicked", G_CALLBACK(resign_confirm), dialog);
@@ -436,9 +437,9 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_box_append(GTK_BOX(main_row), left);
 
     GtkWidget *top_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    app.info = ui_label("Connect and challenge or play vs AI.");
+    app.info = ui_label(tr(T_INFO_INITIAL));
     gtk_widget_set_hexpand(app.info, TRUE);
-    app.clock_top = gtk_label_new("Opponent · Untimed");
+    app.clock_top = gtk_label_new(tr(T_CLOCK_OPP_UNTIMED));
     gtk_widget_add_css_class(app.clock_top, "clock-pill");
     gtk_box_append(GTK_BOX(top_bar), app.info);
     gtk_box_append(GTK_BOX(top_bar), app.clock_top);
@@ -466,9 +467,9 @@ GtkWidget *ui_build_board_panel(void) {
     }
 
     GtkWidget *bot_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    app.clock_bottom = gtk_label_new("You · Untimed");
+    app.clock_bottom = gtk_label_new(tr(T_CLOCK_YOU_UNTIMED));
     gtk_widget_add_css_class(app.clock_bottom, "clock-pill");
-    app.eval_label = gtk_label_new("Eval: 0.00");
+    app.eval_label = gtk_label_new("");
     app.eval_bar = gtk_progress_bar_new();
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(app.eval_bar), 0.5);
     gtk_widget_set_hexpand(app.eval_bar, TRUE);
@@ -479,18 +480,19 @@ GtkWidget *ui_build_board_panel(void) {
 
     GtkWidget *controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_append(GTK_BOX(left), controls);
-    gtk_box_append(GTK_BOX(controls), gtk_label_new("Promote:"));
-    const char *choices[] = {"Queen", "Rook", "Bishop", "Knight", NULL};
+    lbl_promote = gtk_label_new(tr(T_LBL_PROMOTE));
+    gtk_box_append(GTK_BOX(controls), lbl_promote);
+    const char *choices[] = {tr(T_PROMO_Q), tr(T_PROMO_R), tr(T_PROMO_B), tr(T_PROMO_N), NULL};
     app.promotion = gtk_drop_down_new_from_strings(choices);
     gtk_box_append(GTK_BOX(controls), app.promotion);
 
-    app.resign = gtk_button_new_with_label("Resign");
-    app.draw_btn = gtk_button_new_with_label("Draw");
-    app.pause_btn = gtk_button_new_with_label("Pause");
-    app.resume_game_btn = gtk_button_new_with_label("Resume");
-    app.rematch_btn = gtk_button_new_with_label("Rematch");
-    app.hint_btn = gtk_button_new_with_label("Hint");
-    app.pgn_btn = gtk_button_new_with_label("PGN");
+    app.resign = gtk_button_new_with_label(tr(T_BTN_RESIGN));
+    app.draw_btn = gtk_button_new_with_label(tr(T_BTN_DRAW));
+    app.pause_btn = gtk_button_new_with_label(tr(T_BTN_PAUSE));
+    app.resume_game_btn = gtk_button_new_with_label(tr(T_BTN_RESUME_GAME));
+    app.rematch_btn = gtk_button_new_with_label(tr(T_BTN_REMATCH));
+    app.hint_btn = gtk_button_new_with_label(tr(T_BTN_HINT));
+    app.pgn_btn = gtk_button_new_with_label(tr(T_BTN_PGN));
 
     GtkWidget *btns[] = {
         app.resign, app.draw_btn, app.pause_btn,
@@ -513,8 +515,8 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_widget_add_css_class(app.offer_banner, "panel");
     app.offer_label = ui_label("");
     gtk_widget_set_hexpand(app.offer_label, TRUE);
-    app.offer_yes = gtk_button_new_with_label("Accept");
-    app.offer_no = gtk_button_new_with_label("Decline");
+    app.offer_yes = gtk_button_new_with_label(tr(T_BTN_ACCEPT));
+    app.offer_no = gtk_button_new_with_label(tr(T_BTN_DECLINE));
     gtk_widget_add_css_class(app.offer_yes, "primary");
     gtk_box_append(GTK_BOX(app.offer_banner), app.offer_label);
     gtk_box_append(GTK_BOX(app.offer_banner), app.offer_yes);
@@ -533,7 +535,8 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_widget_add_css_class(mid, "panel");
     gtk_box_append(GTK_BOX(main_row), mid);
 
-    gtk_box_append(GTK_BOX(mid), ui_label("MOVES"));
+    lbl_moves = ui_label(tr(T_HDR_MOVES));
+    gtk_box_append(GTK_BOX(mid), lbl_moves);
     app.move_log = gtk_text_view_new();
     gtk_text_view_set_editable(GTK_TEXT_VIEW(app.move_log), FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(app.move_log), GTK_WRAP_WORD);
@@ -542,7 +545,8 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(mscroll), app.move_log);
     gtk_box_append(GTK_BOX(mid), mscroll);
 
-    gtk_box_append(GTK_BOX(mid), ui_label("MATCH CHAT"));
+    lbl_chat = ui_label(tr(T_HDR_MATCH_CHAT));
+    gtk_box_append(GTK_BOX(mid), lbl_chat);
     app.chat_view = gtk_text_view_new();
     gtk_text_view_set_editable(GTK_TEXT_VIEW(app.chat_view), FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(app.chat_view), GTK_WRAP_WORD_CHAR);
@@ -553,9 +557,9 @@ GtkWidget *ui_build_board_panel(void) {
 
     GtkWidget *chat_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     app.chat_entry = ui_entry("", 120);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.chat_entry), "Say glhf...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app.chat_entry), tr(T_PH_CHAT));
     gtk_widget_set_hexpand(app.chat_entry, TRUE);
-    app.chat_send = gtk_button_new_with_label("Send");
+    app.chat_send = gtk_button_new_with_label(tr(T_BTN_SEND));
     gtk_widget_set_sensitive(app.chat_entry, FALSE);
     gtk_widget_set_sensitive(app.chat_send, FALSE);
     g_signal_connect(app.chat_send, "clicked", G_CALLBACK(on_send_chat), NULL);
@@ -564,5 +568,46 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_box_append(GTK_BOX(chat_row), app.chat_send);
     gtk_box_append(GTK_BOX(mid), chat_row);
 
+    ui_board_update_controls();
     return main_row;
+}
+
+void ui_board_apply_lang(void) {
+    if (lbl_promote) gtk_label_set_text(GTK_LABEL(lbl_promote), tr(T_LBL_PROMOTE));
+    const char *choices[] = {tr(T_PROMO_Q), tr(T_PROMO_R), tr(T_PROMO_B), tr(T_PROMO_N), NULL};
+    i18n_dropdown_set_strings(app.promotion, choices);
+
+    if (app.resign) gtk_button_set_label(GTK_BUTTON(app.resign), tr(T_BTN_RESIGN));
+    if (app.draw_btn) gtk_button_set_label(GTK_BUTTON(app.draw_btn), tr(T_BTN_DRAW));
+    if (app.pause_btn) gtk_button_set_label(GTK_BUTTON(app.pause_btn), tr(T_BTN_PAUSE));
+    if (app.resume_game_btn) gtk_button_set_label(GTK_BUTTON(app.resume_game_btn), tr(T_BTN_RESUME_GAME));
+    if (app.rematch_btn) gtk_button_set_label(GTK_BUTTON(app.rematch_btn), tr(T_BTN_REMATCH));
+    if (app.hint_btn) gtk_button_set_label(GTK_BUTTON(app.hint_btn), tr(T_BTN_HINT));
+    if (app.pgn_btn) gtk_button_set_label(GTK_BUTTON(app.pgn_btn), tr(T_BTN_PGN));
+    if (app.offer_yes) gtk_button_set_label(GTK_BUTTON(app.offer_yes), tr(T_BTN_ACCEPT));
+    if (app.offer_no) gtk_button_set_label(GTK_BUTTON(app.offer_no), tr(T_BTN_DECLINE));
+    if (lbl_moves) gtk_label_set_text(GTK_LABEL(lbl_moves), tr(T_HDR_MOVES));
+    if (lbl_chat) gtk_label_set_text(GTK_LABEL(lbl_chat), tr(T_HDR_MATCH_CHAT));
+    if (app.chat_entry) gtk_entry_set_placeholder_text(GTK_ENTRY(app.chat_entry), tr(T_PH_CHAT));
+    if (app.chat_send) gtk_button_set_label(GTK_BUTTON(app.chat_send), tr(T_BTN_SEND));
+
+    if (app.info) {
+        if (app.playing && app.white_player[0]) {
+            char info[256];
+            g_snprintf(info, sizeof(info), tr(T_BOARD_INFO_FMT),
+                       app.white_player, app.black_player,
+                       i18n_mode(app.mode[0] ? app.mode : "pvp"),
+                       (!app.time_control[0] || !strcmp(app.time_control, "untimed"))
+                           ? tr(T_UNTIMED) : app.time_control,
+                       app.my_side ? tr(T_SIDE_BLACK) : tr(T_SIDE_WHITE),
+                       i18n_side(app.turn),
+                       app.in_check ? tr(T_TAG_CHECK) : "",
+                       app.game_paused ? tr(T_TAG_PAUSED) : "");
+            gtk_label_set_text(GTK_LABEL(app.info), info);
+        } else {
+            gtk_label_set_text(GTK_LABEL(app.info), tr(T_INFO_INITIAL));
+        }
+    }
+    ui_board_update_clocks();
+    ui_board_update_controls();
 }

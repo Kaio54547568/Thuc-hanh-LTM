@@ -6,7 +6,7 @@ CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Wpedantic
 COMMON = common/net.c common/protocol.c vendor/cJSON.c
 SERVER_SRCS = server/main.c server/match.c server/chess.c server/storage.c server/log.c \
               server/auth.c server/crypto.c server/udp.c server/tournament.c server/ai.c server/rating.c server/matchmake.c server/clock.c
-CLIENT_PARTS = client/net_worker.c client/ui_board.c client/ui_lobby.c client/ui_replay.c client/ui_tournament.c
+CLIENT_PARTS = client/net_worker.c client/i18n.c client/ui_board.c client/ui_lobby.c client/ui_replay.c client/ui_tournament.c
 ifeq ($(OS),Windows_NT)
 EXE = .exe
 NETLIB = -lws2_32

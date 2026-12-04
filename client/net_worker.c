@@ -80,7 +80,7 @@ static gpointer network_worker(gpointer data) {
 
     socket_t fd = net_connect(config->host, config->port, 3000);
     if (fd == NET_INVALID) {
-        local_event("DISCONNECTED", "Connection failed. Check host/IPv4, port and server.");
+        local_event("DISCONNECTED", "conn_failed");
         g_free(config);
         return NULL;
     }
@@ -200,7 +200,7 @@ done:
     g_free(out);
     net_close(udp_fd);
     net_close(fd);
-    local_event("DISCONNECTED", "Disconnected from server.");
+    local_event("DISCONNECTED", "closed");
     return NULL;
 }
 
@@ -215,12 +215,12 @@ cJSON *client_command(const char *type) {
 void client_send_command(cJSON *j) {
     if (!app.connected) {
         cJSON_Delete(j);
-        client_set_status("Connect and join first.");
+        client_set_status(tr(T_ST_NEED_CONNECT));
         return;
     }
     if (g_async_queue_length(app.outgoing) >= 128) {
         cJSON_Delete(j);
-        client_set_status("Too many pending commands.");
+        client_set_status(tr(T_ST_QUEUE_FULL));
         return;
     }
     g_async_queue_push(app.outgoing, j);
@@ -246,7 +246,7 @@ void client_start_auth_worker(const char *host, unsigned short port,
     if (app.register_btn) gtk_widget_set_sensitive(app.register_btn, FALSE);
     if (app.resume_btn) gtk_widget_set_sensitive(app.resume_btn, FALSE);
     gtk_widget_set_sensitive(app.name, FALSE);
-    client_set_status("Connecting...");
+    client_set_status(tr(T_ST_CONNECTING));
     app.worker = g_thread_new("chess-network", network_worker, c);
 }
 
@@ -257,7 +257,7 @@ void client_start_worker(const char *host, unsigned short port, const char *name
 void client_request_disconnect(void) {
     if (!app.worker) return;
     g_atomic_int_set(&app.stop, 1);
-    client_set_status("Disconnecting...");
+    client_set_status(tr(T_ST_DISCONNECTING));
 }
 
 void client_on_disconnected(const char *detail) {
@@ -266,7 +266,9 @@ void client_on_disconnected(const char *detail) {
     app.offer_kind = 0;
     app.ping_sent_ms = 0;
     memset(app.legal_targets, 0, sizeof(app.legal_targets));
-    client_set_status(detail);
+    if (detail && !strcmp(detail, "conn_failed")) client_set_status(tr(T_ST_CONN_FAILED));
+    else if (detail && !strcmp(detail, "closed")) client_set_status(tr(T_ST_DISCONNECTED));
+    else client_set_status(detail);
 
     if (app.worker) {
         g_thread_join(app.worker);

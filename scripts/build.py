@@ -58,7 +58,7 @@ def main():
         compile_target('test-core', ['tests/test_core.c', 'server/chess.c', 'server/storage.c', 'server/ai.c', 'server/rating.c', 'server/clock.c', 'server/crypto.c'], ['sqlite3'], extra_libs=['-lcrypto'])
     if args.target in ('gui', 'all'):
         compile_target('chess-client', [
-            'client/main.c', 'client/net_worker.c', 'client/ui_board.c',
+            'client/main.c', 'client/net_worker.c', 'client/i18n.c', 'client/ui_board.c',
             'client/ui_lobby.c', 'client/ui_replay.c', 'client/ui_tournament.c'
         ], ['gtk4'])
     if args.target == 'test':

@@ -23,6 +23,7 @@ typedef struct {
 } ReplayFrame;
 
 static struct {
+    GtkWidget *lbl_profile, *lbl_lb, *lbl_history;
     GtkWidget *prof_entry, *prof_btn, *prof_summary, *elo_chart;
     GtkWidget *lb_btn, *lb_list;
     GtkWidget *hist_user, *hist_load_btn, *hist_prev_btn, *hist_next_btn, *hist_page_lbl, *hist_list;
@@ -33,10 +34,13 @@ static struct {
     int game_id;
     int total_frames;
     int cursor;
-    gboolean auto_playing;
+    gboolean auto_playing, has_prof;
     guint auto_timer_id;
     ReplayFrame frames[REPLAY_MAX_FRAMES];
     char white[25], black[25], result[16], reason[32];
+    char prof_name[25];
+    int prof_elo, prof_wins, prof_losses, prof_draws;
+    cJSON *cached_history;
 } rp;
 
 static void render_replay_frame(void) {
@@ -46,7 +50,7 @@ static void render_replay_frame(void) {
         for (int sq = 0; sq < 64; sq++) {
             gtk_button_set_label(GTK_BUTTON(rp.rep_squares[sq]), ui_piece_symbol(start_b[sq]));
         }
-        gtk_label_set_text(GTK_LABEL(rp.rep_info), "Select a match from History to replay.");
+        gtk_label_set_text(GTK_LABEL(rp.rep_info), tr(T_REP_EMPTY));
         return;
     }
 
@@ -60,11 +64,12 @@ static void render_replay_frame(void) {
 
     char info[192];
     if (rp.cursor == 0) {
-        g_snprintf(info, sizeof(info), "#%d: %s vs %s (%s %s) · Start position (0/%d)",
-                   rp.game_id, rp.white, rp.black, rp.result, rp.reason, rp.total_frames - 1);
+        g_snprintf(info, sizeof(info), tr(T_REP_START_FMT),
+                   rp.game_id, rp.white, rp.black, rp.result,
+                   i18n_reason(rp.reason), rp.total_frames - 1);
     } else {
         const char *lbl = f->san[0] ? f->san : f->uci;
-        g_snprintf(info, sizeof(info), "#%d: %s vs %s · Ply %d/%d: %s (Eval %+d cp)",
+        g_snprintf(info, sizeof(info), tr(T_REP_PLY_FMT),
                    rp.game_id, rp.white, rp.black, rp.cursor,
                    rp.total_frames - 1, lbl, f->eval_cp);
     }
@@ -77,7 +82,7 @@ static void stop_autoplay(void) {
         g_source_remove(rp.auto_timer_id);
         rp.auto_timer_id = 0;
     }
-    if (rp.rep_play) gtk_button_set_label(GTK_BUTTON(rp.rep_play), "Play");
+    if (rp.rep_play) gtk_button_set_label(GTK_BUTTON(rp.rep_play), tr(T_BTN_PLAY));
 }
 
 static gboolean on_autoplay_tick(gpointer data) {
@@ -85,7 +90,7 @@ static gboolean on_autoplay_tick(gpointer data) {
     if (app.closing || !rp.auto_playing || rp.total_frames <= 1) {
         rp.auto_timer_id = 0;
         rp.auto_playing = FALSE;
-        if (rp.rep_play) gtk_button_set_label(GTK_BUTTON(rp.rep_play), "Play");
+        if (rp.rep_play) gtk_button_set_label(GTK_BUTTON(rp.rep_play), tr(T_BTN_PLAY));
         return G_SOURCE_REMOVE;
     }
     if (rp.cursor + 1 < rp.total_frames) {
@@ -106,7 +111,7 @@ static void draw_elo_chart(GtkDrawingArea *area, cairo_t *cr, int width, int hei
     if (rp.elo_count <= 0) {
         cairo_set_source_rgb(cr, 0.65, 0.70, 0.78);
         cairo_move_to(cr, 12.0, (double)height / 2.0);
-        cairo_show_text(cr, "No Elo history yet (play ranked account matches).");
+        cairo_show_text(cr, tr(T_CHART_EMPTY));
         return;
     }
 
@@ -178,7 +183,7 @@ static void request_history_page(int page) {
     client_send_command(req);
 
     char ptxt[32];
-    g_snprintf(ptxt, sizeof(ptxt), "Page %d", rp.hist_page);
+    g_snprintf(ptxt, sizeof(ptxt), tr(T_PAGE_FMT), rp.hist_page);
     gtk_label_set_text(GTK_LABEL(rp.hist_page_lbl), ptxt);
 }
 
@@ -234,7 +239,7 @@ static void on_replay_play_toggle(GtkButton *btn, gpointer data) {
     }
     if (rp.cursor >= rp.total_frames - 1) rp.cursor = 0;
     rp.auto_playing = TRUE;
-    gtk_button_set_label(GTK_BUTTON(rp.rep_play), "Pause");
+    gtk_button_set_label(GTK_BUTTON(rp.rep_play), tr(T_BTN_PAUSE_REP));
     rp.auto_timer_id = g_timeout_add(750, on_autoplay_tick, NULL);
 }
 
@@ -273,19 +278,20 @@ GtkWidget *ui_build_replay_panel(void) {
     gtk_widget_add_css_class(left, "panel");
     gtk_box_append(GTK_BOX(root), left);
 
-    gtk_box_append(GTK_BOX(left), ui_label("PLAYER PROFILE & ELO HISTORY"));
+    rp.lbl_profile = ui_label(tr(T_HDR_PROFILE));
+    gtk_box_append(GTK_BOX(left), rp.lbl_profile);
     GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     rp.prof_entry = ui_entry("", 160);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(rp.prof_entry), "Username (empty = self)");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(rp.prof_entry), tr(T_PH_PROF_USER));
     gtk_widget_set_hexpand(rp.prof_entry, TRUE);
-    rp.prof_btn = gtk_button_new_with_label("Lookup Profile");
+    rp.prof_btn = gtk_button_new_with_label(tr(T_BTN_LOOKUP));
     gtk_widget_add_css_class(rp.prof_btn, "primary");
     g_signal_connect(rp.prof_btn, "clicked", G_CALLBACK(on_lookup_profile), NULL);
     gtk_box_append(GTK_BOX(prow), rp.prof_entry);
     gtk_box_append(GTK_BOX(prow), rp.prof_btn);
     gtk_box_append(GTK_BOX(left), prow);
 
-    rp.prof_summary = ui_label("Account profile stats appear here.");
+    rp.prof_summary = ui_label(tr(T_PROF_EMPTY));
     gtk_box_append(GTK_BOX(left), rp.prof_summary);
 
     rp.elo_chart = gtk_drawing_area_new();
@@ -294,11 +300,11 @@ GtkWidget *ui_build_replay_panel(void) {
     gtk_box_append(GTK_BOX(left), rp.elo_chart);
 
     GtkWidget *lb_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *lb_title = ui_label("ELO LEADERBOARD");
-    gtk_widget_set_hexpand(lb_title, TRUE);
-    rp.lb_btn = gtk_button_new_with_label("Refresh Top");
+    rp.lbl_lb = ui_label(tr(T_HDR_LEADERBOARD));
+    gtk_widget_set_hexpand(rp.lbl_lb, TRUE);
+    rp.lb_btn = gtk_button_new_with_label(tr(T_BTN_REFRESH_TOP));
     g_signal_connect(rp.lb_btn, "clicked", G_CALLBACK(on_refresh_leaderboard), NULL);
-    gtk_box_append(GTK_BOX(lb_hdr), lb_title);
+    gtk_box_append(GTK_BOX(lb_hdr), rp.lbl_lb);
     gtk_box_append(GTK_BOX(lb_hdr), rp.lb_btn);
     gtk_box_append(GTK_BOX(left), lb_hdr);
 
@@ -314,15 +320,18 @@ GtkWidget *ui_build_replay_panel(void) {
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_hexpand(right, TRUE);
     gtk_widget_add_css_class(right, "panel");
-    gtk_box_append(GTK_BOX(right), ui_label("MATCH HISTORY & REPLAY"));
+    rp.lbl_history = ui_label(tr(T_HDR_HISTORY));
+    gtk_box_append(GTK_BOX(right), rp.lbl_history);
 
     GtkWidget *hrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     rp.hist_user = ui_entry("", 140);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(rp.hist_user), "Player history");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(rp.hist_user), tr(T_PH_HIST_USER));
     gtk_widget_set_hexpand(rp.hist_user, TRUE);
-    rp.hist_load_btn = gtk_button_new_with_label("Load History");
+    rp.hist_load_btn = gtk_button_new_with_label(tr(T_BTN_LOAD_HIST));
     rp.hist_prev_btn = gtk_button_new_with_label("<");
-    rp.hist_page_lbl = gtk_label_new("Page 1");
+    char pinit[32];
+    g_snprintf(pinit, sizeof(pinit), tr(T_PAGE_FMT), 1);
+    rp.hist_page_lbl = gtk_label_new(pinit);
     rp.hist_next_btn = gtk_button_new_with_label(">");
     g_signal_connect(rp.hist_load_btn, "clicked", G_CALLBACK(on_hist_load), GINT_TO_POINTER(0));
     g_signal_connect(rp.hist_prev_btn, "clicked", G_CALLBACK(on_hist_load), GINT_TO_POINTER(-1));
@@ -342,7 +351,7 @@ GtkWidget *ui_build_replay_panel(void) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(hscroll), rp.hist_list);
     gtk_box_append(GTK_BOX(right), hscroll);
 
-    rp.rep_info = ui_label("Select a match from History to replay.");
+    rp.rep_info = ui_label(tr(T_REP_EMPTY));
     gtk_box_append(GTK_BOX(right), rp.rep_info);
 
     GtkWidget *aspect = gtk_aspect_frame_new(0.5f, 0.5f, 1.0f, FALSE);
@@ -364,10 +373,10 @@ GtkWidget *ui_build_replay_panel(void) {
     GtkWidget *ctrl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     rp.rep_first = gtk_button_new_with_label("|<");
     rp.rep_prev = gtk_button_new_with_label("<");
-    rp.rep_play = gtk_button_new_with_label("Play");
+    rp.rep_play = gtk_button_new_with_label(tr(T_BTN_PLAY));
     rp.rep_next = gtk_button_new_with_label(">");
     rp.rep_last = gtk_button_new_with_label(">|");
-    rp.rep_pgn = gtk_button_new_with_label("Export PGN");
+    rp.rep_pgn = gtk_button_new_with_label(tr(T_BTN_EXPORT_PGN));
     g_signal_connect(rp.rep_first, "clicked", G_CALLBACK(on_replay_step), GINT_TO_POINTER(-2));
     g_signal_connect(rp.rep_prev, "clicked", G_CALLBACK(on_replay_step), GINT_TO_POINTER(-1));
     g_signal_connect(rp.rep_play, "clicked", G_CALLBACK(on_replay_play_toggle), NULL);
@@ -387,6 +396,67 @@ GtkWidget *ui_build_replay_panel(void) {
     return root;
 }
 
+static void render_history_rows(const cJSON *arr) {
+    if (!rp.hist_list) return;
+    GtkWidget *child;
+    while ((child = gtk_widget_get_first_child(rp.hist_list))) {
+        gtk_list_box_remove(GTK_LIST_BOX(rp.hist_list), child);
+    }
+    if (!arr) return;
+    const cJSON *g;
+    cJSON_ArrayForEach(g, arr) {
+        int gid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(g, "game_id"));
+        char line[160];
+        g_snprintf(line, sizeof(line), "#%d · %s vs %s · %s (%s) · %s/%s",
+                   gid, json_string(g, "white"), json_string(g, "black"),
+                   json_string(g, "result"), i18n_reason(json_string(g, "reason")),
+                   i18n_mode(json_string(g, "mode")), json_string(g, "time_control"));
+        GtkWidget *row = gtk_list_box_row_new();
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), ui_label(line));
+        g_object_set_data(G_OBJECT(row), "game-id", GINT_TO_POINTER(gid));
+        gtk_list_box_append(GTK_LIST_BOX(rp.hist_list), row);
+    }
+}
+
+static void render_profile_summary(void) {
+    if (!rp.prof_summary) return;
+    if (!rp.has_prof) {
+        gtk_label_set_text(GTK_LABEL(rp.prof_summary), tr(T_PROF_EMPTY));
+        return;
+    }
+    char sum[160];
+    g_snprintf(sum, sizeof(sum), tr(T_PROF_SUM_FMT),
+               rp.prof_name, rp.prof_elo, rp.prof_wins, rp.prof_losses, rp.prof_draws);
+    gtk_label_set_text(GTK_LABEL(rp.prof_summary), sum);
+}
+
+void ui_replay_apply_lang(void) {
+    if (rp.lbl_profile) gtk_label_set_text(GTK_LABEL(rp.lbl_profile), tr(T_HDR_PROFILE));
+    if (rp.prof_entry) gtk_entry_set_placeholder_text(GTK_ENTRY(rp.prof_entry), tr(T_PH_PROF_USER));
+    if (rp.prof_btn) gtk_button_set_label(GTK_BUTTON(rp.prof_btn), tr(T_BTN_LOOKUP));
+    render_profile_summary();
+    if (rp.elo_chart) gtk_widget_queue_draw(rp.elo_chart);
+
+    if (rp.lbl_lb) gtk_label_set_text(GTK_LABEL(rp.lbl_lb), tr(T_HDR_LEADERBOARD));
+    if (rp.lb_btn) gtk_button_set_label(GTK_BUTTON(rp.lb_btn), tr(T_BTN_REFRESH_TOP));
+
+    if (rp.lbl_history) gtk_label_set_text(GTK_LABEL(rp.lbl_history), tr(T_HDR_HISTORY));
+    if (rp.hist_user) gtk_entry_set_placeholder_text(GTK_ENTRY(rp.hist_user), tr(T_PH_HIST_USER));
+    if (rp.hist_load_btn) gtk_button_set_label(GTK_BUTTON(rp.hist_load_btn), tr(T_BTN_LOAD_HIST));
+    if (rp.hist_page_lbl) {
+        char ptxt[32];
+        g_snprintf(ptxt, sizeof(ptxt), tr(T_PAGE_FMT), rp.hist_page > 0 ? rp.hist_page : 1);
+        gtk_label_set_text(GTK_LABEL(rp.hist_page_lbl), ptxt);
+    }
+    if (rp.rep_play) {
+        gtk_button_set_label(GTK_BUTTON(rp.rep_play),
+                             rp.auto_playing ? tr(T_BTN_PAUSE_REP) : tr(T_BTN_PLAY));
+    }
+    if (rp.rep_pgn) gtk_button_set_label(GTK_BUTTON(rp.rep_pgn), tr(T_BTN_EXPORT_PGN));
+    render_history_rows(rp.cached_history);
+    render_replay_frame();
+}
+
 void ui_replay_handle_event(const char *type, const cJSON *msg) {
     if (!strcmp(type, "WELCOME") || !strcmp(type, "AUTH_OK")) {
         set_replay_buttons_enabled(TRUE);
@@ -398,14 +468,13 @@ void ui_replay_handle_event(const char *type, const cJSON *msg) {
         return;
     }
     if (!strcmp(type, "PROFILE_DATA")) {
-        char sum[160];
-        g_snprintf(sum, sizeof(sum), "%s · Elo %d · W/L/D: %d / %d / %d",
-                   json_string(msg, "username"),
-                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "elo")),
-                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "wins")),
-                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "losses")),
-                   (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "draws")));
-        gtk_label_set_text(GTK_LABEL(rp.prof_summary), sum);
+        rp.has_prof = TRUE;
+        g_strlcpy(rp.prof_name, json_string(msg, "username"), sizeof(rp.prof_name));
+        rp.prof_elo = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "elo"));
+        rp.prof_wins = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "wins"));
+        rp.prof_losses = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "losses"));
+        rp.prof_draws = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "draws"));
+        render_profile_summary();
 
         rp.elo_count = 0;
         const cJSON *hist = cJSON_GetObjectItemCaseSensitive(msg, "elo_history");
@@ -448,24 +517,10 @@ void ui_replay_handle_event(const char *type, const cJSON *msg) {
         return;
     }
     if (!strcmp(type, "HISTORY_DATA")) {
-        GtkWidget *child;
-        while ((child = gtk_widget_get_first_child(rp.hist_list))) {
-            gtk_list_box_remove(GTK_LIST_BOX(rp.hist_list), child);
-        }
+        if (rp.cached_history) cJSON_Delete(rp.cached_history);
         const cJSON *arr = cJSON_GetObjectItemCaseSensitive(msg, "games");
-        const cJSON *g;
-        cJSON_ArrayForEach(g, arr) {
-            int gid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(g, "game_id"));
-            char line[160];
-            g_snprintf(line, sizeof(line), "#%d · %s vs %s · %s (%s) · %s/%s",
-                       gid, json_string(g, "white"), json_string(g, "black"),
-                       json_string(g, "result"), json_string(g, "reason"),
-                       json_string(g, "mode"), json_string(g, "time_control"));
-            GtkWidget *row = gtk_list_box_row_new();
-            gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), ui_label(line));
-            g_object_set_data(G_OBJECT(row), "game-id", GINT_TO_POINTER(gid));
-            gtk_list_box_append(GTK_LIST_BOX(rp.hist_list), row);
-        }
+        rp.cached_history = arr ? cJSON_Duplicate(arr, 1) : NULL;
+        render_history_rows(rp.cached_history);
         return;
     }
     if (!strcmp(type, "REPLAY_DATA")) {

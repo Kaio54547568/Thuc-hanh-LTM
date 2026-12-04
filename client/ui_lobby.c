@@ -6,6 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+static GtkWidget *lbl_ipv4 = NULL, *lbl_port = NULL, *lbl_user = NULL;
+static GtkWidget *lbl_online = NULL, *lbl_clock = NULL, *lbl_ai = NULL;
+static cJSON *cached_lobby_players = NULL;
+
 static int parse_port_text(unsigned short *out_port) {
     const char *port = gtk_editable_get_text(GTK_EDITABLE(app.port));
     char *end = NULL;
@@ -19,7 +23,7 @@ static void start_connection(int auth_mode) {
     if (app.worker) return;
     unsigned short port = 5555;
     if (!parse_port_text(&port)) {
-        client_set_status("Port must be 1-65535.");
+        client_set_status(tr(T_ERR_PORT));
         return;
     }
 
@@ -29,7 +33,7 @@ static void start_connection(int auth_mode) {
 
     if (auth_mode == 3) {
         if (!app.session_token[0]) {
-            client_set_status("No saved session token to resume.");
+            client_set_status(tr(T_ERR_NO_TOKEN));
             return;
         }
         client_start_auth_worker(host, port, name, "", 3, app.session_token);
@@ -37,11 +41,11 @@ static void start_connection(int auth_mode) {
     }
 
     if (!*name || strlen(name) > 24) {
-        client_set_status("Name: 1-24 ASCII letters/digits/_.");
+        client_set_status(tr(T_ERR_NAME));
         return;
     }
     if ((auth_mode == 1 || auth_mode == 2) && strlen(pass) < 1) {
-        client_set_status("Enter password to login or register.");
+        client_set_status(tr(T_ERR_PASSWORD));
         return;
     }
     client_start_auth_worker(host, port, name, pass, auth_mode, "");
@@ -164,10 +168,10 @@ static void refresh_invite_widgets(void) {
     if (!selected_still_exists) app.pending_invite_id = first_id;
     app.active_invite_count = count;
     if (count == 0) {
-        gtk_label_set_text(GTK_LABEL(app.invite), "No invitation");
+        gtk_label_set_text(GTK_LABEL(app.invite), tr(T_NO_INVITE));
     } else {
         char head[96];
-        g_snprintf(head, sizeof(head), "%d pending invite(s) — select & respond", count);
+        g_snprintf(head, sizeof(head), tr(T_PENDING_INVITES_FMT), count);
         gtk_label_set_text(GTK_LABEL(app.invite), head);
     }
     gtk_widget_set_sensitive(app.accept, app.connected && count > 0);
@@ -210,7 +214,7 @@ void ui_lobby_close_invite(int invite_id, const char *reason) {
     }
     refresh_invite_widgets();
     if (app.active_invite_count == 0 && reason && *reason) {
-        gtk_label_set_text(GTK_LABEL(app.invite), reason);
+        gtk_label_set_text(GTK_LABEL(app.invite), i18n_invite_close_reason(reason));
     }
 }
 
@@ -236,16 +240,16 @@ void ui_lobby_on_auth_state(void) {
     if (app.matchmake_btn) {
         gtk_widget_set_sensitive(app.matchmake_btn, can_queue);
         gtk_button_set_label(GTK_BUTTON(app.matchmake_btn),
-                             app.matching ? "Cancel Match" : "Find Match");
+                             app.matching ? tr(T_BTN_CANCEL_MATCH) : tr(T_BTN_FIND_MATCH));
     }
     if (app.self_badge) {
         char btxt[64];
         if (app.connected) {
             g_snprintf(btxt, sizeof(btxt), "%s (%s · Elo %d)",
-                       app.username, app.user_id > 0 ? "Account" : "Guest",
+                       app.username, app.user_id > 0 ? tr(T_ACCOUNT_TAG) : tr(T_GUEST_TAG),
                        app.my_elo > 0 ? app.my_elo : 1200);
         } else {
-            g_snprintf(btxt, sizeof(btxt), "Offline");
+            g_snprintf(btxt, sizeof(btxt), "%s", tr(T_OFFLINE));
         }
         gtk_label_set_text(GTK_LABEL(app.self_badge), btxt);
     }
@@ -260,23 +264,27 @@ GtkWidget *ui_build_connection_bar(void) {
     app.name = ui_entry("Loc", 96);
     app.password = ui_entry("", 96);
     gtk_entry_set_visibility(GTK_ENTRY(app.password), FALSE);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.password), "Password");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app.password), tr(T_PH_PASSWORD));
 
-    app.login_btn = gtk_button_new_with_label("Login");
-    app.register_btn = gtk_button_new_with_label("Register");
-    app.connect = gtk_button_new_with_label("Connect as guest");
-    app.resume_btn = gtk_button_new_with_label("Resume");
-    app.disconnect_btn = gtk_button_new_with_label("Disconnect");
+    app.login_btn = gtk_button_new_with_label(tr(T_BTN_LOGIN));
+    app.register_btn = gtk_button_new_with_label(tr(T_BTN_REGISTER));
+    app.connect = gtk_button_new_with_label(tr(T_BTN_GUEST));
+    app.resume_btn = gtk_button_new_with_label(tr(T_BTN_RESUME));
+    app.disconnect_btn = gtk_button_new_with_label(tr(T_BTN_DISCONNECT));
 
     gtk_widget_add_css_class(app.connect, "primary");
     gtk_widget_set_sensitive(app.resume_btn, FALSE);
     gtk_widget_set_sensitive(app.disconnect_btn, FALSE);
 
-    gtk_box_append(GTK_BOX(connection), gtk_label_new("IPv4"));
+    lbl_ipv4 = gtk_label_new(tr(T_LBL_IPV4));
+    lbl_port = gtk_label_new(tr(T_LBL_PORT));
+    lbl_user = gtk_label_new(tr(T_LBL_USER));
+
+    gtk_box_append(GTK_BOX(connection), lbl_ipv4);
     gtk_box_append(GTK_BOX(connection), app.host);
-    gtk_box_append(GTK_BOX(connection), gtk_label_new("Port"));
+    gtk_box_append(GTK_BOX(connection), lbl_port);
     gtk_box_append(GTK_BOX(connection), app.port);
-    gtk_box_append(GTK_BOX(connection), gtk_label_new("User"));
+    gtk_box_append(GTK_BOX(connection), lbl_user);
     gtk_box_append(GTK_BOX(connection), app.name);
     gtk_box_append(GTK_BOX(connection), app.password);
     gtk_box_append(GTK_BOX(connection), app.login_btn);
@@ -297,9 +305,10 @@ GtkWidget *ui_build_connection_bar(void) {
 
 GtkWidget *ui_build_lobby_panel(void) {
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_size_request(right, 275, -1);
+    gtk_widget_set_size_request(right, 295, -1);
     gtk_widget_add_css_class(right, "panel");
-    gtk_box_append(GTK_BOX(right), ui_label("ONLINE PLAYERS"));
+    lbl_online = ui_label(tr(T_HDR_ONLINE));
+    gtk_box_append(GTK_BOX(right), lbl_online);
 
     app.players = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(app.players), GTK_SELECTION_SINGLE);
@@ -311,24 +320,25 @@ GtkWidget *ui_build_lobby_panel(void) {
     gtk_box_append(GTK_BOX(right), scroll);
 
     app.target = ui_entry("", 180);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.target), "Opponent name (or click above)");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app.target), tr(T_PH_TARGET));
     gtk_box_append(GTK_BOX(right), app.target);
 
     GtkWidget *tc_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_box_append(GTK_BOX(tc_row), gtk_label_new("Clock:"));
-    const char *tcs[] = {"Untimed", "1+0 Bullet", "3+2 Blitz", "5+0 Blitz", "10+0 Rapid", NULL};
+    lbl_clock = gtk_label_new(tr(T_LBL_CLOCK));
+    gtk_box_append(GTK_BOX(tc_row), lbl_clock);
+    const char *tcs[] = {tr(T_TC_UNTIMED), tr(T_TC_1_0), tr(T_TC_3_2), tr(T_TC_5_0), tr(T_TC_10_0), NULL};
     app.tc_dropdown = gtk_drop_down_new_from_strings(tcs);
     gtk_widget_set_hexpand(app.tc_dropdown, TRUE);
     gtk_box_append(GTK_BOX(tc_row), app.tc_dropdown);
     gtk_box_append(GTK_BOX(right), tc_row);
 
     app.fen_entry = ui_entry("", 180);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(app.fen_entry), "Optional custom FEN");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(app.fen_entry), tr(T_PH_FEN));
     gtk_box_append(GTK_BOX(right), app.fen_entry);
 
     GtkWidget *ch_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    app.challenge = gtk_button_new_with_label("Challenge");
-    app.matchmake_btn = gtk_button_new_with_label("Find Match");
+    app.challenge = gtk_button_new_with_label(tr(T_BTN_CHALLENGE));
+    app.matchmake_btn = gtk_button_new_with_label(tr(T_BTN_FIND_MATCH));
     gtk_widget_add_css_class(app.challenge, "primary");
     gtk_widget_set_hexpand(app.challenge, TRUE);
     gtk_widget_set_sensitive(app.challenge, FALSE);
@@ -340,7 +350,7 @@ GtkWidget *ui_build_lobby_panel(void) {
     gtk_box_append(GTK_BOX(right), ch_row);
 
     /* Hang doi loi moi den. */
-    app.invite = ui_label("No invitation");
+    app.invite = ui_label(tr(T_NO_INVITE));
     gtk_box_append(GTK_BOX(right), app.invite);
     app.invites_list = gtk_list_box_new();
     gtk_widget_set_size_request(app.invites_list, -1, 68);
@@ -351,8 +361,8 @@ GtkWidget *ui_build_lobby_panel(void) {
     gtk_box_append(GTK_BOX(right), iscroll);
 
     GtkWidget *inv_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    app.accept = gtk_button_new_with_label("Accept");
-    app.decline = gtk_button_new_with_label("Decline");
+    app.accept = gtk_button_new_with_label(tr(T_BTN_ACCEPT));
+    app.decline = gtk_button_new_with_label(tr(T_BTN_DECLINE));
     gtk_widget_set_hexpand(app.accept, TRUE);
     gtk_widget_set_hexpand(app.decline, TRUE);
     gtk_widget_set_sensitive(app.accept, FALSE);
@@ -364,14 +374,15 @@ GtkWidget *ui_build_lobby_panel(void) {
     gtk_box_append(GTK_BOX(right), inv_btns);
 
     /* Dau voi may AI. */
-    gtk_box_append(GTK_BOX(right), ui_label("PLAY VS AI"));
+    lbl_ai = ui_label(tr(T_HDR_AI));
+    gtk_box_append(GTK_BOX(right), lbl_ai);
     GtkWidget *ai_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    const char *diffs[] = {"Easy", "Medium", "Hard", NULL};
-    const char *cols[] = {"White", "Black", "Random", NULL};
+    const char *diffs[] = {tr(T_AI_EASY), tr(T_AI_MEDIUM), tr(T_AI_HARD), NULL};
+    const char *cols[] = {tr(T_AI_WHITE), tr(T_AI_BLACK), tr(T_AI_RANDOM), NULL};
     app.ai_diff = gtk_drop_down_new_from_strings(diffs);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(app.ai_diff), 1);
     app.ai_color = gtk_drop_down_new_from_strings(cols);
-    app.ai_start_btn = gtk_button_new_with_label("Play AI");
+    app.ai_start_btn = gtk_button_new_with_label(tr(T_BTN_PLAY_AI));
     gtk_widget_set_sensitive(app.ai_start_btn, FALSE);
     g_signal_connect(app.ai_start_btn, "clicked", G_CALLBACK(on_ai_start), NULL);
     gtk_box_append(GTK_BOX(ai_row), app.ai_diff);
@@ -382,15 +393,17 @@ GtkWidget *ui_build_lobby_panel(void) {
     return right;
 }
 
-void ui_update_lobby(const cJSON *players) {
+static void render_lobby_rows(const cJSON *players) {
+    if (!app.players) return;
     GtkWidget *child;
     while ((child = gtk_widget_get_first_child(app.players))) {
         gtk_list_box_remove(GTK_LIST_BOX(app.players), child);
     }
+    if (!players) return;
     const cJSON *p;
     cJSON_ArrayForEach(p, players) {
         const char *name = json_string(p, "name");
-        const char *status = json_string(p, "status");
+        const char *status = i18n_lobby_status(json_string(p, "status"));
         const cJSON *elo_j = cJSON_GetObjectItemCaseSensitive(p, "elo");
         const cJSON *rtt_j = cJSON_GetObjectItemCaseSensitive(p, "latency_ms");
         int elo = cJSON_IsNumber(elo_j) ? elo_j->valueint : 1200;
@@ -412,4 +425,43 @@ void ui_update_lobby(const cJSON *players) {
         g_object_set_data_full(G_OBJECT(row), "player-name", g_strdup(name), g_free);
         gtk_list_box_append(GTK_LIST_BOX(app.players), row);
     }
+}
+
+void ui_update_lobby(const cJSON *players) {
+    if (cached_lobby_players) cJSON_Delete(cached_lobby_players);
+    cached_lobby_players = players ? cJSON_Duplicate(players, 1) : NULL;
+    render_lobby_rows(cached_lobby_players);
+}
+
+void ui_lobby_apply_lang(void) {
+    if (lbl_ipv4) gtk_label_set_text(GTK_LABEL(lbl_ipv4), tr(T_LBL_IPV4));
+    if (lbl_port) gtk_label_set_text(GTK_LABEL(lbl_port), tr(T_LBL_PORT));
+    if (lbl_user) gtk_label_set_text(GTK_LABEL(lbl_user), tr(T_LBL_USER));
+    if (app.password) gtk_entry_set_placeholder_text(GTK_ENTRY(app.password), tr(T_PH_PASSWORD));
+    if (app.login_btn) gtk_button_set_label(GTK_BUTTON(app.login_btn), tr(T_BTN_LOGIN));
+    if (app.register_btn) gtk_button_set_label(GTK_BUTTON(app.register_btn), tr(T_BTN_REGISTER));
+    if (app.connect) gtk_button_set_label(GTK_BUTTON(app.connect), tr(T_BTN_GUEST));
+    if (app.resume_btn) gtk_button_set_label(GTK_BUTTON(app.resume_btn), tr(T_BTN_RESUME));
+    if (app.disconnect_btn) gtk_button_set_label(GTK_BUTTON(app.disconnect_btn), tr(T_BTN_DISCONNECT));
+
+    if (lbl_online) gtk_label_set_text(GTK_LABEL(lbl_online), tr(T_HDR_ONLINE));
+    if (app.target) gtk_entry_set_placeholder_text(GTK_ENTRY(app.target), tr(T_PH_TARGET));
+    if (lbl_clock) gtk_label_set_text(GTK_LABEL(lbl_clock), tr(T_LBL_CLOCK));
+    const char *tcs[] = {tr(T_TC_UNTIMED), tr(T_TC_1_0), tr(T_TC_3_2), tr(T_TC_5_0), tr(T_TC_10_0), NULL};
+    i18n_dropdown_set_strings(app.tc_dropdown, tcs);
+    if (app.fen_entry) gtk_entry_set_placeholder_text(GTK_ENTRY(app.fen_entry), tr(T_PH_FEN));
+    if (app.challenge) gtk_button_set_label(GTK_BUTTON(app.challenge), tr(T_BTN_CHALLENGE));
+    if (app.accept) gtk_button_set_label(GTK_BUTTON(app.accept), tr(T_BTN_ACCEPT));
+    if (app.decline) gtk_button_set_label(GTK_BUTTON(app.decline), tr(T_BTN_DECLINE));
+
+    if (lbl_ai) gtk_label_set_text(GTK_LABEL(lbl_ai), tr(T_HDR_AI));
+    const char *diffs[] = {tr(T_AI_EASY), tr(T_AI_MEDIUM), tr(T_AI_HARD), NULL};
+    const char *cols[] = {tr(T_AI_WHITE), tr(T_AI_BLACK), tr(T_AI_RANDOM), NULL};
+    i18n_dropdown_set_strings(app.ai_diff, diffs);
+    i18n_dropdown_set_strings(app.ai_color, cols);
+    if (app.ai_start_btn) gtk_button_set_label(GTK_BUTTON(app.ai_start_btn), tr(T_BTN_PLAY_AI));
+
+    refresh_invite_widgets();
+    ui_lobby_on_auth_state();
+    render_lobby_rows(cached_lobby_players);
 }
