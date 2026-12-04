@@ -10,6 +10,30 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define ANIM_QUEUE_CAP 8
+#define ANIM_SLIDE_US  220000
+
+typedef struct {
+    char prev_board[65];
+    char next_board[65];
+    int from_sq;
+    int to_sq;
+    char piece;
+    gint64 delay_us;
+    gint64 duration_us;
+} AnimStep;
+
+static struct {
+    GtkWidget *layer;
+    AnimStep q[ANIM_QUEUE_CAP];
+    int head;
+    int count;
+    gboolean active;
+    gboolean in_slide;
+    gint64 step_start_us;
+    guint timer_id;
+} anim;
+
 static gboolean board_check_active = FALSE;
 static GString *move_log_buf = NULL;
 static GtkWidget *lbl_promote = NULL, *lbl_moves = NULL, *lbl_chat = NULL;
@@ -235,13 +259,165 @@ void ui_board_set_check_flag(gboolean in_check) {
     board_check_active = in_check;
 }
 
+static void draw_anim_layer(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+    (void)data;
+    if (!anim.active || !anim.in_slide || anim.count <= 0 || width <= 0 || height <= 0) return;
+
+    const AnimStep *st = &anim.q[anim.head];
+    gint64 elapsed = g_get_monotonic_time() - anim.step_start_us;
+    if (elapsed < st->delay_us) return;
+
+    double t = (st->duration_us > 0)
+                   ? (double)(elapsed - st->delay_us) / (double)st->duration_us
+                   : 1.0;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+
+    /* Duong cong ease-out bac 3 giup quan co khoi hanh nhanh va ha canh em ai. */
+    double inv = 1.0 - t;
+    double ease = 1.0 - inv * inv * inv;
+
+    int view_from = (app.my_side == 1) ? (63 - st->from_sq) : st->from_sq;
+    int view_to = (app.my_side == 1) ? (63 - st->to_sq) : st->to_sq;
+    double cell_w = (double)width / 8.0;
+    double cell_h = (double)height / 8.0;
+    double x0 = (double)(view_from % 8) * cell_w;
+    double y0 = (double)(view_from / 8) * cell_h;
+    double x1 = (double)(view_to % 8) * cell_w;
+    double y1 = (double)(view_to / 8) * cell_h;
+    double x = x0 + (x1 - x0) * ease;
+    double y = y0 + (y1 - y0) * ease;
+
+    const char *sym = ui_piece_symbol(st->piece);
+    if (!*sym) return;
+
+    PangoLayout *layout = gtk_widget_create_pango_layout(GTK_WIDGET(area), sym);
+    PangoFontDescription *desc = pango_font_description_new();
+    pango_font_description_set_family(desc, "sans-serif");
+    double font_px = cell_h * 0.56;
+    if (font_px < 18.0) font_px = 18.0;
+    pango_font_description_set_absolute_size(desc, font_px * PANGO_SCALE);
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+
+    int lw = 0, lh = 0;
+    pango_layout_get_pixel_size(layout, &lw, &lh);
+    double px = x + (cell_w - (double)lw) * 0.5;
+    double py = y + (cell_h - (double)lh) * 0.5;
+
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.28);
+    cairo_move_to(cr, px + 2.0, py + 3.0);
+    pango_cairo_show_layout(cr, layout);
+
+    cairo_set_source_rgb(cr, 0.09, 0.11, 0.15);
+    cairo_move_to(cr, px, py);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+
+static gboolean on_anim_tick(gpointer data) {
+    (void)data;
+    if (app.closing || !anim.active || anim.count <= 0) {
+        anim.timer_id = 0;
+        anim.active = FALSE;
+        anim.in_slide = FALSE;
+        return G_SOURCE_REMOVE;
+    }
+
+    const AnimStep *st = &anim.q[anim.head];
+    gint64 elapsed = g_get_monotonic_time() - anim.step_start_us;
+    if (!anim.in_slide && elapsed >= st->delay_us) {
+        anim.in_slide = TRUE;
+        ui_render_board();
+    }
+
+    if (elapsed >= st->delay_us + st->duration_us) {
+        anim.head = (anim.head + 1) % ANIM_QUEUE_CAP;
+        anim.count--;
+        if (anim.count > 0) {
+            anim.step_start_us = g_get_monotonic_time();
+            anim.in_slide = (anim.q[anim.head].delay_us <= 0);
+            ui_render_board();
+            if (anim.layer) gtk_widget_queue_draw(anim.layer);
+            return G_SOURCE_CONTINUE;
+        }
+        anim.active = FALSE;
+        anim.in_slide = FALSE;
+        anim.timer_id = 0;
+        ui_render_board();
+        if (anim.layer) gtk_widget_queue_draw(anim.layer);
+        return G_SOURCE_REMOVE;
+    }
+
+    if (anim.in_slide && anim.layer) gtk_widget_queue_draw(anim.layer);
+    return G_SOURCE_CONTINUE;
+}
+
+void ui_board_clear_anim(void) {
+    if (anim.timer_id) {
+        g_source_remove(anim.timer_id);
+        anim.timer_id = 0;
+    }
+    anim.head = 0;
+    anim.count = 0;
+    anim.active = FALSE;
+    anim.in_slide = FALSE;
+    if (anim.layer) gtk_widget_queue_draw(anim.layer);
+}
+
+void ui_board_queue_move_anim(const char *prev_board, const char *next_board,
+                              int from_sq, int to_sq, int delay_ms) {
+    if (!anim.layer || !prev_board || !next_board) return;
+    if (from_sq < 0 || from_sq >= 64 || to_sq < 0 || to_sq >= 64) return;
+
+    char piece = (prev_board[from_sq] != '.') ? prev_board[from_sq] : next_board[to_sq];
+    if (piece == '.') return;
+
+    if (anim.count >= ANIM_QUEUE_CAP) ui_board_clear_anim();
+    int tail = (anim.head + anim.count) % ANIM_QUEUE_CAP;
+    AnimStep *st = &anim.q[tail];
+    memcpy(st->prev_board, prev_board, 65);
+    memcpy(st->next_board, next_board, 65);
+    st->from_sq = from_sq;
+    st->to_sq = to_sq;
+    st->piece = piece;
+    st->delay_us = (delay_ms > 0) ? (gint64)delay_ms * 1000 : 0;
+    st->duration_us = ANIM_SLIDE_US;
+    anim.count++;
+
+    if (!anim.active) {
+        anim.active = TRUE;
+        anim.step_start_us = g_get_monotonic_time();
+        anim.in_slide = (st->delay_us <= 0);
+        if (!anim.timer_id) anim.timer_id = g_timeout_add(16, on_anim_tick, NULL);
+    }
+}
+
 void ui_render_board(void) {
     char check_king = (!strcmp(app.turn, "black")) ? 'k' : 'K';
+    const char *disp_board = app.board;
+    int hide_sq = -1;
+    int hl_from = app.last_from_sq;
+    int hl_to = app.last_to_sq;
+    gboolean show_check = board_check_active;
+
+    if (anim.active && anim.count > 0) {
+        const AnimStep *st = &anim.q[anim.head];
+        disp_board = anim.in_slide ? st->next_board : st->prev_board;
+        if (anim.in_slide) {
+            hide_sq = st->to_sq;
+            hl_from = st->from_sq;
+            hl_to = st->to_sq;
+        }
+        /* Giu chu Vua khong nhap nhay do qua som truoc khi quan cuoi cung ha canh. */
+        if (anim.count > 1) show_check = FALSE;
+    }
 
     for (int view = 0; view < 64; view++) {
         int square = (app.my_side == 1) ? (63 - view) : view;
         GtkWidget *button = app.squares[view];
-        gtk_button_set_label(GTK_BUTTON(button), ui_piece_symbol(app.board[square]));
+        const char *sym = (square == hide_sq) ? "" : ui_piece_symbol(disp_board[square]);
+        gtk_button_set_label(GTK_BUTTON(button), sym);
 
         char tooltip[16];
         g_snprintf(tooltip, sizeof(tooltip), "%c%c", 'a' + square % 8, '8' - square / 8);
@@ -250,13 +426,13 @@ void ui_render_board(void) {
         if (square == app.selected) gtk_widget_add_css_class(button, "selected");
         else gtk_widget_remove_css_class(button, "selected");
 
-        if (app.playing && (square == app.last_from_sq || square == app.last_to_sq)) {
+        if ((app.playing || anim.active) && (square == hl_from || square == hl_to)) {
             gtk_widget_add_css_class(button, "last-move");
         } else {
             gtk_widget_remove_css_class(button, "last-move");
         }
 
-        if (app.playing && board_check_active && app.board[square] == check_king) {
+        if (app.playing && show_check && disp_board[square] == check_king) {
             gtk_widget_add_css_class(button, "in-check");
         } else {
             gtk_widget_remove_css_class(button, "in-check");
@@ -331,6 +507,7 @@ static void on_square(GtkButton *button, gpointer user) {
 
     app.selected = -1;
     memset(app.legal_targets, 0, sizeof(app.legal_targets));
+    ui_board_clear_anim();
     ui_render_board();
     client_set_status(tr(T_ST_MOVE_SENT));
 }
@@ -450,10 +627,19 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_widget_set_hexpand(aspect, TRUE);
     gtk_box_append(GTK_BOX(left), aspect);
 
+    GtkWidget *overlay = gtk_overlay_new();
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_row_homogeneous(GTK_GRID(grid), TRUE);
     gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
-    gtk_aspect_frame_set_child(GTK_ASPECT_FRAME(aspect), grid);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), grid);
+
+    anim.layer = gtk_drawing_area_new();
+    gtk_widget_set_can_target(anim.layer, FALSE);
+    gtk_widget_set_hexpand(anim.layer, TRUE);
+    gtk_widget_set_vexpand(anim.layer, TRUE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(anim.layer), draw_anim_layer, NULL, NULL);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), anim.layer);
+    gtk_aspect_frame_set_child(GTK_ASPECT_FRAME(aspect), overlay);
 
     for (int i = 0; i < 64; i++) {
         GtkWidget *b = gtk_button_new();

@@ -46,8 +46,15 @@ static void handle_state_event(const cJSON *j) {
     const cJSON *rid = cJSON_GetObjectItemCaseSensitive(j, "room_id");
     if (strlen(board) != 64 || !cJSON_IsNumber(rid)) return;
 
+    gboolean was_playing = app.playing;
+    int old_room = app.room;
+    int old_ply = app.ply;
+    char prev_board[65];
+    memcpy(prev_board, app.board, 65);
+
     gboolean is_new_game = (!app.playing || app.room != rid->valueint);
     if (is_new_game) {
+        ui_board_clear_anim();
         ui_board_reset_moves();
         app.ply = -1;
         app.offer_kind = 0;
@@ -101,6 +108,12 @@ static void handle_state_event(const cJSON *j) {
     ui_lobby_clear_invites();
     ui_lobby_on_auth_state();
     ui_board_update_controls();
+    if (!is_new_game && was_playing && old_room == app.room && new_ply > old_ply &&
+        app.last_from_sq >= 0 && app.last_to_sq >= 0) {
+        int delay_ms = (!strcmp(app.mode, "vs_ai") &&
+                        !strcmp(app.turn, app.my_side ? "black" : "white")) ? 110 : 0;
+        ui_board_queue_move_anim(prev_board, app.board, app.last_from_sq, app.last_to_sq, delay_ms);
+    }
     ui_render_board();
     client_set_status(tr(T_ST_BOARD_CONFIRMED));
 }
@@ -259,9 +272,10 @@ static gboolean process_events(gpointer data) {
             ui_render_board();
             client_set_status(tr(T_ST_GAME_OVER));
         } else if (!strcmp(type, "ERROR")) {
+            const char *code = json_string(j, "code");
+            const char *detail = i18n_error_detail(code, json_string(j, "detail"));
             char text[256];
-            g_snprintf(text, sizeof(text), "%s %s",
-                       json_string(j, "code"), json_string(j, "detail"));
+            g_snprintf(text, sizeof(text), "%s · %s", code, detail);
             client_set_status(text);
             if (!app.connected) g_atomic_int_set(&app.stop, 1);
         } else if (!strcmp(type, "CHALLENGE_SENT")) {

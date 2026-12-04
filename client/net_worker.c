@@ -280,6 +280,7 @@ void client_on_disconnected(const char *detail) {
     ui_lobby_clear_invites();
     ui_lobby_on_auth_state();
     ui_board_update_controls();
+    ui_board_clear_anim();
     ui_render_board();
     ui_replay_handle_event("DISCONNECTED", NULL);
     ui_tournament_handle_event("DISCONNECTED", NULL);

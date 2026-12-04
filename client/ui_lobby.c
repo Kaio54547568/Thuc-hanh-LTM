@@ -19,6 +19,123 @@ static int parse_port_text(unsigned short *out_port) {
     return 1;
 }
 
+typedef struct {
+    GtkWidget *dialog;
+    GtkWidget *user_entry;
+    GtkWidget *pass_entry;
+    GtkWidget *confirm_entry;
+    GtkWidget *err_lbl;
+    int auth_mode;
+} AuthDialogCtx;
+
+static void on_auth_dialog_cancel(GtkButton *btn, gpointer dialog) {
+    (void)btn;
+    gtk_window_destroy(GTK_WINDOW(dialog));
+}
+
+static void on_auth_dialog_submit(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    AuthDialogCtx *ctx = (AuthDialogCtx *)data;
+    if (app.worker) {
+        gtk_window_destroy(GTK_WINDOW(ctx->dialog));
+        return;
+    }
+
+    unsigned short port = 5555;
+    if (!parse_port_text(&port)) {
+        gtk_label_set_text(GTK_LABEL(ctx->err_lbl), tr(T_ERR_PORT));
+        return;
+    }
+
+    const char *host = gtk_editable_get_text(GTK_EDITABLE(app.host));
+    const char *uname = gtk_editable_get_text(GTK_EDITABLE(ctx->user_entry));
+    const char *pass = gtk_editable_get_text(GTK_EDITABLE(ctx->pass_entry));
+
+    if (!*uname || strlen(uname) > 24) {
+        gtk_label_set_text(GTK_LABEL(ctx->err_lbl), tr(T_ERR_NAME));
+        return;
+    }
+    if (ctx->auth_mode == 2) {
+        if (strlen(pass) < 6 || strlen(pass) > 128) {
+            gtk_label_set_text(GTK_LABEL(ctx->err_lbl), tr(T_ERR_PW_SHORT));
+            return;
+        }
+        const char *confirm = gtk_editable_get_text(GTK_EDITABLE(ctx->confirm_entry));
+        if (strcmp(pass, confirm) != 0) {
+            gtk_label_set_text(GTK_LABEL(ctx->err_lbl), tr(T_ERR_PW_MISMATCH));
+            return;
+        }
+    } else if (strlen(pass) < 1) {
+        gtk_label_set_text(GTK_LABEL(ctx->err_lbl), tr(T_ERR_PASSWORD));
+        return;
+    }
+
+    gtk_editable_set_text(GTK_EDITABLE(app.name), uname);
+    client_start_auth_worker(host, port, uname, pass, ctx->auth_mode, "");
+    gtk_window_destroy(GTK_WINDOW(ctx->dialog));
+}
+
+static void open_auth_dialog(int auth_mode) {
+    if (app.worker || app.connected) return;
+
+    AuthDialogCtx *ctx = g_new0(AuthDialogCtx, 1);
+    ctx->auth_mode = auth_mode;
+    ctx->dialog = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(ctx->dialog),
+                         tr(auth_mode == 2 ? T_DLG_REGISTER_TITLE : T_DLG_LOGIN_TITLE));
+    gtk_window_set_default_size(GTK_WINDOW(ctx->dialog), 360, -1);
+    gtk_window_set_transient_for(GTK_WINDOW(ctx->dialog), GTK_WINDOW(app.window));
+    gtk_window_set_modal(GTK_WINDOW(ctx->dialog), TRUE);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(ctx->dialog), TRUE);
+    g_object_set_data_full(G_OBJECT(ctx->dialog), "auth-ctx", ctx, g_free);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_top(box, 18);
+    gtk_widget_set_margin_bottom(box, 18);
+    gtk_widget_set_margin_start(box, 20);
+    gtk_widget_set_margin_end(box, 20);
+    gtk_window_set_child(GTK_WINDOW(ctx->dialog), box);
+
+    gtk_box_append(GTK_BOX(box), ui_label(tr(T_LBL_USERNAME)));
+    ctx->user_entry = ui_entry(gtk_editable_get_text(GTK_EDITABLE(app.name)), 260);
+    gtk_box_append(GTK_BOX(box), ctx->user_entry);
+
+    gtk_box_append(GTK_BOX(box), ui_label(tr(T_LBL_PASSWORD)));
+    ctx->pass_entry = ui_entry("", 260);
+    gtk_entry_set_visibility(GTK_ENTRY(ctx->pass_entry), FALSE);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ctx->pass_entry), tr(T_PH_PASSWORD));
+    gtk_box_append(GTK_BOX(box), ctx->pass_entry);
+
+    if (auth_mode == 2) {
+        gtk_box_append(GTK_BOX(box), ui_label(tr(T_LBL_CONFIRM_PW)));
+        ctx->confirm_entry = ui_entry("", 260);
+        gtk_entry_set_visibility(GTK_ENTRY(ctx->confirm_entry), FALSE);
+        gtk_box_append(GTK_BOX(box), ctx->confirm_entry);
+        g_signal_connect(ctx->confirm_entry, "activate", G_CALLBACK(on_auth_dialog_submit), ctx);
+    } else {
+        g_signal_connect(ctx->pass_entry, "activate", G_CALLBACK(on_auth_dialog_submit), ctx);
+    }
+
+    ctx->err_lbl = ui_label("");
+    gtk_box_append(GTK_BOX(box), ctx->err_lbl);
+
+    GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *submit = gtk_button_new_with_label(
+        tr(auth_mode == 2 ? T_BTN_CREATE_ACC : T_BTN_LOGIN));
+    GtkWidget *cancel = gtk_button_new_with_label(tr(T_BTN_CANCEL));
+    gtk_widget_add_css_class(submit, "primary");
+    gtk_widget_set_hexpand(submit, TRUE);
+    g_signal_connect(submit, "clicked", G_CALLBACK(on_auth_dialog_submit), ctx);
+    g_signal_connect(cancel, "clicked", G_CALLBACK(on_auth_dialog_cancel), ctx->dialog);
+    gtk_box_append(GTK_BOX(btns), cancel);
+    gtk_box_append(GTK_BOX(btns), submit);
+    gtk_box_append(GTK_BOX(box), btns);
+
+    gtk_window_present(GTK_WINDOW(ctx->dialog));
+    const char *cur_name = gtk_editable_get_text(GTK_EDITABLE(ctx->user_entry));
+    gtk_widget_grab_focus((cur_name && *cur_name) ? ctx->pass_entry : ctx->user_entry);
+}
+
 static void start_connection(int auth_mode) {
     if (app.worker) return;
     unsigned short port = 5555;
@@ -40,12 +157,13 @@ static void start_connection(int auth_mode) {
         return;
     }
 
-    if (!*name || strlen(name) > 24) {
-        client_set_status(tr(T_ERR_NAME));
+    if ((auth_mode == 1 || auth_mode == 2) && strlen(pass) < 1) {
+        open_auth_dialog(auth_mode);
         return;
     }
-    if ((auth_mode == 1 || auth_mode == 2) && strlen(pass) < 1) {
-        client_set_status(tr(T_ERR_PASSWORD));
+
+    if (!*name || strlen(name) > 24) {
+        client_set_status(tr(T_ERR_NAME));
         return;
     }
     client_start_auth_worker(host, port, name, pass, auth_mode, "");

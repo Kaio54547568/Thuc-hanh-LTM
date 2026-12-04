@@ -106,6 +106,9 @@ void ui_board_reset_moves(void);
 void ui_board_append_chat(const char *from, const char *text);
 void ui_board_show_pgn_dialog(const char *pgn);
 void ui_board_update_controls(void);
+void ui_board_queue_move_anim(const char *prev_board, const char *next_board,
+                              int from_sq, int to_sq, int delay_ms);
+void ui_board_clear_anim(void);
 
 /* Thanh phan ket noi & lobby (client/ui_lobby.c). */
 GtkWidget *ui_build_connection_bar(void);

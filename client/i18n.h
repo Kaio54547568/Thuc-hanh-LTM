@@ -41,6 +41,14 @@ typedef enum {
     T_ERR_NO_TOKEN,
     T_ERR_NAME,
     T_ERR_PASSWORD,
+    T_DLG_LOGIN_TITLE,
+    T_DLG_REGISTER_TITLE,
+    T_LBL_USERNAME,
+    T_LBL_PASSWORD,
+    T_LBL_CONFIRM_PW,
+    T_BTN_CREATE_ACC,
+    T_ERR_PW_SHORT,
+    T_ERR_PW_MISMATCH,
     T_ST_CONNECTING,
     T_ST_DISCONNECTING,
     T_ST_CONN_FAILED,
@@ -229,6 +237,11 @@ const char *i18n_tourney_status(const char *status);
  * @brief Dich ly do dong loi moi ("declined", "expired", ...).
  */
 const char *i18n_invite_close_reason(const char *reason);
+
+/**
+ * @brief Dinh dang ma loi tu server sang thong bao than thien theo ngon ngu hien tai.
+ */
+const char *i18n_error_detail(const char *code, const char *detail);
 
 /**
  * @brief Cap nhat danh sach chuoi cho GtkDropDown va giu nguyen muc dang chon.

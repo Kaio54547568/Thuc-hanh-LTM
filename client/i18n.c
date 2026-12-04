@@ -39,6 +39,14 @@ static const LangPair DICT[T_KEY_COUNT] = {
     [T_ERR_NO_TOKEN]         = {"Chưa có phiên cũ để khôi phục.", "No saved session token to resume."},
     [T_ERR_NAME]             = {"Tên: 1–24 ký tự ASCII chữ, số hoặc '_'.", "Name: 1-24 ASCII letters/digits/_."},
     [T_ERR_PASSWORD]         = {"Nhập mật khẩu để đăng nhập hoặc đăng ký.", "Enter password to login or register."},
+    [T_DLG_LOGIN_TITLE]      = {"Đăng nhập tài khoản", "Sign In"},
+    [T_DLG_REGISTER_TITLE]   = {"Đăng ký tài khoản mới", "Create Account"},
+    [T_LBL_USERNAME]         = {"Tên tài khoản (chữ/số/_):", "Username (letters/digits/_):"},
+    [T_LBL_PASSWORD]         = {"Mật khẩu:", "Password:"},
+    [T_LBL_CONFIRM_PW]       = {"Nhập lại mật khẩu:", "Confirm password:"},
+    [T_BTN_CREATE_ACC]       = {"Tạo tài khoản", "Create Account"},
+    [T_ERR_PW_SHORT]         = {"Mật khẩu đăng ký cần tối thiểu 6 ký tự.", "Password must be at least 6 characters."},
+    [T_ERR_PW_MISMATCH]      = {"Mật khẩu nhập lại chưa khớp.", "Passwords do not match."},
     [T_ST_CONNECTING]        = {"Đang kết nối...", "Connecting..."},
     [T_ST_DISCONNECTING]     = {"Đang ngắt kết nối...", "Disconnecting..."},
     [T_ST_CONN_FAILED]       = {"Kết nối thất bại. Kiểm tra IPv4, cổng và server.", "Connection failed. Check host/IPv4, port and server."},
@@ -266,6 +274,17 @@ const char *i18n_invite_close_reason(const char *reason) {
     if (!strcmp(reason, "busy")) return "Đối thủ đang bận";
     if (!strcmp(reason, "offline")) return "Người mời đã thoát";
     return reason;
+}
+
+const char *i18n_error_detail(const char *code, const char *detail) {
+    if (current_lang == LANG_EN || !code) return detail ? detail : "";
+    if (!strcmp(code, "AUTH_FAILED")) return "Sai tên tài khoản hoặc mật khẩu.";
+    if (!strcmp(code, "BAD_PASSWORD")) return "Mật khẩu phải từ 6 đến 128 ký tự.";
+    if (!strcmp(code, "BAD_NAME")) return "Tên tài khoản không hợp lệ (1–24 ký tự ASCII chữ/số/_).";
+    if (!strcmp(code, "NAME_TAKEN")) return "Tên tài khoản đã tồn tại hoặc đang được sử dụng.";
+    if (!strcmp(code, "ALREADY_JOINED")) return "Tài khoản này hiện đang đăng nhập ở nơi khác.";
+    if (!strcmp(code, "SESSION_EXPIRED")) return "Phiên đăng nhập cũ đã hết hạn.";
+    return detail ? detail : "";
 }
 
 void i18n_dropdown_set_strings(GtkWidget *dropdown, const char *const *items) {
