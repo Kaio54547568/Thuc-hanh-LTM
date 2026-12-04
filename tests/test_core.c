@@ -8,6 +8,7 @@
 #include "ai.h"
 #include "rating.h"
 #include "clock.h"
+#include "crypto.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -364,6 +365,13 @@ static void test_storage(void) {
     CHECK(storage_user_games_paged(&s, "Viet", 0, paged, 1) == 1);
     CHECK(storage_user_games_paged(&s, "Viet", 1, paged, 1) == 0);
 
+    int tid = storage_tournament_create(&s, "Weekend Cup", 4, "3+2");
+    CHECK(tid > 0);
+    CHECK(storage_game_set_tournament(&s, id, tid));
+    CHECK(storage_tournament_save_match(&s, tid, 1, 0, u1, u2, id, 0, "playing"));
+    CHECK(storage_tournament_save_match(&s, tid, 1, 0, u1, u2, id, u1, "done"));
+    CHECK(storage_tournament_finish(&s, tid, u1, "finished"));
+
     storage_close(&s);
 }
 
@@ -440,6 +448,25 @@ static void test_clock(void) {
     CHECK(clock_parse_control("abc", &timed, &base_ms, &inc_ms) == 0);
     CHECK(clock_parse_control("sec:0+1", &timed, &base_ms, &inc_ms) == 0);
     CHECK(clock_parse_control("3+2x", &timed, &base_ms, &inc_ms) == 0);
+    CHECK(clock_epoch_ms() > 1700000000000LL);
+}
+
+static void test_crypto(void) {
+    char tok1[65], tok2[65];
+    CHECK(crypto_random_hex(tok1, 32) == 1);
+    CHECK(crypto_random_hex(tok2, 32) == 1);
+    CHECK(strlen(tok1) == 64 && strlen(tok2) == 64 && strcmp(tok1, tok2) != 0);
+
+    char h1[CRYPTO_HASH_MAX], h2[CRYPTO_HASH_MAX];
+    CHECK(crypto_hash_password("secret123", h1, sizeof(h1)) == 1);
+    CHECK(crypto_hash_password("secret123", h2, sizeof(h2)) == 1);
+    CHECK(strncmp(h1, "pbkdf2$100000$", 14) == 0);
+    CHECK(strcmp(h1, h2) != 0); /* Salt ngau nhien moi lan bam */
+
+    CHECK(crypto_verify_password("secret123", h1) == 1);
+    CHECK(crypto_verify_password("wrong_pass", h1) == 0);
+    CHECK(crypto_verify_password("secret123", "invalid_format") == 0);
+    CHECK(crypto_hash_password("", h1, sizeof(h1)) == 0);
 }
 
 int main(void) {
@@ -448,6 +475,7 @@ int main(void) {
     test_storage();
     test_ai_and_rating();
     test_clock();
-    printf("PASS %d checks (rules + draws + FEN + perft + UDP/DNS + framing + SQLite + AI/Elo + clock)\n", checks);
+    test_crypto();
+    printf("PASS %d checks (rules + draws + FEN + perft + UDP/DNS + framing + SQLite + AI/Elo + clock + crypto)\n", checks);
     return 0;
 }

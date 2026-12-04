@@ -215,4 +215,27 @@ int storage_get_game(Storage *s, int game_id, StorageGame *out);
  */
 int storage_set_pgn(Storage *s, int game_id, const char *pgn);
 
+/**
+ * @brief Gan tournament_id cho mot van dau trong bang games.
+ */
+int storage_game_set_tournament(Storage *s, int game_id, int tournament_id);
+
+/**
+ * @brief Tao mot giai dau moi trong bang tournaments.
+ * @return tournament_id (> 0) neu thanh cong, 0 neu loi DB.
+ */
+int storage_tournament_create(Storage *s, const char *name, int max_players, const char *time_control);
+
+/**
+ * @brief Luu hoac cap nhat ket qua mot cap dau thuoc giai dau trong bang tournament_matches.
+ */
+int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, int slot_num,
+                                  int white_id, int black_id, int game_id, int winner_id,
+                                  const char *status);
+
+/**
+ * @brief Danh dau giai dau da ket thuc kem nha vo dich.
+ */
+int storage_tournament_finish(Storage *s, int tournament_id, int winner_id, const char *status);
+
 #endif

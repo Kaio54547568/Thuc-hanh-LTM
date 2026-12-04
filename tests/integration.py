@@ -62,7 +62,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix='chess-e2e-') as folder:
         database = Path(folder) / 'test.db'
         log = open(Path(folder) / 'server.log', 'w+')
-        process = subprocess.Popen([str(SERVER), '127.0.0.1', str(port), str(database)], stdout=log, stderr=log)
+        env = dict(os.environ, CHESS_RECONNECT_GRACE_SEC='1')
+        process = subprocess.Popen([str(SERVER), '127.0.0.1', str(port), str(database)], stdout=log, stderr=log, env=env)
         peers = []
         try:
             for _ in range(60):
@@ -132,7 +133,7 @@ def run():
                 players = a.until('LOBBY')['players']
                 if len(players) == 1:
                     break
-            assert players[0] == dict(name='Loc', status='ready')
+            assert players[0] == dict(name='Loc', status='ready', elo=1200, wins=0, losses=0, draws=0, latency_ms=0)
             # Invalid frame disconnects only the offender.
             bad = Peer(port); peers.append(bad)
             bad.sock.sendall(struct.pack('!I', 65537))
@@ -362,5 +363,263 @@ def run():
             log.close()
 
 
+def run_auth_and_reconnect():
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix='chess-auth-') as folder:
+        database = Path(folder) / 'auth.db'
+        log = open(Path(folder) / 'server.log', 'w+')
+        process = subprocess.Popen([str(SERVER), '127.0.0.1', str(port), str(database)], stdout=log, stderr=log)
+        peers = []
+        try:
+            for _ in range(60):
+                if process.poll() is not None:
+                    raise AssertionError('Auth server exited at startup')
+                try:
+                    alice = Peer(port)
+                    peers.append(alice)
+                    break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                raise AssertionError('Auth server did not listen')
+
+            # REGISTER & validation errors
+            alice.send('REGISTER', username='Alice', password='123')
+            assert alice.until('ERROR')['code'] == 'BAD_PASSWORD'
+            alice.send('REGISTER', username='Alice', password='secret123')
+            a_auth = alice.until('AUTH_OK')
+            assert a_auth['username'] == 'Alice' and a_auth['elo'] == 1200 and len(a_auth['session_token']) == 64
+
+            bob = Peer(port); peers.append(bob)
+            bob.send('REGISTER', username='Alice', password='secret123')
+            assert bob.until('ERROR')['code'] == 'NAME_TAKEN'
+            bob.send('REGISTER', username='Bob', password='secret123')
+            b_auth = bob.until('AUTH_OK')
+
+            charlie = Peer(port); peers.append(charlie)
+            charlie.send('REGISTER', username='Charlie', password='secret123')
+            c_auth = charlie.until('AUTH_OK')
+
+            # PING RTT tracking + SERVER_STATS
+            alice.send('PING', ts=1733040000123, last_rtt_ms=17)
+            pong = alice.until('PONG')
+            assert pong['ts'] == 1733040000123 and pong['server_ts'] > 1700000000000
+            alice.send('LIST')
+            lb = alice.until('LOBBY')
+            assert any(p['name'] == 'Alice' and p['latency_ms'] == 17 for p in lb['players']), lb
+            alice.send('SERVER_STATS')
+            st = alice.until('STATS_DATA')
+            assert st['connections'] == 3 and st['active_rooms'] == 0 and st['avg_rtt_ms'] == 17, st
+
+            # Multi-invite queue: Alice & Charlie both invite Bob; Bob picks Charlie's invite_id
+            alice.send('CHALLENGE', target='Bob', time_control='5+0')
+            alice.until('CHALLENGE_SENT')
+            inv1 = bob.until('INVITE')
+            assert inv1['from'] == 'Alice' and inv1['queue_pos'] == 1
+            charlie.send('CHALLENGE', target='Bob', time_control='3+2')
+            charlie.until('CHALLENGE_SENT')
+            inv2 = bob.until('INVITE')
+            assert inv2['from'] == 'Charlie' and inv2['queue_pos'] == 2
+
+            bob.send('ACCEPT', invite_id=inv2['invite_id'])
+            bob.until('OK')
+            assert alice.until('INVITE_CLOSED')['reason'] == 'accepted_other'
+            cs = charlie.until('STATE')
+            bs = bob.until('STATE')
+            assert cs['mode'] == 'pvp' and cs['time_control'] == '3+2' and cs['white'] == 'Charlie'
+
+            # Play e2e4, drop Charlie's TCP connection, then RESUME within 15s grace!
+            charlie.send('MOVE', room_id=cs['room_id'], uci='e2e4')
+            bob.until('STATE')
+            charlie.until('STATE')
+            charlie.close(); peers.remove(charlie)
+            time.sleep(0.25)
+
+            charlie2 = Peer(port); peers.append(charlie2)
+            charlie2.send('RESUME', session_token='0' * 64)
+            assert charlie2.until('ERROR')['code'] == 'SESSION_EXPIRED'
+            charlie2.send('RESUME', session_token=c_auth['session_token'])
+            resumed = charlie2.until('AUTH_OK')
+            assert resumed['active_room_id'] == cs['room_id'], resumed
+            rs = charlie2.until('STATE')
+            assert rs['last_move'] == 'e2e4' and rs['turn'] == 'black', rs
+
+            # Finish ranked game -> verify real Elo updates for both logged-in users!
+            bob.send('RESIGN', room_id=cs['room_id'])
+            go_c = charlie2.until('GAME_OVER')
+            go_b = bob.until('GAME_OVER')
+            assert go_c['white_elo_before'] == 1200 and go_c['white_elo_after'] == 1216, go_c
+            assert go_b['black_elo_before'] == 1200 and go_b['black_elo_after'] == 1184, go_b
+
+            # Verify LOGIN with wrong & right password after disconnect
+            charlie2.close(); peers.remove(charlie2)
+            charlie3 = Peer(port); peers.append(charlie3)
+            charlie3.send('LOGIN', username='Charlie', password='wrong')
+            assert charlie3.until('ERROR')['code'] == 'AUTH_FAILED'
+            charlie3.send('LOGIN', username='Charlie', password='secret123')
+            li = charlie3.until('AUTH_OK')
+            assert li['elo'] == 1216 and li['wins'] == 1, li
+
+            # Guest HELLO issues session_token + supports 15s mid-game RESUME & blocks name hijack
+            dave = Peer(port); peers.append(dave)
+            dave.send('HELLO', name='Dave')
+            dw = dave.until('WELCOME')
+            assert len(dw['session_token']) == 64
+            dave.send('CHALLENGE', target='Bob')
+            dave.until('CHALLENGE_SENT')
+            bob.until('INVITE')
+            bob.send('ACCEPT')
+            ds = dave.until('STATE')
+            bob.until('STATE')
+            dave.close(); peers.remove(dave)
+            time.sleep(0.15)
+
+            hijack = Peer(port); peers.append(hijack)
+            hijack.send('HELLO', name='Dave')
+            assert hijack.until('ERROR')['code'] == 'NAME_TAKEN'
+            hijack.close(); peers.remove(hijack)
+
+            dave2 = Peer(port); peers.append(dave2)
+            dave2.send('RESUME', session_token=dw['session_token'])
+            dr = dave2.until('AUTH_OK')
+            assert dr['active_room_id'] == ds['room_id'] and dave2.until('STATE')['room_id'] == ds['room_id']
+            dave2.send('RESIGN', room_id=ds['room_id'])
+            dave2.until('GAME_OVER')
+            bob.until('GAME_OVER')
+
+            print('PASS TCP Stage 5: REGISTER/LOGIN/RESUME, PBKDF2, multi-invite, RTT/SERVER_STATS, 15s grace + guest RESUME')
+        except BaseException:
+            log.flush(); log.seek(0); print(log.read())
+            raise
+        finally:
+            for peer in peers:
+                peer.close()
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill(); process.wait()
+            log.close()
+
+
+def run_udp_and_tournament():
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix='chess-udp-tourney-') as folder:
+        database = Path(folder) / 'ut.db'
+        log = open(Path(folder) / 'server.log', 'w+')
+        process = subprocess.Popen([str(SERVER), '127.0.0.1', str(port), str(database)],
+                                   stdout=log, stderr=log)
+        peers = []
+        udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_sock.settimeout(3)
+        try:
+            for _ in range(60):
+                if process.poll() is not None:
+                    raise AssertionError('UDP server exited at startup')
+                try:
+                    w = Peer(port)
+                    peers.append(w)
+                    break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                raise AssertionError('UDP server did not listen')
+
+            w.send('HELLO', name='WhiteP'); w.until('WELCOME')
+            b = Peer(port); peers.append(b)
+            b.send('HELLO', name='BlackP'); b.until('WELCOME')
+            spec = Peer(port); peers.append(spec)
+            spec.send('HELLO', name='SpecP'); spec.until('WELCOME')
+
+            w.send('CHALLENGE', target='BlackP', time_control='5+0')
+            w.until('CHALLENGE_SENT'); b.until('INVITE'); b.send('ACCEPT')
+            st = w.until('STATE'); b.until('STATE')
+            rid = st['room_id']
+
+            # LIST_ROOMS & WATCH_JOIN
+            spec.send('LIST_ROOMS')
+            rooms = spec.until('ROOMS_LIST')['rooms']
+            assert len(rooms) == 1 and rooms[0]['room_id'] == rid and rooms[0]['mode'] == 'pvp', rooms
+
+            spec.send('WATCH_JOIN', room_id=rid)
+            wok = spec.until('WATCH_OK')
+            assert wok['room_id'] == rid and wok['udp_port'] == port + 1 and wok['state']['ply'] == 0, wok
+
+            # UDP_HELLO -> immediate initial UDP_STATE + live UDP_STATE on MOVE
+            udp_sock.sendto(json.dumps({
+                'magic': 'CHESSUDP', 'type': 'UDP_HELLO',
+                'room_id': rid, 'token': wok['token']
+            }).encode(), ('127.0.0.1', wok['udp_port']))
+            raw0, _ = udp_sock.recvfrom(2048)
+            assert len(raw0) <= 1400
+            u0 = json.loads(raw0.decode())
+            assert u0['magic'] == 'CHESSUDP' and u0['type'] == 'UDP_STATE' and u0['ply'] == 0, u0
+
+            w.send('MOVE', room_id=rid, uci='e2e4')
+            w.until('STATE'); b.until('STATE')
+            raw1, _ = udp_sock.recvfrom(2048)
+            assert len(raw1) <= 1400
+            u1 = json.loads(raw1.decode())
+            assert u1['seq'] > u0['seq'] and u1['last_move'] == 'e2e4' and 'eval_cp' in u1, u1
+
+            # Spectator chat is isolated from players.
+            spec.send('CHAT', room_id=rid, channel='spectator', text='nice move')
+            cm = spec.until('CHAT_MSG')
+            assert cm['channel'] == 'spectator' and cm['text'] == 'nice move'
+            spec.until('OK')
+            spec.send('WATCH_LEAVE')
+            spec.until('OK')
+
+            w.send('RESIGN', room_id=rid)
+            w.until('GAME_OVER'); b.until('GAME_OVER')
+
+            # Tournament 4 players with fill_ai=True (2 humans + 2 AI)
+            w.send('TOURNAMENT_CREATE', name='MiniCup', max_players=4, time_control='untimed', fill_ai=True)
+            t0 = w.until('TOURNAMENT_STATE')
+            tid = t0['tournament_id']
+            w.send('TOURNAMENT_JOIN', tournament_id=tid); w.until('OK')
+            b.send('TOURNAMENT_JOIN', tournament_id=tid); b.until('OK')
+            w.send('TOURNAMENT_START', tournament_id=tid); w.until('OK')
+
+            w_state = w.until('STATE')
+            b_state = b.until('STATE')
+            assert w_state['mode'] == 'tournament' and b_state['mode'] == 'tournament'
+
+            w.send('RESIGN', room_id=w_state['room_id']); w.until('GAME_OVER')
+            b.send('RESIGN', room_id=b_state['room_id']); b.until('GAME_OVER')
+
+            # AI_1 vs AI_2 in final finishes automatically!
+            t_end = w.until('TOURNAMENT_STATE')
+            while t_end['status'] != 'finished':
+                t_end = w.until('TOURNAMENT_STATE')
+            assert t_end['winner'].startswith('AI_'), t_end
+
+            with sqlite3.connect(database) as db:
+                row = db.execute('SELECT status FROM tournaments WHERE id=?', (tid,)).fetchone()
+                assert row == ('finished',), row
+                assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+            print('PASS TCP+UDP Stage 6: LIST_ROOMS, WATCH_JOIN/LEAVE, UDP_STATE <=1400B, spectator chat, Knockout tournament')
+        except BaseException:
+            log.flush(); log.seek(0); print(log.read())
+            raise
+        finally:
+            udp_sock.close()
+            for peer in peers:
+                peer.close()
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill(); process.wait()
+            log.close()
+
+
 if __name__ == '__main__':
     run()
+    run_auth_and_reconnect()
+    run_udp_and_tournament()

@@ -18,6 +18,12 @@
 int64_t clock_now_ms(void);
 
 /**
+ * @brief Lay thoi gian thuc Unix epoch tinh bang mili-giay (dung cho server_ts trong PONG).
+ * @return So mili-giay tu 1970-01-01T00:00:00Z.
+ */
+int64_t clock_epoch_ms(void);
+
+/**
  * @brief Phan tich chuoi cau hinh thoi gian thi dau.
  *
  * Dinh dang ho tro:

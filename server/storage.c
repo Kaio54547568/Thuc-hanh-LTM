@@ -583,3 +583,97 @@ int storage_set_pgn(Storage *s, int game_id, const char *pgn) {
     sqlite3_finalize(q);
     return ok;
 }
+
+int storage_game_set_tournament(Storage *s, int game_id, int tournament_id) {
+    if (!s || !s->db || game_id <= 0 || tournament_id <= 0) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    if (sqlite3_prepare_v2(s->db, "UPDATE games SET tournament_id=? WHERE id=?", -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(q, 1, tournament_id);
+        sqlite3_bind_int(q, 2, game_id);
+        ok = (sqlite3_step(q) == SQLITE_DONE);
+    }
+    sqlite3_finalize(q);
+    return ok;
+}
+
+int storage_tournament_create(Storage *s, const char *name, int max_players, const char *time_control) {
+    if (!s || !s->db || !name || !*name) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int tid = 0;
+    const char *sql =
+        "INSERT INTO tournaments(name, max_players, time_control, status) VALUES(?, ?, ?, 'waiting')";
+    if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, name, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(q, 2, max_players);
+        sqlite3_bind_text(q, 3, time_control ? time_control : "untimed", -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(q) == SQLITE_DONE) {
+            tid = (int)sqlite3_last_insert_rowid(s->db);
+        }
+    }
+    sqlite3_finalize(q);
+    return tid;
+}
+
+int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, int slot_num,
+                                  int white_id, int black_id, int game_id, int winner_id,
+                                  const char *status) {
+    if (!s || !s->db || tournament_id <= 0 || round_num <= 0 || !status) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int updated = 0;
+    const char *upd =
+        "UPDATE tournament_matches SET white_id=?, black_id=?, game_id=?, winner_id=?, status=? "
+        "WHERE tournament_id=? AND round_num=? AND slot_num=?";
+    if (sqlite3_prepare_v2(s->db, upd, -1, &q, NULL) == SQLITE_OK) {
+        if (white_id > 0) sqlite3_bind_int(q, 1, white_id); else sqlite3_bind_null(q, 1);
+        if (black_id > 0) sqlite3_bind_int(q, 2, black_id); else sqlite3_bind_null(q, 2);
+        if (game_id > 0) sqlite3_bind_int(q, 3, game_id); else sqlite3_bind_null(q, 3);
+        if (winner_id > 0) sqlite3_bind_int(q, 4, winner_id); else sqlite3_bind_null(q, 4);
+        sqlite3_bind_text(q, 5, status, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(q, 6, tournament_id);
+        sqlite3_bind_int(q, 7, round_num);
+        sqlite3_bind_int(q, 8, slot_num);
+        if (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) > 0) updated = 1;
+    }
+    sqlite3_finalize(q);
+    if (updated) return 1;
+
+    q = NULL;
+    int ok = 0;
+    const char *ins =
+        "INSERT INTO tournament_matches(tournament_id, round_num, slot_num, white_id, black_id, game_id, winner_id, status) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(s->db, ins, -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(q, 1, tournament_id);
+        sqlite3_bind_int(q, 2, round_num);
+        sqlite3_bind_int(q, 3, slot_num);
+        if (white_id > 0) sqlite3_bind_int(q, 4, white_id); else sqlite3_bind_null(q, 4);
+        if (black_id > 0) sqlite3_bind_int(q, 5, black_id); else sqlite3_bind_null(q, 5);
+        if (game_id > 0) sqlite3_bind_int(q, 6, game_id); else sqlite3_bind_null(q, 6);
+        if (winner_id > 0) sqlite3_bind_int(q, 7, winner_id); else sqlite3_bind_null(q, 7);
+        sqlite3_bind_text(q, 8, status, -1, SQLITE_TRANSIENT);
+        ok = (sqlite3_step(q) == SQLITE_DONE);
+    }
+    sqlite3_finalize(q);
+    return ok;
+}
+
+int storage_tournament_finish(Storage *s, int tournament_id, int winner_id, const char *status) {
+    if (!s || !s->db || tournament_id <= 0 || !status) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    const char *sql =
+        "UPDATE tournaments SET status=?, winner_id=?, ended_at=CURRENT_TIMESTAMP WHERE id=?";
+    if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, status, -1, SQLITE_TRANSIENT);
+        if (winner_id > 0) sqlite3_bind_int(q, 2, winner_id); else sqlite3_bind_null(q, 2);
+        sqlite3_bind_int(q, 3, tournament_id);
+        ok = (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) == 1);
+    }
+    sqlite3_finalize(q);
+    return ok;
+}

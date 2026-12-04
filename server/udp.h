@@ -17,10 +17,13 @@
 
 /* Thong tin mot khan gia dang xem mot phong qua UDP. */
 typedef struct {
-    int active;                 /* 1 neu slot dang hoat dong */
+    int active;                 /* 1 neu slot da dang ky qua WATCH_JOIN */
+    int bound;                  /* 1 neu da nhan duoc UDP_HELLO va co dia chi UDP hop le */
+    int client_slot;            /* Chi so TCP client dang ky (-1 neu khong gan) */
     int room_id;                /* ID van dau (games.id) dang theo doi */
+    char token[33];             /* Token 32-hex cap boi WATCH_OK de xac thuc UDP_HELLO */
     struct sockaddr_in addr;    /* Dia chi IP/port UDP cua khan gia */
-    time_t last_seen;           /* Moc thoi gian nhan UDP_HELLO gan nhat */
+    time_t last_seen;           /* Moc thoi gian nhan UDP_HELLO / WATCH_JOIN gan nhat */
 } UdpSpectator;
 
 /* Quan ly socket UDP va tap khan gia phia server. */
@@ -68,5 +71,10 @@ void udp_hub_broadcast_room(UdpHub *hub, int r, const char *last_move,
  */
 int udp_is_tcp_command(const char *type);
 void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req);
+
+/**
+ * @brief Go bo dang ky xem tran cua client i khi ngat ket noi TCP.
+ */
+void udp_remove_client(int i, UdpHub *hub);
 
 #endif

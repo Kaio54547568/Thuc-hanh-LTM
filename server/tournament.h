@@ -25,4 +25,14 @@ void tournament_handle(int i, const cJSON *req);
  */
 void tournament_on_game_finish(int game_id, const char *result);
 
+/**
+ * @brief Kiem tra client i co dang tham gia mot giai dau chua ket thuc khong.
+ */
+int tournament_is_playing(int client_idx);
+
+/**
+ * @brief Go hoac ngat lien ket client i khoi giai dau khi ngat ket noi.
+ */
+void tournament_remove_client(int client_idx);
+
 #endif

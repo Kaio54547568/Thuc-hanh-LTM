@@ -47,6 +47,7 @@ Client tính `rtt_ms = now_ms - ts` và có thể gửi kèm `last_rtt_ms` ở l
   "white_time_ms":174200,
   "black_time_ms":168900,
   "spectators_count":3,
+  "eval_cp":35,
   "result":"",
   "reason":""
 }
@@ -57,7 +58,7 @@ Client tính `rtt_ms = now_ms - ts` và có thể gửi kèm `last_rtt_ms` ở l
 
 ## 2. Tài khoản, Phiên & Khôi phục kết nối (`server/auth.*`)
 
-* **Chế độ Guest (v0.1, giữ cho test tự động):** `{"type":"HELLO","request_id":"1","name":"Loc"}` → `{"type":"WELCOME","request_id":"1"}`.
+* **Chế độ Guest (v0.1, giữ cho test tự động):** `{"type":"HELLO","request_id":"1","name":"Loc"}` → `{"type":"WELCOME","request_id":"1","session_token":"<64-hex>"}`. *(Token cho phép Guest dùng `RESUME` trong thời gian grace `15 giây` khi rớt mạng.)*
 * **Đăng ký & Đăng nhập (v1.0):**
 
 ```json

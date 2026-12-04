@@ -16,9 +16,20 @@
 #include "clock.h"
 #include <time.h>
 
-#define MAX_CLIENTS 32      /* So ket noi TCP dong thoi toi da trong event loop */
-#define MAX_ROOMS 16        /* So phong dau 1-1 hoat dong dong thoi toi da */
-#define MAX_POS_HISTORY 104 /* Lich su vi tri tu nuoc bat thuan nghich gan nhat (luat lap 3 lan) */
+#define MAX_CLIENTS 32         /* So ket noi TCP dong thoi toi da trong event loop */
+#define MAX_ROOMS 16           /* So phong dau 1-1 hoat dong dong thoi toi da */
+#define MAX_POS_HISTORY 104    /* Lich su vi tri tu nuoc bat thuan nghich gan nhat (luat lap 3 lan) */
+#define MAX_PENDING_INVITES 8  /* So loi moi thach dau toi da nam trong hang doi cua mot client */
+
+/* Mot loi moi thach dau dang cho phan hoi trong hang doi cua nguoi nhan. */
+typedef struct {
+    int active;             /* 1 neu slot loi moi dang hieu luc, 0 neu trong */
+    int invite_id;          /* ID duy nhat cua loi moi de ACCEPT/DECLINE chon dich danh */
+    int from_slot;          /* Chi so slot client nguoi gui loi moi */
+    char time_control[24];  /* Cau hinh dong ho di kem loi moi */
+    char fen[128];          /* Chuoi FEN tuy bien di kem loi moi (neu co) */
+    time_t created_at;      /* Moc thoi gian nhan loi moi de kiem tra het han (30s) */
+} InviteItem;
 
 /* Trang thai mot client dang ket noi TCP toi server. */
 typedef struct {
@@ -28,13 +39,16 @@ typedef struct {
     char name[25];              /* Ten hien thi sau khi HELLO/LOGIN (rong neu chua dinh danh) */
     int user_id;                /* ID trong bang users (>0 neu da dang nhap, 0 neu guest) */
     int elo;                    /* Diem Elo hien tai (mac dinh 1200) */
+    int wins;                   /* Tong so van thang */
+    int losses;                 /* Tong so van thua */
+    int draws;                  /* Tong so van hoa */
+    int latency_ms;             /* Do tre RTT gan nhat client bao cao qua PING (ms) */
+    char session_token[65];     /* Token phien 64-hex de RESUME khi mat ket noi */
     int room;                   /* Chi so phong dang choi (0..MAX_ROOMS-1), -1 neu o lobby */
-    int invite;                 /* Chi so client da gui loi moi cho client nay, -1 neu khong co */
+    int watching_room;          /* game_id phong dang xem qua kenh spectator (0 neu khong xem) */
+    InviteItem invites[MAX_PENDING_INVITES]; /* Hang doi cac loi moi thach dau den client nay */
     int closing;                /* Co danh dau ngat ket noi an toan cuoi vong lap */
     time_t connected;           /* Moc thoi gian accept() de kiem tra timeout HELLO (15s) */
-    time_t invited;             /* Moc thoi gian nhan loi moi de kiem tra het han (30s) */
-    char invite_tc[24];         /* Cau hinh dong ho di kem loi moi */
-    char invite_fen[128];       /* Chuoi FEN tuy bien di kem loi moi (neu co) */
     char last_game_req_id[65];  /* request_id gan nhat da commit MOVE/RESIGN (chong gui dup) */
     int last_game_id;           /* ID van dau gan nhat (games.id) de phuc vu REMATCH */
     int last_opponent;          /* Slot doi thu gan nhat (-1 neu khong co) */
@@ -48,8 +62,13 @@ typedef struct {
 typedef struct {
     int active;                             /* 1 neu phong dang hoat dong, 0 neu trong */
     int players[2];                         /* Chi so client: players[0] = Trang, players[1] = Den */
+    char player_names[2][25];               /* Ten co dinh cua Trang/Den (giu nguyen khi tam rot mang) */
+    int player_user_ids[2];                 /* ID tai khoan cua Trang/Den (0 neu guest/AI) */
+    int player_elos[2];                     /* Elo luc bat dau van cua Trang/Den */
+    time_t disconnect_at[2];                /* Moc rot mang cua tung phe (0 neu dang online) */
     int game;                               /* ID van dau trong SQLite (games.id) */
     int ply;                                /* So nua nuoc da di (bat dau tu 0) */
+    char last_move[8];                      /* Nuoc di UCI gan nhat (de gui lai khi RESUME) */
     Chess chess;                            /* Trang thai ban co chinh thuc cua server */
     char mode[16];                          /* Che do: pvp, vs_ai, custom, tournament */
     char time_control[24];                  /* Cau hinh dong ho (mac dinh "untimed") */
@@ -92,6 +111,31 @@ void error(int i, const char *code, const cJSON *req);
  * @brief Phat danh sach nguoi choi online (LOBBY) toi tat ca client da dinh danh.
  */
 void lobby(void);
+
+/**
+ * @brief Kiem tra ten co hop le (1..24 ky tu ASCII [A-Za-z0-9_]) hay khong.
+ */
+int valid_name(const char *s);
+
+/**
+ * @brief Kiem tra client i co loi moi thach dau dang cho (gui hoac nhan) hay khong.
+ */
+int lobby_has_invite(int i);
+
+/**
+ * @brief Lay so giay giu phong cho reconnect (CHESS_RECONNECT_GRACE_SEC, mac dinh 15).
+ */
+int match_reconnect_grace_sec(void);
+
+/**
+ * @brief Tinh thoi gian con lai hien tai (ms) cua phe side trong phong room.
+ */
+int64_t match_room_time_left_ms(const Room *room, int side, int64_t now_ms);
+
+/**
+ * @brief Gan cau hinh AI (do sau va phe cua AI) cho mot phong da tao (vd tran giai dau fill_ai).
+ */
+void match_bind_ai(int r, int ai_difficulty, int ai_side);
 
 /**
  * @brief Phat trang thai ban co chinh thuc (STATE) toi ca hai nguoi choi trong phong r.

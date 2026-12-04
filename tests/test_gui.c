@@ -5,6 +5,7 @@
 #undef main
 static const char *test_name,*test_port;
 static int phase,moves,success;
+static char before_board[65];
 static gint64 deadline,finished_at;
 static int square_index(const char *s){return ('8'-s[1])*8+s[0]-'a';}
 static void click_move(const char *uci){
@@ -43,11 +44,12 @@ static gboolean tick(gpointer data){
     else if(phase==2){
         if(app.playing && !strcmp(app.turn,white?"white":"black")){
             /* Wait for STATE confirming each previous move before clicking again. */
+            memcpy(before_board,app.board,65);
             if(moves==0){click_move(white?"f2f3":"e7e5");moves=1;phase=3;}
             else if(moves==1){click_move(white?"g2g4":"d8h4");moves=2;phase=3;}
         }
     }else if(phase==3){
-        if(strcmp(app.turn,white?"white":"black"))phase=2;
+        if(strcmp(app.board,before_board)!=0)phase=2;
     }else if(phase==4 && now-finished_at>500000){
         success=capture();g_print("%s GUI %s: invitation, board clicks, real TCP, checkmate, locked board, screenshot\n",success?"PASS":"FAIL",test_name);
         g_application_quit(G_APPLICATION(application));return G_SOURCE_REMOVE;

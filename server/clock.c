@@ -28,6 +28,21 @@ int64_t clock_now_ms(void) {
 #endif
 }
 
+int64_t clock_epoch_ms(void) {
+#ifdef _WIN32
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return (int64_t)((ticks - 116444736000000000ULL) / 10000ULL);
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return (int64_t)time(NULL) * 1000;
+    }
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+#endif
+}
+
 /* Parse mot cap so nguyen duong dang "A" hoac "A+B". */
 static int parse_pair(const char *s, long min_a, long max_a, long *out_a, long *out_b) {
     if (!s || !*s) return 0;

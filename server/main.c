@@ -23,6 +23,8 @@ Storage db;
 UdpHub udp_hub;
 
 static volatile sig_atomic_t running = 1;
+static time_t server_started_at = 0;
+static int next_invite_id = 1;
 
 static void stop_server(int signum) {
     (void)signum;
@@ -59,7 +61,14 @@ void lobby(void) {
             cJSON_AddStringToObject(p, "name", clients[i].name);
             cJSON_AddStringToObject(p, "status",
                 clients[i].room >= 0 ? "playing" :
-                (matchmake_is_queued(i) ? "matching" : "ready"));
+                (tournament_is_playing(i) ? "in_tournament" :
+                (matchmake_is_queued(i) ? "matching" :
+                (clients[i].watching_room > 0 ? "spectating" : "ready"))));
+            cJSON_AddNumberToObject(p, "elo", clients[i].elo > 0 ? clients[i].elo : 1200);
+            cJSON_AddNumberToObject(p, "wins", clients[i].wins);
+            cJSON_AddNumberToObject(p, "losses", clients[i].losses);
+            cJSON_AddNumberToObject(p, "draws", clients[i].draws);
+            cJSON_AddNumberToObject(p, "latency_ms", clients[i].latency_ms);
             cJSON_AddItemToArray(list, p);
         }
     }
@@ -72,37 +81,67 @@ void lobby(void) {
     cJSON_Delete(j);
 }
 
-/* Huy cac loi moi lien quan toi client i va thong bao INVITE_CLOSED cho hai ben. */
-static void clear_invites(int i, const char *reason) {
-    for (int k = 0; k < MAX_CLIENTS; k++) {
-        if (clients[k].fd == NET_INVALID || clients[k].invite < 0) continue;
-        if (k != i && clients[k].invite != i) continue;
+/* Dong mot slot loi moi cu the va gui INVITE_CLOSED cho nguoi gui lan nguoi nhan. */
+static void close_invite_slot(int target, int slot, const char *reason) {
+    InviteItem *inv = &clients[target].invites[slot];
+    if (!inv->active) return;
 
-        int other = clients[k].invite;
-        cJSON *j = message("INVITE_CLOSED");
-        cJSON_AddStringToObject(j, "reason", reason);
-        emit(k, j);
-        if (clients[other].fd != NET_INVALID) emit(other, j);
-        cJSON_Delete(j);
-        clients[k].invite = -1;
-        clients[k].invite_tc[0] = '\0';
-        clients[k].invite_fen[0] = '\0';
+    int other = inv->from_slot;
+    cJSON *j = message("INVITE_CLOSED");
+    cJSON_AddNumberToObject(j, "invite_id", inv->invite_id);
+    cJSON_AddStringToObject(j, "reason", reason);
+    if (clients[target].fd != NET_INVALID) emit(target, j);
+    if (other >= 0 && other < MAX_CLIENTS && clients[other].fd != NET_INVALID) emit(other, j);
+    cJSON_Delete(j);
+
+    memset(inv, 0, sizeof(*inv));
+}
+
+/* Huy tat ca loi moi lien quan toi client i (da nhan hoac da gui) va thong bao INVITE_CLOSED. */
+static void clear_invites(int i, const char *reason) {
+    for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+        if (clients[i].invites[m].active) {
+            close_invite_slot(i, m, reason);
+        }
+    }
+    for (int k = 0; k < MAX_CLIENTS; k++) {
+        if (clients[k].fd == NET_INVALID) continue;
+        for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+            if (clients[k].invites[m].active && clients[k].invites[m].from_slot == i) {
+                close_invite_slot(k, m, reason);
+            }
+        }
     }
 }
 
-/* Don dep ket noi client i: xu thua neu dang trong tran, huy loi moi va cap nhat lobby. */
+/* Don dep ket noi client i: giu phong trong grace period (neu > 0) hoac xu thua disconnect. */
 static void disconnect_client(int i) {
     int r = clients[i].room;
-    if (r >= 0 && rooms[r].active) {
-        const char *res = (rooms[r].players[0] == i) ? "0-1" : "1-0";
-        if (!storage_finish(&db, rooms[r].game, res, "disconnect")) {
-            log_write(LOG_ERROR, "Failed to persist disconnect result for game %d", rooms[r].game);
-        }
-        end_room(r, res, "disconnect");
-    }
+    int grace = match_reconnect_grace_sec();
 
     clear_invites(i, "disconnect");
     matchmake_remove_client(i);
+    udp_remove_client(i, &udp_hub);
+    tournament_remove_client(i);
+
+    if (r >= 0 && rooms[r].active) {
+        int side = (rooms[r].players[0] == i) ? 0 : 1;
+        if (grace > 0) {
+            auth_on_disconnect(i, r, rooms[r].game, side);
+            rooms[r].players[side] = -1;
+            rooms[r].disconnect_at[side] = time(NULL);
+        } else {
+            auth_on_disconnect(i, -1, 0, -1);
+            const char *res = (side == 0) ? "0-1" : "1-0";
+            if (!storage_finish(&db, rooms[r].game, res, "disconnect")) {
+                log_write(LOG_ERROR, "Failed to persist disconnect result for game %d", rooms[r].game);
+            }
+            end_room(r, res, "disconnect");
+        }
+    } else {
+        auth_on_disconnect(i, -1, 0, -1);
+    }
+
     for (int k = 0; k < MAX_CLIENTS; k++) {
         if (clients[k].last_opponent == i) clients[k].last_opponent = -1;
         if (clients[k].rematch_from == i) clients[k].rematch_from = -1;
@@ -114,14 +153,12 @@ static void disconnect_client(int i) {
     memset(&clients[i], 0, sizeof(Client));
     clients[i].fd = NET_INVALID;
     clients[i].room = -1;
-    clients[i].invite = -1;
     clients[i].last_opponent = -1;
     clients[i].rematch_from = -1;
     lobby();
 }
 
-/* Kiem tra ten hop le: 1..24 ky tu ASCII [A-Za-z0-9_]. */
-static int valid_name(const char *s) {
+int valid_name(const char *s) {
     size_t n = strlen(s);
     if (n == 0 || n > 24) return 0;
     for (size_t k = 0; k < n; k++) {
@@ -134,10 +171,15 @@ static int valid_name(const char *s) {
     return 1;
 }
 
-static int has_invite(int i) {
-    if (clients[i].invite >= 0) return 1;
+int lobby_has_invite(int i) {
+    for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+        if (clients[i].invites[m].active) return 1;
+    }
     for (int k = 0; k < MAX_CLIENTS; k++) {
-        if (clients[k].fd != NET_INVALID && clients[k].invite == i) return 1;
+        if (clients[k].fd == NET_INVALID) continue;
+        for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+            if (clients[k].invites[m].active && clients[k].invites[m].from_slot == i) return 1;
+        }
     }
     return 0;
 }
@@ -176,11 +218,23 @@ static void handle_request(int i, cJSON *req) {
                 return;
             }
         }
+        if (auth_name_in_grace(name)) {
+            error(i, "NAME_TAKEN", req);
+            return;
+        }
         snprintf(c->name, sizeof(c->name), "%s", name);
         c->user_id = 0;
         c->elo = 1200;
+
+        char tok[65];
+        auth_issue_guest_token(i, tok);
         log_write(LOG_INFO, "Client slot=%d joined as '%s'", i, c->name);
-        reply(i, "WELCOME", req, NULL);
+
+        cJSON *w = message("WELCOME");
+        cJSON_AddStringToObject(w, "request_id", id);
+        if (*tok) cJSON_AddStringToObject(w, "session_token", tok);
+        emit(i, w);
+        cJSON_Delete(w);
         lobby();
         return;
     }
@@ -190,19 +244,62 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 2: Cac lenh tien ich & lobby (PING, LIST). */
+    /* Buoc 2: Cac lenh tien ich, do RTT & giam sat tai server (PING, LIST, SERVER_STATS). */
     if (strcmp(type, "PING") == 0) {
-        reply(i, "PONG", req, NULL);
+        const cJSON *rtt = cJSON_GetObjectItemCaseSensitive(req, "last_rtt_ms");
+        if (cJSON_IsNumber(rtt) && rtt->valueint >= 0 && rtt->valueint <= 60000) {
+            c->latency_ms = rtt->valueint;
+        }
+        cJSON *resp = message("PONG");
+        cJSON_AddStringToObject(resp, "request_id", id);
+        const cJSON *ts = cJSON_GetObjectItemCaseSensitive(req, "ts");
+        if (cJSON_IsNumber(ts)) {
+            cJSON_AddNumberToObject(resp, "ts", ts->valuedouble);
+        }
+        cJSON_AddNumberToObject(resp, "server_ts", (double)clock_epoch_ms());
+        emit(i, resp);
+        cJSON_Delete(resp);
         return;
     }
     if (strcmp(type, "LIST") == 0) {
         lobby();
         return;
     }
+    if (strcmp(type, "SERVER_STATS") == 0) {
+        int conns = 0, active_rooms = 0, spectators = 0;
+        long rtt_sum = 0;
+        int rtt_count = 0;
+        for (int k = 0; k < MAX_CLIENTS; k++) {
+            if (clients[k].fd != NET_INVALID && !clients[k].closing) {
+                conns++;
+                if (clients[k].latency_ms > 0) {
+                    rtt_sum += clients[k].latency_ms;
+                    rtt_count++;
+                }
+            }
+        }
+        for (int r = 0; r < MAX_ROOMS; r++) {
+            if (rooms[r].active) active_rooms++;
+        }
+        for (int s = 0; s < UDP_MAX_SPECTATORS; s++) {
+            if (udp_hub.spectators[s].active) spectators++;
+        }
+        cJSON *st = message("STATS_DATA");
+        cJSON_AddStringToObject(st, "request_id", id);
+        cJSON_AddNumberToObject(st, "connections", conns);
+        cJSON_AddNumberToObject(st, "active_rooms", active_rooms);
+        cJSON_AddNumberToObject(st, "spectators", spectators);
+        cJSON_AddNumberToObject(st, "avg_rtt_ms", rtt_count ? (double)(rtt_sum / rtt_count) : 0.0);
+        cJSON_AddNumberToObject(st, "uptime_sec",
+                                (double)(server_started_at ? (time(NULL) - server_started_at) : 0));
+        emit(i, st);
+        cJSON_Delete(st);
+        return;
+    }
 
-    /* Buoc 3: Thach dau nguoi choi khac dang san sang. */
+    /* Buoc 3: Thach dau nguoi choi khac (ho tro hang doi nhieu loi moi theo thu tu). */
     if (strcmp(type, "CHALLENGE") == 0) {
-        if (c->room >= 0 || has_invite(i) || matchmake_is_queued(i)) {
+        if (c->room >= 0 || matchmake_is_queued(i)) {
             error(i, "BUSY", req);
             return;
         }
@@ -219,7 +316,21 @@ static void handle_request(int i, cJSON *req) {
             error(i, "BAD_TARGET", req);
             return;
         }
-        if (clients[target].room >= 0 || has_invite(target) || matchmake_is_queued(target)) {
+        if (clients[target].room >= 0 || matchmake_is_queued(target)) {
+            error(i, "TARGET_BUSY", req);
+            return;
+        }
+
+        int free_slot = -1, pending_count = 0, duplicate = 0;
+        for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+            if (clients[target].invites[m].active) {
+                pending_count++;
+                if (clients[target].invites[m].from_slot == i) duplicate = 1;
+            } else if (free_slot < 0) {
+                free_slot = m;
+            }
+        }
+        if (duplicate || free_slot < 0) {
             error(i, "TARGET_BUSY", req);
             return;
         }
@@ -244,64 +355,90 @@ static void handle_request(int i, cJSON *req) {
             }
         }
 
-        clients[target].invite = i;
-        clients[target].invited = time(NULL);
-        snprintf(clients[target].invite_tc, sizeof(clients[target].invite_tc), "%s",
-                 *tc ? tc : "untimed");
-        snprintf(clients[target].invite_fen, sizeof(clients[target].invite_fen), "%s", fen);
+        InviteItem *inv = &clients[target].invites[free_slot];
+        memset(inv, 0, sizeof(*inv));
+        inv->active = 1;
+        inv->invite_id = next_invite_id++;
+        inv->from_slot = i;
+        inv->created_at = time(NULL);
+        snprintf(inv->time_control, sizeof(inv->time_control), "%s", *tc ? tc : "untimed");
+        snprintf(inv->fen, sizeof(inv->fen), "%s", fen);
 
         cJSON *j = message("INVITE");
+        cJSON_AddNumberToObject(j, "invite_id", inv->invite_id);
         cJSON_AddStringToObject(j, "from", c->name);
-        cJSON_AddStringToObject(j, "time_control", clients[target].invite_tc);
+        cJSON_AddNumberToObject(j, "from_elo", c->elo > 0 ? c->elo : 1200);
+        cJSON_AddStringToObject(j, "time_control", inv->time_control);
         if (*fen) cJSON_AddStringToObject(j, "fen", fen);
         cJSON_AddNumberToObject(j, "expires_in", 30);
+        cJSON_AddNumberToObject(j, "queue_pos", pending_count + 1);
         emit(target, j);
         cJSON_Delete(j);
 
-        reply(i, "CHALLENGE_SENT", req, NULL);
+        cJSON *sent = message("CHALLENGE_SENT");
+        cJSON_AddStringToObject(sent, "request_id", id);
+        cJSON_AddNumberToObject(sent, "invite_id", inv->invite_id);
+        cJSON_AddNumberToObject(sent, "expires_in", 30);
+        emit(i, sent);
+        cJSON_Delete(sent);
         return;
     }
 
-    /* Buoc 4: Phan hoi loi moi (ACCEPT / DECLINE) va tao phong 1-1 khi dong y. */
+    /* Buoc 4: Phan hoi loi moi (ACCEPT / DECLINE, ho tro chon theo invite_id) va tao phong 1-1. */
     if (strcmp(type, "ACCEPT") == 0 || strcmp(type, "DECLINE") == 0) {
-        int other = c->invite;
-        if (other < 0 || clients[other].fd == NET_INVALID) {
+        const cJSON *iid = cJSON_GetObjectItemCaseSensitive(req, "invite_id");
+        int wanted_id = cJSON_IsNumber(iid) ? iid->valueint : 0;
+        int slot = -1;
+        for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+            InviteItem *it = &c->invites[m];
+            if (!it->active) continue;
+            if (wanted_id > 0) {
+                if (it->invite_id == wanted_id) {
+                    slot = m;
+                    break;
+                }
+            } else if (slot < 0 || it->invite_id < c->invites[slot].invite_id) {
+                slot = m;
+            }
+        }
+        if (slot < 0) {
             error(i, "NO_INVITE", req);
             return;
         }
-        if (time(NULL) - c->invited >= 30) {
-            clear_invites(i, "expired");
+
+        InviteItem chosen = c->invites[slot];
+        int other = chosen.from_slot;
+        if (time(NULL) - chosen.created_at >= 30) {
+            close_invite_slot(i, slot, "expired");
+            error(i, "NO_INVITE", req);
+            return;
+        }
+        if (other < 0 || clients[other].fd == NET_INVALID || clients[other].closing) {
+            close_invite_slot(i, slot, "disconnect");
             error(i, "NO_INVITE", req);
             return;
         }
         if (strcmp(type, "DECLINE") == 0) {
-            clear_invites(i, "declined");
+            close_invite_slot(i, slot, "declined");
             reply(i, "OK", req, NULL);
             return;
         }
-
-        const char *mode = c->invite_fen[0] ? "custom" : "pvp";
-        int r = match_create_room(other, i, mode, c->invite_tc, c->invite_fen);
-        if (r == -1) {
-            error(i, "SERVER_FULL", req);
-            return;
-        }
-        if (r == -3) {
-            error(i, "INVALID_FEN", req);
-            return;
-        }
-        if (r == -4) {
-            error(i, "BAD_TIME_CONTROL", req);
-            return;
-        }
-        if (r < 0) {
-            error(i, "STORAGE_ERROR", req);
+        if (c->room >= 0 || clients[other].room >= 0 || matchmake_is_queued(other)) {
+            close_invite_slot(i, slot, "accepted_other");
+            error(i, "BUSY", req);
             return;
         }
 
-        c->invite = -1;
-        c->invite_tc[0] = '\0';
-        c->invite_fen[0] = '\0';
+        const char *mode = chosen.fen[0] ? "custom" : "pvp";
+        int r = match_create_room(other, i, mode, chosen.time_control, chosen.fen);
+        if (r == -1) { error(i, "SERVER_FULL", req); return; }
+        if (r == -3) { error(i, "INVALID_FEN", req); return; }
+        if (r == -4) { error(i, "BAD_TIME_CONTROL", req); return; }
+        if (r < 0)   { error(i, "STORAGE_ERROR", req); return; }
+
+        memset(&c->invites[slot], 0, sizeof(c->invites[slot]));
+        clear_invites(i, "accepted_other");
+        clear_invites(other, "accepted_other");
         reply(i, "OK", req, NULL);
         state(r, "", id);
         lobby();
@@ -368,10 +505,10 @@ int main(int argc, char **argv) {
     for (int i = 0; i < MAX_CLIENTS; i++) {
         clients[i].fd = NET_INVALID;
         clients[i].room = -1;
-        clients[i].invite = -1;
         clients[i].last_opponent = -1;
         clients[i].rematch_from = -1;
     }
+    server_started_at = time(NULL);
     signal(SIGINT, stop_server);
     signal(SIGTERM, stop_server);
 
@@ -457,7 +594,12 @@ int main(int argc, char **argv) {
 
             if (!c->closing && stream_flush(&c->out, c->fd) != 0) c->closing = 1;
             if (!c->name[0] && time(NULL) - c->connected >= 15) c->closing = 1;
-            if (c->invite >= 0 && time(NULL) - c->invited >= 30) clear_invites(i, "expired");
+            time_t inv_now = time(NULL);
+            for (int m = 0; m < MAX_PENDING_INVITES; m++) {
+                if (c->invites[m].active && inv_now - c->invites[m].created_at >= 30) {
+                    close_invite_slot(i, m, "expired");
+                }
+            }
             if (c->closing) disconnect_client(i);
         }
 

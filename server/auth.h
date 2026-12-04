@@ -24,4 +24,24 @@ int auth_is_command(const char *type);
  */
 void auth_handle(int i, const cJSON *req);
 
+/**
+ * @brief Cap phien tam (session_token) cho guest khi dang nhap bang HELLO de ho tro RESUME trong 15s.
+ */
+void auth_issue_guest_token(int i, char out_token[65]);
+
+/**
+ * @brief Cap nhat trang thai phien khi client i ngat ket noi (luu room/game/side neu dang cho reconnect).
+ */
+void auth_on_disconnect(int i, int room_idx, int game_id, int side);
+
+/**
+ * @brief Xoa lien ket phong khoi tat ca phien khi van dau game_id da ket thuc.
+ */
+void auth_clear_room_sessions(int game_id);
+
+/**
+ * @brief Kiem tra ten nguoi choi co dang giu cho reconnect trong phong chua het han grace khong.
+ */
+int auth_name_in_grace(const char *name);
+
 #endif

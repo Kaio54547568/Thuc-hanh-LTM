@@ -22,15 +22,6 @@ typedef struct {
 
 static MatchmakeEntry queue[MAX_CLIENTS];
 
-/* Kiem tra client i co dang lien quan toi loi moi thach dau nao khong. */
-static int client_has_invite(int i) {
-    if (clients[i].invite >= 0) return 1;
-    for (int k = 0; k < MAX_CLIENTS; k++) {
-        if (clients[k].fd != NET_INVALID && clients[k].invite == i) return 1;
-    }
-    return 0;
-}
-
 static void send_matchmake_status(int i, const cJSON *req, const char *status, const char *tc) {
     cJSON *j = message("MATCHMAKE_STATUS");
     const char *id = json_string(req, "request_id");
@@ -77,7 +68,7 @@ void matchmake_handle(int i, const cJSON *req) {
     }
 
     /* Buoc 1: Kiem tra trang thai ranh va tinh hop le cua time_control. */
-    if (c->room >= 0 || client_has_invite(i) || matchmake_is_queued(i)) {
+    if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i)) {
         error(i, "BUSY", req);
         return;
     }

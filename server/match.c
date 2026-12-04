@@ -7,6 +7,7 @@
 
 #include "app.h"
 #include "ai.h"
+#include "auth.h"
 #include "matchmake.h"
 #include "rating.h"
 #include "tournament.h"
@@ -32,13 +33,17 @@ static const char *offer_side_str(int side) {
 }
 
 /* Tinh thoi gian con lai theo thoi gian thuc (khong am) cho phe 'side'. */
-static int64_t live_time_left_ms(const Room *room, int side, int64_t now_ms) {
+int64_t match_room_time_left_ms(const Room *room, int side, int64_t now_ms) {
     if (!room->timed) return 0;
     int64_t rem = room->time_left_ms[side];
     if (!room->paused && room->chess.turn == side) {
         rem -= (now_ms - room->last_turn_ms);
     }
     return rem > 0 ? rem : 0;
+}
+
+static int64_t live_time_left_ms(const Room *room, int side, int64_t now_ms) {
+    return match_room_time_left_ms(room, side, now_ms);
 }
 
 /* Kiem tra phong va room_id khop voi socket hien tai. */
@@ -107,6 +112,13 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
     const char *w_name = (white_idx >= 0) ? clients[white_idx].name : "AI";
     const char *b_name = (black_idx >= 0) ? clients[black_idx].name : "AI";
 
+    snprintf(room.player_names[0], sizeof(room.player_names[0]), "%s", w_name);
+    snprintf(room.player_names[1], sizeof(room.player_names[1]), "%s", b_name);
+    room.player_user_ids[0] = w_id;
+    room.player_user_ids[1] = b_id;
+    room.player_elos[0] = w_elo;
+    room.player_elos[1] = b_elo;
+
     room.game = storage_start_ex(&db, w_id, b_id, w_name, b_name,
                                  room.mode, room.time_control, w_elo, b_elo,
                                  room.initial_fen);
@@ -158,10 +170,8 @@ void state(int r, const char *last, const char *request_id) {
     cJSON *j = message("STATE");
     cJSON_AddNumberToObject(j, "room_id", room->game);
     cJSON_AddNumberToObject(j, "ply", room->ply);
-    cJSON_AddStringToObject(j, "white",
-                            (room->players[0] >= 0) ? clients[room->players[0]].name : "AI");
-    cJSON_AddStringToObject(j, "black",
-                            (room->players[1] >= 0) ? clients[room->players[1]].name : "AI");
+    cJSON_AddStringToObject(j, "white", room->player_names[0]);
+    cJSON_AddStringToObject(j, "black", room->player_names[1]);
     cJSON_AddStringToObject(j, "board", board);
     cJSON_AddStringToObject(j, "fen", fen);
     cJSON_AddStringToObject(j, "turn", g->turn ? "black" : "white");
@@ -193,14 +203,13 @@ static void apply_match_rating(int r, const char *result,
     int w_idx = room->players[0];
     int b_idx = room->players[1];
 
-    int w_elo = (w_idx >= 0 && clients[w_idx].elo > 0) ? clients[w_idx].elo : ELO_DEFAULT;
-    int b_elo = (b_idx >= 0 && clients[b_idx].elo > 0) ? clients[b_idx].elo : ELO_DEFAULT;
+    int w_elo = (room->player_elos[0] > 0) ? room->player_elos[0] : ELO_DEFAULT;
+    int b_elo = (room->player_elos[1] > 0) ? room->player_elos[1] : ELO_DEFAULT;
     *w_before = *w_after = w_elo;
     *b_before = *b_after = b_elo;
 
     int ranked_mode = (strcmp(room->mode, "pvp") == 0 || strcmp(room->mode, "tournament") == 0);
-    if (!ranked_mode || w_idx < 0 || b_idx < 0) return;
-    if (clients[w_idx].user_id <= 0 || clients[b_idx].user_id <= 0) return;
+    if (!ranked_mode || room->player_user_ids[0] <= 0 || room->player_user_ids[1] <= 0) return;
 
     double w_score = -1.0;
     int w_win = 0, w_loss = 0, w_draw = 0;
@@ -216,16 +225,26 @@ static void apply_match_rating(int r, const char *result,
     }
 
     StorageUser wu, bu;
-    if (storage_find_user(&db, clients[w_idx].name, &wu)) w_elo = wu.elo;
-    if (storage_find_user(&db, clients[b_idx].name, &bu)) b_elo = bu.elo;
+    if (storage_find_user(&db, room->player_names[0], &wu)) w_elo = wu.elo;
+    if (storage_find_user(&db, room->player_names[1], &bu)) b_elo = bu.elo;
 
     int next_w = w_elo, next_b = b_elo;
     rating_calc_elo(w_elo, b_elo, w_score, 32, &next_w, &next_b);
 
-    if (storage_record_elo(&db, room->game, clients[w_idx].user_id, next_w, w_win, w_loss, w_draw) &&
-        storage_record_elo(&db, room->game, clients[b_idx].user_id, next_b, b_win, b_loss, b_draw)) {
-        clients[w_idx].elo = next_w;
-        clients[b_idx].elo = next_b;
+    if (storage_record_elo(&db, room->game, room->player_user_ids[0], next_w, w_win, w_loss, w_draw) &&
+        storage_record_elo(&db, room->game, room->player_user_ids[1], next_b, b_win, b_loss, b_draw)) {
+        if (w_idx >= 0) {
+            clients[w_idx].elo = next_w;
+            clients[w_idx].wins += w_win;
+            clients[w_idx].losses += w_loss;
+            clients[w_idx].draws += w_draw;
+        }
+        if (b_idx >= 0) {
+            clients[b_idx].elo = next_b;
+            clients[b_idx].wins += b_win;
+            clients[b_idx].losses += b_loss;
+            clients[b_idx].draws += b_draw;
+        }
         *w_before = w_elo;
         *w_after = next_w;
         *b_before = b_elo;
@@ -257,6 +276,7 @@ void end_room(int r, const char *result, const char *reason) {
     }
     cJSON_Delete(j);
 
+    auth_clear_room_sessions(room->game);
     udp_hub_broadcast_room(&udp_hub, r, "", result, reason);
     tournament_on_game_finish(room->game, result);
     log_write(LOG_INFO, "Match ended room=%d game=%d result=%s reason=%s",
@@ -265,11 +285,43 @@ void end_room(int r, const char *result, const char *reason) {
     lobby();
 }
 
+int match_reconnect_grace_sec(void) {
+    const char *env = getenv("CHESS_RECONNECT_GRACE_SEC");
+    if (!env || !*env) return 15;
+    char *end = NULL;
+    long v = strtol(env, &end, 10);
+    if (end == env || *end != '\0' || v < 0 || v > 300) return 15;
+    return (int)v;
+}
+
 void match_tick(void) {
     int64_t now_ms = clock_now_ms();
+    time_t now_t = time(NULL);
+    int grace = match_reconnect_grace_sec();
+
     for (int r = 0; r < MAX_ROOMS; r++) {
         Room *room = &rooms[r];
-        if (!room->active || !room->timed || room->paused) continue;
+        if (!room->active) continue;
+
+        /* Buoc 1: Kiem tra het han grace period reconnect neu co nguoi choi dang mat ket noi. */
+        int expired_side = -1;
+        for (int side = 0; side < 2; side++) {
+            if (room->players[side] < 0 && room->disconnect_at[side] > 0 &&
+                (now_t - room->disconnect_at[side]) >= grace) {
+                expired_side = side;
+                break;
+            }
+        }
+        if (expired_side >= 0) {
+            const char *res = (expired_side == 0) ? "0-1" : "1-0";
+            if (storage_finish(&db, room->game, res, "disconnect")) {
+                end_room(r, res, "disconnect");
+            }
+            continue;
+        }
+
+        /* Buoc 2: Kiem tra het gio dong ho neu van co dong ho va khong tam dung. */
+        if (!room->timed || room->paused) continue;
 
         int turn = room->chess.turn;
         int64_t rem = room->time_left_ms[turn] - (now_ms - room->last_turn_ms);
@@ -514,13 +566,53 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
 }
 
 static void handle_chat(int i, const cJSON *req) {
-    const char *channel = json_string(req, "channel");
+    const char *raw_channel = json_string(req, "channel");
+    const char *channel = (*raw_channel) ? raw_channel : "match";
     const char *text = json_string(req, "text");
     if (!*text || strlen(text) > 500) {
         error(i, "BAD_NAME", req);
         return;
     }
-    if (*channel && strcmp(channel, "match") != 0) {
+
+    if (strcmp(channel, "spectator") == 0) {
+        const cJSON *rid = cJSON_GetObjectItemCaseSensitive(req, "room_id");
+        int room_id = cJSON_IsNumber(rid) ? rid->valueint : 0;
+        int r = -1;
+        for (int k = 0; k < MAX_ROOMS; k++) {
+            if (rooms[k].active && rooms[k].game == room_id) {
+                r = k;
+                break;
+            }
+        }
+        if (r < 0) {
+            error(i, "BAD_ROOM", req);
+            return;
+        }
+        int is_player = (clients[i].room == r);
+        int is_watcher = (clients[i].watching_room == room_id);
+        if (!is_player && !is_watcher) {
+            error(i, "NOT_IN_GAME", req);
+            return;
+        }
+
+        cJSON *ev = message("CHAT_MSG");
+        cJSON_AddNumberToObject(ev, "room_id", room_id);
+        cJSON_AddStringToObject(ev, "channel", "spectator");
+        cJSON_AddStringToObject(ev, "from", clients[i].name);
+        cJSON_AddStringToObject(ev, "text", text);
+        cJSON_AddNumberToObject(ev, "ts", (double)time(NULL));
+        for (int k = 0; k < MAX_CLIENTS; k++) {
+            if (clients[k].fd != NET_INVALID && !clients[k].closing &&
+                clients[k].watching_room == room_id) {
+                emit(k, ev);
+            }
+        }
+        cJSON_Delete(ev);
+        reply(i, "OK", req, NULL);
+        return;
+    }
+
+    if (strcmp(channel, "match") != 0) {
         error(i, "NOT_IMPLEMENTED", req);
         return;
     }
@@ -887,6 +979,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     }
     room->chess = next;
     room->ply++;
+    snprintf(room->last_move, sizeof(room->last_move), "%s", uci);
     room->last_eval_cp = eval_cp;
     room->draw_offer_side = -1;
     if (next.halfmove == 0) {
@@ -904,10 +997,10 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     return 1;
 }
 
-/* Cho AI tinh va thuc hien nuoc di ngay neu dang toi luot AI trong phong vs_ai. */
+/* Cho AI tinh va thuc hien nuoc di ngay neu dang toi luot AI trong phong vs_ai hoac tournament fill_ai. */
 static void perform_ai_turn(int r) {
     Room *room = &rooms[r];
-    if (!room->active || strcmp(room->mode, "vs_ai") != 0) return;
+    if (!room->active || room->ai_side < 0) return;
     if (room->chess.turn != room->ai_side || room->paused) return;
 
     char ai_uci[6] = "";
@@ -920,9 +1013,18 @@ static void perform_ai_turn(int r) {
     commit_room_move(r, room->ai_side, -1, ai_uci, "", NULL, &ended);
 }
 
+void match_bind_ai(int r, int ai_difficulty, int ai_side) {
+    if (r < 0 || r >= MAX_ROOMS || !rooms[r].active) return;
+    rooms[r].ai_difficulty = (ai_difficulty > 0) ? ai_difficulty : 2;
+    rooms[r].ai_side = ai_side;
+    if (rooms[r].chess.turn == rooms[r].ai_side) {
+        perform_ai_turn(r);
+    }
+}
+
 static void handle_ai_start(int i, const cJSON *req) {
     Client *c = &clients[i];
-    if (c->room >= 0 || c->invite >= 0 || matchmake_is_queued(i)) {
+    if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i)) {
         error(i, "BUSY", req);
         return;
     }
@@ -1101,7 +1203,7 @@ void handle_game(int i, cJSON *req) {
     int ended = 0;
     if (!commit_room_move(r, side, i, uci, id, req, &ended)) return;
 
-    if (!ended && rooms[r].active && strcmp(rooms[r].mode, "vs_ai") == 0 &&
+    if (!ended && rooms[r].active && rooms[r].ai_side >= 0 &&
         rooms[r].chess.turn == rooms[r].ai_side) {
         perform_ai_turn(r);
     }
