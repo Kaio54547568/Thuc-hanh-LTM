@@ -1,68 +1,39 @@
-# Phân công mốc 30% và bàn giao tiếp theo
+# Phân công v1.0 và cân bằng khối lượng Lập trình mạng
 
-## Cách hiểu tiến độ
+Tài liệu này chốt phân công sở hữu module, điểm quy đổi (`13,5đ/thành viên`, tổng `40,5đ`) và trọng tâm vấn đáp môn **Lập trình mạng** cho bản hoàn thiện **v1.0** (`commit 36475ca`).
+Mỗi thành viên vừa có phần việc cốt lõi vừa phụ trách trực tiếp một mảng lập trình mạng đầu–cuối để đảm bảo cân bằng khi kiểm thử và bảo vệ đồ án.
 
-Mốc này đặt nền tảng cho một ván cờ giữa hai máy. Con số 30% là ước lượng phạm vi dự án,
-không phải số điểm rubric, số dòng code hay 30% hoàn thành của từng chức năng.
-Ba người nhận số gói công việc bằng nhau; công sức thực tế cần điều chỉnh sau khi cùng chạy thử.
-Mã hiện tại do trợ lý tạo làm nền chung; từng thành viên phải đọc, kiểm thử và giải thích phần mình nhận.
+---
 
-## Khánh — 4 gói
+## Tổng quan phân bổ (26 mục — 40,5 điểm)
 
-1. **SV01/SV02:** `server/main.c`, `common/net.c/.h`: listen, poll, accept, tối đa 32 kết nối.
-2. **SV03/SV04:** `common/protocol.c/.h`, `docs/GIAO_THUC.md`: độ dài 4 byte, JSON, partial I/O, mã lỗi.
-3. **SV06/SV07:** `server/main.c`: guest name, ready/playing, mời đấu và kiểm tra người bận.
-4. **SV12:** timeout HELLO, lời mời hết hạn, dọn kết nối và phối hợp đóng phòng.
+| Thành viên | Số mục | Tổng điểm | Trọng tâm Lập trình mạng phụ trách | Tài liệu chi tiết |
+|---|---:|---:|---|---|
+| **Đinh Ngọc Khánh** | 9 mục (`1–6, 9, 15, 17`) | **13,5đ** | TCP Server & Event Loop `poll()`, RTT `PING`/`PONG`, OpenSSL Auth + Reconnect 15s, Lobby/Invite Queue, Matchmaking, Clock & Stress-test 24+ client | Tab `t.0` trên `ChiTietCongViec_BTL_Nhom1` |
+| **Tạ Hoàng Việt** | 9 mục (`8, 10–14, 16, 18–19`) | **13,5đ** | Giao thức TCP/UDP v1.0 (`docs/GIAO_THUC.md`), Framing 4-byte & `Stream` partial send/recv, Idempotency, Kiểm thử mạng `integration.py`, Luật FIDE, SQLite 6 bảng, Elo/Replay, AI Engine & Giải đấu Knockout | Tab `t.x77kbym0kfbk` trên `ChiTietCongViec_BTL_Nhom1` |
+| **Nguyễn Sĩ Lộc** | 8 mục (`7, 20–26`) | **13,5đ** | Kênh **UDP Spectator đầu–cuối** (`server/udp.*` + UDP client keep-alive/chống đảo gói `seq`), luồng `network_worker` (`poll()` 2 socket TCP+UDP, `GAsyncQueue`) & Toàn bộ GTK 4 UI (animation 60fps, song ngữ `VI`/`EN`, Replay, Tourney) | Tab `t.g9ix2unbvwpl` trên `ChiTietCongViec_BTL_Nhom1` |
 
-**Phải giải thích:** vì sao một lần recv không tương ứng một request; vì sao send có thể gửi thiếu;
-vì sao socket không được chặn vòng lặp; server xử lý người đang chơi thoát như thế nào.
+---
 
-**Tiếp theo:** LG02/LG03/SV05 đăng ký, đăng nhập, hash mật khẩu bằng libsodium, gắn tài khoản vào socket;
-UI02/UI03 màn hình tài khoản và hoàn thiện lobby. Không dùng tên guest như một tài khoản thật.
+## Chi tiết sở hữu module & nội dung cần giải thích khi vấn đáp
 
-## Việt — 4 gói
+### 1. Đinh Ngọc Khánh — TCP Server, Xác thực, Đồng hồ & Chịu tải (`13,5đ`)
+- **Module sở hữu:** `common/net.c/.h`, `server/main.c`, `server/log.c/.h`, `server/auth.c/.h`, `server/crypto.c/.h`, `server/matchmake.c/.h`, `server/clock.c/.h`, `tests/stress_test.py`.
+- **Các mục phụ trách:** `1` (TCP server & RTT `3,5đ`), `2` (Logging `1,0đ`), `3` (OpenSSL Auth/Session/Reconnect 15s `2,5đ`), `4` (Lobby `1,0đ`), `5` (Invite Queue 8 slot `1,5đ`), `6` (Quản lý phòng `1,0đ`), `9` (Stress-test & `SERVER_STATS` `1,5đ`), `15` (Matchmaking `0,5đ`), `17` (Chess Clock `1,0đ`).
+- **Trọng tâm giải thích:** vòng lặp `poll()`/`WSAPoll()` non-blocking, đo RTT qua `PING`/`PONG`, tránh slow-client chặn server, PBKDF2-HMAC-SHA256 & `session_token` khôi phục ván trong grace 15 giây, số liệu tải `24 client · avg RTT 13,2ms · p95 17,4ms`.
 
-1. **LG04:** `server/chess.c/.h`: bàn 64 ô, lượt, quyền nhập thành, ô bắt tốt qua đường và FEN.
-2. **LG05:** di chuyển từng quân, chặn đường, không để vua bị chiếu.
-3. **LG06:** nhập thành, bắt tốt qua đường, phong cấp, chiếu hết và stalemate; `tests/test_core.c` phần rules/perft.
-4. **LG01/LG10:** `server/storage.c/.h`: games/moves, truy vấn tham số, transaction lưu nước và kết quả.
+### 2. Tạ Hoàng Việt — Giao thức, Framing, Dữ liệu, AI & Giải đấu (`13,5đ`)
+- **Module sở hữu:** `common/protocol.c/.h`, `docs/GIAO_THUC.md`, `server/chess.c/.h`, `server/storage.c/.h`, `server/rating.c/.h`, `server/ai.c/.h`, `server/tournament.c/.h`, `server/match.c`, `tests/test_core.c`, `tests/integration.py`.
+- **Các mục phụ trách:** `10` (Giao thức v1.0 & ngoại lệ `3,5đ`), `11` (Luật FIDE & điều khiển ván `2,5đ`), `12` (SQLite 6 bảng `1,5đ`), `13` (Elo & BXH `1,0đ`), `14` (API Hồ sơ/Lịch sử/Replay/PGN `1,0đ`), `16` (AI Alpha-Beta `2,0đ`), `8` (Tournament Server Knockout `1,0đ`), `18` (FEN/PGN `0,5đ`), `19` (`HINT` & `eval_cp` `0,5đ`).
+- **Trọng tâm giải thích:** vì sao TCP là dòng byte cần header 4-byte `htonl`/`ntohl` và `Stream` xử lý partial `send`/`recv`; idempotency theo `request_id`; copy-then-commit SQLite transaction trước khi phát `STATE`; cây nhánh đấu Knockout & AI Alpha-Beta.
 
-**Phải giải thích:** khác nhau giữa bị chiếu và chiếu hết; vì sao kiểm tra trên bản sao trước khi commit;
-quyền nhập thành; vì sao lưu cả UCI và FEN; rollback khi ghi dữ liệu thất bại.
+### 3. Nguyễn Sĩ Lộc — Kênh UDP Spectator đầu–cuối & GTK 4 Client (`13,5đ`)
+- **Module sở hữu:** `server/udp.c/.h`, toàn bộ thư mục `client/` (`client/app.h`, `client/main.c`, `client/net_worker.c`, `client/i18n.c/.h`, `client/ui_board.c`, `client/ui_lobby.c`, `client/ui_replay.c`, `client/ui_tournament.c`), `tests/test_gui.c`.
+- **Các mục phụ trách:** `7` (UDP Spectator Server `1,5đ`), `20` (GTK 4 đa màn hình + Animation + `VI`/`EN` `2,5đ`), `21` (Đồng bộ mạng client & độ trễ `2,5đ`), `22` (UI Xem trực tiếp UDP & Chat khán giả `1,5đ`), `23` (Chat trận & điều khiển ván `1,0đ`), `24` (Hồ sơ/BXH/Replay Cairo `1,5đ`), `25` (UI AI/FEN/PGN `1,5đ`), `26` (UI Giải đấu Knockout/Clock/Eval `1,5đ`).
+- **Trọng tâm giải thích:** thiết kế gói `UDP_STATE` `<= 1400B` tránh phân mảnh IP, cơ chế bắt tay `WATCH_JOIN` → `UDP_HELLO` keep-alive 5s/timeout 15s và lọc `seq` chống gói đến trước/trùng; luồng `network_worker` dùng `net_poll()` 2 socket TCP+UDP và giao tiếp luồng GTK an toàn qua `GAsyncQueue`.
 
-**Tiếp theo:** hoàn thiện các quy tắc hòa; users/ratings, Elo LG08, matchmaking LG09,
-API lịch sử LG11 và UI10/UI11. Đọc chuỗi nước đã lưu để làm replay; không cần thiết kế lại dữ liệu từ đầu.
+---
 
-## Lộc — 4 gói
-
-1. **UI01:** `client/main.c`: worker sở hữu socket, hai queue JSON, luồng GTK xử lý widget.
-2. **UI05/UI06:** bàn cờ, chọn quân/ô, xoay bàn phía đen, chọn quân phong cấp.
-3. **UI04/UI09/UI08 (một phần):** hộp mời, chấp nhận/từ chối, xác nhận chịu thua, hiển thị kết quả.
-4. **SV10/SV11 (một phần), UI07/UI12:** `server/match.c`: nhận MOVE, gọi luật của Việt,
-   lưu dữ liệu rồi phát STATE; GUI cập nhật theo server. Kiểm thử tích hợp và xác minh GUI trên Ubuntu.
-
-**Phải giải thích:** GUI không tự coi nước đi là hợp lệ; không gọi GTK từ worker;
-vì sao nhập thành/bắt tốt qua đường nên cập nhật toàn bàn; cách chọn phong cấp.
-
-**Tiếp theo:** UI08 hiển thị Elo; LG07/SV11/UI09 tạm dừng, tiếp tục, mời hòa, đấu lại theo trạng thái server;
-hoàn thiện CSS, xử lý lỗi kết nối, phối hợp UI12. LG12 để sau các mục bắt buộc.
-
-## Quy tắc phối hợp & sở hữu file độc lập
-
-- `docs/GIAO_THUC.md` (v1.0) là hợp đồng chung. Thay thông điệp phải cập nhật tài liệu và test cùng lúc.
-- `server/app.h` là cấu trúc tích hợp chung; không tự đổi mà không trao đổi với hai người còn lại.
-- **Khánh** phụ trách: `common/net.*`, `server/log.*`, `server/auth.*`, `server/udp.*`, `server/tournament.*`, `server/main.c`, `tests/stress_test.py`.
-- **Việt** phụ trách: `common/protocol.*`, `server/chess.*`, `server/storage.*`, `server/ai.*`, `server/rating.*`, `server/matchmake.*`, `server/match.c`.
-- **Lộc** phụ trách: toàn bộ thư mục `client/` (`client/app.h`, `client/net_worker.c`, `client/ui_board.c`, `client/ui_lobby.c`, `client/ui_replay.c`, `client/ui_tournament.c`, `client/main.c`).
-- Trước khi ghép code: chạy `make test`, `make integration` và `make gui-test`.
-- Mỗi người tạo nhánh theo tính năng trên GitHub; không chia ba bản code rời rồi ghép cuối kỳ.
-
-## Mốc kế tiếp đề xuất
-
-| Mốc | Khánh | Việt | Lộc |
-|---|---|---|---|
-| Khoảng 50% | Tài khoản/session + UI đăng nhập | Quy tắc hòa + truy vấn lịch sử | Tạm dừng/mời hòa/đấu lại |
-| Khoảng 75% | Độ ổn định + sự kiện lobby | Elo + ghép trình độ + replay | Hoàn thiện đồng bộ, kết quả/Elo |
-| Hoàn thiện | Test mạng và lỗi | Test luật, dữ liệu | E2E, giao diện, demo |
-
-Các mốc chỉ định hướng; việc xong phải có bằng chứng chạy/test, không tự coi là xong vì có file.
+## Quy tắc phối hợp & kiểm thử bắt buộc
+- `docs/GIAO_THUC.md` (v1.0) và `server/app.h` là hợp đồng tích hợp chung; mọi thay đổi tên lệnh/trường JSON phải cập nhật đồng thời giao thức và test.
+- Trước khi merge hoặc demo: chạy sạch `make clean && make all && make test && make integration && make stress-test && make gui-test` (và kiểm thử LAN `0.0.0.0` nhiều máy).
