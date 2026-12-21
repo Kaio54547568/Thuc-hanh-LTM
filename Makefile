@@ -1,7 +1,7 @@
 CC = gcc
 PKG_CONFIG ?= pkg-config
 PYTHON ?= python3
-CPPFLAGS += -Icommon -Iserver -Ivendor
+CPPFLAGS += -Icommon -Iserver -Ivendor -D_POSIX_C_SOURCE=200809L
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Wpedantic
 COMMON = common/net.c common/protocol.c vendor/cJSON.c
 SERVER_SRCS = server/main.c server/match.c server/chess.c server/storage.c server/log.c \
@@ -27,8 +27,12 @@ GTK_FLAGS =
 GTK_LIBS = -lgtk-4
 endif
 XVFB := $(shell command -v xvfb-run 2>/dev/null)
-.PHONY: all core gui test integration gui-test clean
-all: core gui
+.PHONY: all core gui python-ui test integration gui-test clean
+all: core gui python-ui
+python-ui: build/chess-bridge$(EXE)
+
+build/chess-bridge$(EXE): client/bridge.c client/bridge.h client/net_worker.c $(COMMON) common/*.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags glib-2.0) client/bridge.c $(COMMON) -o $@ $(shell $(PKG_CONFIG) --libs glib-2.0) $(NETLIB)
 core: build/chess-server$(EXE) build/test-core$(EXE)
 gui: build/chess-client$(EXE)
 build:

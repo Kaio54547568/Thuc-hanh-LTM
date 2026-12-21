@@ -1,4 +1,21 @@
-# Chess Network Lab — v1.0
+# Chess Network Lab — v1.0 · C server & Python desktop
+
+## Giao diện Python mới (PySide6)
+
+Ba màn hình riêng: **Đăng nhập → Sảnh → Trận đấu**, bàn cờ SVG responsive,
+theme Green/Wood/Slate, hai bộ quân, popup phong cấp và hiệu ứng Vua bị chiếu.
+Qt chạy native trên Windows; TCP/UDP vẫn dùng worker C hiện có qua bridge.
+
+```powershell
+python -m pip install -r desktop/requirements.txt
+python scripts/run_desktop.py --server
+# Client thứ hai
+python scripts/run_desktop.py
+```
+
+Xem [kiến trúc, file và cách kiểm tra UI mới](docs/DESKTOP_UI.md).
+3D có interface renderer riêng nhưng chưa tích hợp; tùy chọn được ghi rõ và tắt.
+Phần hướng dẫn GTK bên dưới tiếp tục áp dụng cho client C cũ.
 
 Ứng dụng cờ vua trực tuyến cho bài tập lớn Lập trình mạng, nhóm **Khánh – Việt – Lộc**.
 Mã ứng dụng viết bằng **C11**; client **GTK 4**, server **TCP/UDP POSIX Socket**, xác thực **OpenSSL (`-lcrypto`)**, dữ liệu **SQLite**.
