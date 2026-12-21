@@ -216,7 +216,11 @@ class ChessWindow(QMainWindow):
                 if name == selected:
                     item.setSelected(True)
         elif kind == "INVITE":
-            item = QListWidgetItem(f"{event.get('from')} · {event.get('from_elo', 1200)} · {event.get('time_control')}")
+            control = self.lobby.time_control_label(event.get("time_control", "untimed"))
+            per_player = self.settings.tr("mỗi bên", "per player")
+            if event.get("time_control") not in (None, "", "untimed"):
+                control = f"{control} {per_player}"
+            item = QListWidgetItem(f"{event.get('from')} · {event.get('from_elo', 1200)} · {control}")
             item.setData(Qt.UserRole, event["invite_id"])
             self.lobby.invites.addItem(item)
             self.lobby.invites.setCurrentItem(item)

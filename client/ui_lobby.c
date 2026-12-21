@@ -203,9 +203,7 @@ static void on_challenge(GtkButton *button, gpointer data) {
     cJSON *j = client_command("CHALLENGE");
     cJSON_AddStringToObject(j, "target", gtk_editable_get_text(GTK_EDITABLE(app.target)));
 
-    const char *tcs[] = {"untimed", "1+0", "3+2", "5+0", "10+0"};
-    guint tc_idx = app.tc_dropdown ? gtk_drop_down_get_selected(GTK_DROP_DOWN(app.tc_dropdown)) : 0;
-    cJSON_AddStringToObject(j, "time_control", tcs[tc_idx < 5 ? tc_idx : 0]);
+    cJSON_AddStringToObject(j, "time_control", i18n_time_control_selected(app.tc_dropdown));
 
     const char *fen = app.fen_entry ? gtk_editable_get_text(GTK_EDITABLE(app.fen_entry)) : "";
     if (fen && *fen) cJSON_AddStringToObject(j, "fen", fen);
@@ -227,16 +225,13 @@ static void on_ai_start(GtkButton *button, gpointer data) {
     (void)data;
     const char *diffs[] = {"easy", "medium", "hard"};
     const char *colors[] = {"white", "black", "random"};
-    const char *tcs[] = {"untimed", "1+0", "3+2", "5+0", "10+0"};
-
     guint di = gtk_drop_down_get_selected(GTK_DROP_DOWN(app.ai_diff));
     guint ci = gtk_drop_down_get_selected(GTK_DROP_DOWN(app.ai_color));
-    guint ti = gtk_drop_down_get_selected(GTK_DROP_DOWN(app.tc_dropdown));
 
     cJSON *j = client_command("AI_START");
     cJSON_AddStringToObject(j, "difficulty", diffs[di < 3 ? di : 1]);
     cJSON_AddStringToObject(j, "color", colors[ci < 3 ? ci : 0]);
-    cJSON_AddStringToObject(j, "time_control", tcs[ti < 5 ? ti : 0]);
+    cJSON_AddStringToObject(j, "time_control", i18n_time_control_selected(app.tc_dropdown));
     const char *fen = app.fen_entry ? gtk_editable_get_text(GTK_EDITABLE(app.fen_entry)) : "";
     if (fen && *fen) cJSON_AddStringToObject(j, "fen", fen);
     client_send_command(j);
@@ -249,10 +244,8 @@ static void on_matchmake_toggle(GtkButton *button, gpointer data) {
         client_send_command(client_command("MATCHMAKE_CANCEL"));
         return;
     }
-    const char *tcs[] = {"untimed", "1+0", "3+2", "5+0", "10+0"};
-    guint ti = gtk_drop_down_get_selected(GTK_DROP_DOWN(app.tc_dropdown));
     cJSON *j = client_command("MATCHMAKE_JOIN");
-    cJSON_AddStringToObject(j, "time_control", tcs[ti < 5 ? ti : 0]);
+    cJSON_AddStringToObject(j, "time_control", i18n_time_control_selected(app.tc_dropdown));
     client_send_command(j);
 }
 
@@ -444,8 +437,7 @@ GtkWidget *ui_build_lobby_panel(void) {
     GtkWidget *tc_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     lbl_clock = gtk_label_new(tr(T_LBL_CLOCK));
     gtk_box_append(GTK_BOX(tc_row), lbl_clock);
-    const char *tcs[] = {tr(T_TC_UNTIMED), tr(T_TC_1_0), tr(T_TC_3_2), tr(T_TC_5_0), tr(T_TC_10_0), NULL};
-    app.tc_dropdown = gtk_drop_down_new_from_strings(tcs);
+    app.tc_dropdown = i18n_time_control_dropdown();
     gtk_widget_set_hexpand(app.tc_dropdown, TRUE);
     gtk_box_append(GTK_BOX(tc_row), app.tc_dropdown);
     gtk_box_append(GTK_BOX(right), tc_row);
@@ -565,8 +557,7 @@ void ui_lobby_apply_lang(void) {
     if (lbl_online) gtk_label_set_text(GTK_LABEL(lbl_online), tr(T_HDR_ONLINE));
     if (app.target) gtk_entry_set_placeholder_text(GTK_ENTRY(app.target), tr(T_PH_TARGET));
     if (lbl_clock) gtk_label_set_text(GTK_LABEL(lbl_clock), tr(T_LBL_CLOCK));
-    const char *tcs[] = {tr(T_TC_UNTIMED), tr(T_TC_1_0), tr(T_TC_3_2), tr(T_TC_5_0), tr(T_TC_10_0), NULL};
-    i18n_dropdown_set_strings(app.tc_dropdown, tcs);
+    i18n_time_control_apply_lang(app.tc_dropdown);
     if (app.fen_entry) gtk_entry_set_placeholder_text(GTK_ENTRY(app.fen_entry), tr(T_PH_FEN));
     if (app.challenge) gtk_button_set_label(GTK_BUTTON(app.challenge), tr(T_BTN_CHALLENGE));
     if (app.accept) gtk_button_set_label(GTK_BUTTON(app.accept), tr(T_BTN_ACCEPT));

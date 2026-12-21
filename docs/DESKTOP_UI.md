@@ -78,8 +78,10 @@ cài requirements bằng pip, chạy `make core python-ui`, mở server và
 
 1. **Auth → Lobby:** Đăng ký rồi Đăng nhập, hoặc hai tên guest khác nhau.
    IPv4/Port nằm trong Cấu hình nâng cao, không xuất hiện ở Match.
-2. **Lobby → Match:** chọn người chơi, thời gian/FEN, Thách đấu; bên kia chọn
-   lời mời rồi Chấp nhận. Hoặc mở Đấu AI, chọn độ khó/màu, Bắt đầu ván mới.
+2. **Lobby → Match:** chọn người chơi và thời gian 10, 20 hoặc 30 phút mỗi bên
+   rồi bấm Thách đấu. Đối thủ thấy thời gian trong lời mời trước khi chấp nhận.
+   Đấu AI và tạo giải có ô chọn thời gian riêng. Mặc định là 10 phút mỗi bên,
+   không cộng giờ sau mỗi nước. Tìm trận theo Elo ghép hai người chọn cùng mức.
 3. **Match:** click quân → đích. Server C xác nhận mới đổi bàn. Bàn tự xoay
    theo màu; Lật bàn chỉ thay góc nhìn. Chat hiển thị plain text.
 4. **Settings:** đổi Green/Wood/Slate, Classic/Neo, tọa độ, âm thanh,

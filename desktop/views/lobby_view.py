@@ -5,6 +5,9 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QListWidget, Q
 from desktop.widgets.common import card, combo
 
 
+TIME_CONTROLS = (("10+0", 10), ("20+0", 20), ("30+0", 30))
+
+
 class LobbyView(QWidget):
     def __init__(self, c):
         super().__init__()
@@ -34,6 +37,23 @@ class LobbyView(QWidget):
         self.build_ai()
         self.build_profile()
         self.build_live()
+        c.settings.changed.connect(self.retranslate_time_controls)
+
+    def time_control_label(self, control):
+        for value, minutes in TIME_CONTROLS:
+            if value == control:
+                return self.c.settings.tr(f"{minutes} phút", f"{minutes} min")
+        if control == "untimed":
+            return self.c.settings.tr("Không giới hạn", "Untimed")
+        return control
+
+    def time_control_combo(self):
+        return combo([(self.time_control_label(value), value) for value, _ in TIME_CONTROLS])
+
+    def retranslate_time_controls(self):
+        for selector in (self.tc, self.ai_tc, self.t_tc):
+            for index, (value, _) in enumerate(TIME_CONTROLS):
+                selector.setItemText(index, self.time_control_label(value))
 
     def page(self, vi, en, sub_vi, sub_en):
         panel = QWidget()
@@ -60,13 +80,15 @@ class LobbyView(QWidget):
         rr.addWidget(c.lab("Tạo thách đấu", "Challenge a friend", "title"))
         self.target = QLineEdit()
         self.target.setPlaceholderText("Username")
-        self.tc = combo([(x, x) for x in ("untimed", "1+0", "3+2", "5+0", "10+0")])
+        self.tc = self.time_control_combo()
         self.fen = QLineEdit()
         self.fen.setPlaceholderText("FEN (optional)")
         rr.addWidget(self.target)
+        rr.addWidget(c.lab("Thời gian mỗi bên", "Time per player"))
         rr.addWidget(self.tc)
         rr.addWidget(self.fen)
-        rr.addWidget(c.btn("Thách đấu", "Challenge", lambda: c.send("CHALLENGE", target=self.target.text().strip(), time_control=self.tc.currentData(), fen=self.fen.text().strip()), True))
+        self.challenge_button = c.btn("Thách đấu", "Challenge", self.challenge, True)
+        rr.addWidget(self.challenge_button)
         rr.addWidget(c.btn("Tìm trận theo Elo", "Find rated match", lambda: c.send("MATCHMAKE_JOIN", time_control=self.tc.currentData())))
         rr.addWidget(c.btn("Hủy tìm trận", "Cancel matchmaking", lambda: c.send("MATCHMAKE_CANCEL")))
         rr.addWidget(c.lab("Lời mời đang chờ", "Incoming challenges"))
@@ -91,8 +113,12 @@ class LobbyView(QWidget):
         form.addWidget(self.difficulty)
         form.addWidget(c.lab("Màu quân", "Your pieces"))
         form.addWidget(self.color)
-        form.addWidget(c.lab("Thời gian và FEN dùng lựa chọn tại Sàn đấu.", "Time control and FEN follow your Arena selections.", "subtitle"))
-        form.addWidget(c.btn("Bắt đầu ván mới", "Start a game", lambda: c.send("AI_START", difficulty=self.difficulty.currentData(), color=self.color.currentData(), time_control=self.tc.currentData(), fen=self.fen.text().strip()), True))
+        form.addWidget(c.lab("Thời gian mỗi bên", "Time per player"))
+        self.ai_tc = self.time_control_combo()
+        form.addWidget(self.ai_tc)
+        form.addWidget(c.lab("Thế cờ FEN dùng lựa chọn tại Sàn đấu.", "The FEN position follows your Arena selection.", "subtitle"))
+        self.ai_start_button = c.btn("Bắt đầu ván mới", "Start a game", self.start_ai, True)
+        form.addWidget(self.ai_start_button)
         layout.addWidget(panel)
         layout.addStretch()
 
@@ -132,11 +158,14 @@ class LobbyView(QWidget):
         row = QHBoxLayout()
         self.t_name = QLineEdit("Friendly Cup")
         self.t_size = combo([("4 players", 4), ("8 players", 8)])
+        self.t_tc = self.time_control_combo()
         self.fill_ai = QCheckBox("Fill AI")
         row.addWidget(self.t_name)
         row.addWidget(self.t_size)
+        row.addWidget(c.lab("Giờ mỗi bên", "Time per player"))
+        row.addWidget(self.t_tc)
         row.addWidget(self.fill_ai)
-        row.addWidget(c.btn("Tạo giải", "Create", lambda: c.send("TOURNAMENT_CREATE", name=self.t_name.text(), max_players=self.t_size.currentData(), time_control=self.tc.currentData(), fill_ai=self.fill_ai.isChecked())))
+        row.addWidget(c.btn("Tạo giải", "Create", lambda: c.send("TOURNAMENT_CREATE", name=self.t_name.text(), max_players=self.t_size.currentData(), time_control=self.t_tc.currentData(), fill_ai=self.fill_ai.isChecked())))
         layout.addLayout(row)
         self.bracket = QPlainTextEdit()
         self.bracket.setReadOnly(True)
@@ -155,6 +184,14 @@ class LobbyView(QWidget):
         name = self.profile_name.text().strip() or self.c.username
         self.c.send("PROFILE", username=name)
         self.c.send("HISTORY", username=name, page=1, limit=50)
+
+    def challenge(self):
+        self.c.send("CHALLENGE", target=self.target.text().strip(),
+                    time_control=self.tc.currentData(), fen=self.fen.text().strip())
+
+    def start_ai(self):
+        self.c.send("AI_START", difficulty=self.difficulty.currentData(), color=self.color.currentData(),
+                    time_control=self.ai_tc.currentData(), fen=self.fen.text().strip())
 
     def respond_invite(self, kind):
         item = self.invites.currentItem()

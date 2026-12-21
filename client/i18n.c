@@ -112,12 +112,10 @@ static const LangPair DICT[T_KEY_COUNT] = {
 
     [T_HDR_ONLINE]           = {"NGƯỜI CHƠI TRỰC TUYẾN", "ONLINE PLAYERS"},
     [T_PH_TARGET]            = {"Tên đối thủ (hoặc bấm danh sách)", "Opponent name (or click above)"},
-    [T_LBL_CLOCK]            = {"Đồng hồ:", "Clock:"},
-    [T_TC_UNTIMED]           = {"Không giờ", "Untimed"},
-    [T_TC_1_0]               = {"1+0 Siêu chớp", "1+0 Bullet"},
-    [T_TC_3_2]               = {"3+2 Chớp", "3+2 Blitz"},
-    [T_TC_5_0]               = {"5+0 Chớp", "5+0 Blitz"},
-    [T_TC_10_0]              = {"10+0 Cờ nhanh", "10+0 Rapid"},
+    [T_LBL_CLOCK]            = {"Giờ mỗi bên:", "Time per player:"},
+    [T_TC_10_0]              = {"10 phút", "10 min"},
+    [T_TC_20_0]              = {"20 phút", "20 min"},
+    [T_TC_30_0]              = {"30 phút", "30 min"},
     [T_PH_FEN]               = {"FEN thế cờ tùy chọn", "Optional custom FEN"},
     [T_BTN_CHALLENGE]        = {"Thách đấu", "Challenge"},
     [T_BTN_FIND_MATCH]       = {"Tìm trận", "Find Match"},
@@ -296,4 +294,26 @@ void i18n_dropdown_set_strings(GtkWidget *dropdown, const char *const *items) {
     guint n = 0;
     while (items[n]) n++;
     if (n > 0) gtk_drop_down_set_selected(GTK_DROP_DOWN(dropdown), sel < n ? sel : 0);
+}
+
+static const struct {
+    const char *value;
+    TextKey label;
+} time_controls[] = {{"10+0", T_TC_10_0}, {"20+0", T_TC_20_0}, {"30+0", T_TC_30_0}};
+
+GtkWidget *i18n_time_control_dropdown(void) {
+    GtkWidget *dropdown = gtk_drop_down_new(NULL, NULL);
+    i18n_time_control_apply_lang(dropdown);
+    return dropdown;
+}
+
+void i18n_time_control_apply_lang(GtkWidget *dropdown) {
+    const char *labels[G_N_ELEMENTS(time_controls) + 1] = {NULL};
+    for (guint i = 0; i < G_N_ELEMENTS(time_controls); i++) labels[i] = tr(time_controls[i].label);
+    i18n_dropdown_set_strings(dropdown, labels);
+}
+
+const char *i18n_time_control_selected(GtkWidget *dropdown) {
+    guint selected = dropdown ? gtk_drop_down_get_selected(GTK_DROP_DOWN(dropdown)) : 0;
+    return time_controls[selected < G_N_ELEMENTS(time_controls) ? selected : 0].value;
 }

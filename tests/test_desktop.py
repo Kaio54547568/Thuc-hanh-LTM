@@ -78,6 +78,12 @@ class DesktopFlow(unittest.TestCase):
             QTest.mouseClick(board, Qt.LeftButton, pos=pos)
             self.app.processEvents()
 
+    def assert_starting_clocks(self, window, minutes):
+        self.assertEqual(window.state["time_control"], f"{minutes}+0")
+        self.assertEqual(window.state["black_time_ms"], minutes * 60_000)
+        self.assertGreater(window.state["white_time_ms"], minutes * 60_000 - 1_000)
+        self.assertLessEqual(window.state["white_time_ms"], minutes * 60_000)
+
     def test_full_flow(self):
         windows = []
         exceptions = []
@@ -111,15 +117,21 @@ class DesktopFlow(unittest.TestCase):
             self.assertIs(a.stack.currentWidget(), a.lobby)
             self.wait_for(lambda: a.lobby.players.count() == 3, "lobby population")
             a.grab().save(str(ROOT / "build" / "desktop-lobby.png"))
-            a.send("CHALLENGE", target="QtBlack", time_control="3+2", fen="")
+            a.lobby.target.setText("QtBlack")
+            a.lobby.tc.setCurrentIndex(a.lobby.tc.findData("20+0"))
+            a.lobby.challenge_button.click()
             self.wait_for(lambda: b.lobby.invites.count() == 1, "invite")
+            self.assertIn("20 phút mỗi bên", b.lobby.invites.item(0).text())
             b.lobby.invites.setCurrentRow(0)
             b.lobby.respond_invite("ACCEPT")
             self.wait_for(lambda: a.playing and b.playing, "match")
             self.assertIs(a.stack.currentWidget(), a.match)
             self.assertFalse(a.auth.isVisible())
             self.assertFalse(a.lobby.isVisible())
-            self.assertNotEqual(a.match.bottom_clock.text(), "∞")
+            self.assert_starting_clocks(a, 20)
+            self.assert_starting_clocks(b, 20)
+            self.assertEqual(a.match.top_clock.text(), "20:00")
+            self.assertEqual(b.match.bottom_clock.text(), "20:00")
             self.assertEqual(a.match.board.width() >= 500, True)
             viewer.send("WATCH_JOIN", room_id=a.room)
             self.wait_for(lambda: viewer.watching, "UDP subscription")
@@ -161,16 +173,23 @@ class DesktopFlow(unittest.TestCase):
             a.settings.set(language="en")
             self.assertEqual(a.match.draw.text(), "Draw")
             a.leave_match()
-            a.send("AI_START", difficulty="easy", color="white", time_control="untimed", fen="")
+            a.lobby.navigate(1)
+            a.lobby.difficulty.setCurrentIndex(a.lobby.difficulty.findData("easy"))
+            a.lobby.ai_tc.setCurrentIndex(a.lobby.ai_tc.findData("30+0"))
+            self.assertEqual(a.lobby.ai_tc.currentText(), "30 min")
+            a.lobby.ai_start_button.click()
             self.wait_for(lambda: a.playing and a.state.get("mode") == "vs_ai", "AI start")
+            self.assert_starting_clocks(a, 30)
             self.click_move(a, "e2e4")
             self.wait_for(lambda: a.state.get("ply", 0) >= 2, "AI response")
             a.send("RESIGN", room_id=a.room)
             self.wait_for(lambda: not a.playing, "AI resignation")
             a.leave_match()
-            a.send("AI_START", difficulty="easy", color="white", time_control="untimed",
-                   fen="7k/P7/8/8/8/8/7p/7K w - - 0 1")
+            a.lobby.fen.setText("7k/P7/8/8/8/8/7p/7K w - - 0 1")
+            a.lobby.ai_tc.setCurrentIndex(a.lobby.ai_tc.findData("10+0"))
+            a.lobby.ai_start_button.click()
             self.wait_for(lambda: a.playing and a.match.board.state["board"][square("a7")] == "P", "custom FEN")
+            self.assert_starting_clocks(a, 10)
             def choose_promotion():
                 popup = QApplication.activePopupWidget()
                 if popup:

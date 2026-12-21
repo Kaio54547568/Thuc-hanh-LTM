@@ -1,4 +1,5 @@
 import time
+from math import ceil
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QPlainTextEdit,
     QLineEdit, QMenu, QSplitter, QSlider)
@@ -168,7 +169,7 @@ class MatchView(QWidget):
                 continue
             if self.c.playing and not self.state.get("paused") and self.state.get("turn") == side:
                 ms -= (time.monotonic() - self.synced) * 1000
-            seconds = max(0, int(ms / 1000))
+            seconds = max(0, ceil(ms / 1000))
             clock.setText(f"{seconds // 60:02}:{seconds % 60:02}")
 
     def flip(self):
