@@ -31,7 +31,7 @@ Mở ba terminal trong thư mục dự án:
 ./build/chess-client
 ```
 
-Nhập đúng tên đối thủ ở ô bên phải → **Challenge** → phía kia **Accept**.
+Chọn một người **Ready** trong danh sách bên phải (hoặc nhập đúng tên) → **Challenge** → phía kia **Accept**.
 Người gửi lời mời cầm trắng. Bấm quân rồi bấm ô đích; server xác nhận mới cập nhật bàn.
 Chọn quân phong cấp ở danh sách **Promote to** trước khi đi tốt tới hàng cuối.
 Người cầm đen nhìn bàn xoay 180°. Rê chuột lên ô để xem tọa độ.
