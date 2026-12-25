@@ -39,6 +39,6 @@ void handle_game(int i,cJSON *req){
         if(!chess_has_moves(&next)){int check=chess_in_check(&next,next.turn);res=check?(next.turn?"1-0":"0-1"):"1/2-1/2";reason=check?"checkmate":"stalemate";}
         char fen[128];chess_fen(&next,fen);
         if(!storage_move(&db,room->game,room->ply+1,uci,fen,res,reason)){error(i,req,"STORAGE_ERROR");return;}
-        room->chess=next;room->ply++;state(r,uci,id);if(res)end_room(r,res,reason);return;
+        room->chess=next;room->ply++;reply(i,"OK",req,NULL);state(r,uci,id);if(res)end_room(r,res,reason);return;
     }
 }

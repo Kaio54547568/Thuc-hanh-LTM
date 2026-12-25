@@ -1,5 +1,23 @@
 # Kiểm thử và nghiệm thu
 
+## Bổ sung SV04/UI03 — 26/10/2026
+
+Chạy trên Ubuntu 22.04 trong WSL, GTK 4.6.9. `make all test integration` và `make gui-test`.
+
+- TCP thật: request_id thiếu/rỗng/sai kiểu/quá dài, type sai kiểu, khóa JSON trùng,
+  lệnh không tồn tại, schema REGISTER/LOGIN và NOT_IMPLEMENTED; kết nối còn dùng được sau ERROR.
+- LIST trả snapshot chỉ cho người yêu cầu và echo ID; sự kiện chủ động không mang ID của LIST.
+- Guest có online=true, elo=null; ready → online/busy khi có lời mời → playing → ready;
+  loại người đã mất kết nối. MOVE có OK cùng ID sau commit, STATE vẫn đồng bộ hai bên.
+- Widget GTK: hiển thị Elo 1450, 0 và Unrated bằng fixture riêng; đếm người online/ready;
+  chọn hàng điền đối thủ, khóa tự mời/người bận/không còn trong danh sách,
+  cập nhật lại người ready và dọn lobby khi mất kết nối.
+- Hai process GTK với server thật: chọn đối thủ trực tiếp từ hàng, Refresh,
+  thách đấu/nhận lời, bốn nước tới chiếu hết, khóa bàn và chụp ảnh.
+
+Fixture Elo chỉ kiểm tra khả năng hiển thị của UI03. Server guest thực tế luôn trả null;
+chưa triển khai tính Elo hoặc xác thực mật khẩu. Các số phiên bản bên dưới thuộc báo cáo mốc trước.
+
 ## Kết quả đã quan sát tại máy phát triển
 
 Môi trường: Windows với GCC MSYS2 UCRT64/SQLite; đã chuẩn bị thêm Ubuntu/WSL với GCC,

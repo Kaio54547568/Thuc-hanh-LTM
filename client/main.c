@@ -4,10 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 typedef struct {
-    GtkWidget *window,*host,*port,*name,*connect,*status,*players,*target,*challenge;
+    GtkWidget *window,*host,*port,*name,*connect,*status,*players,*target,*challenge,*presence,*refresh;
     GtkWidget *invite,*accept,*decline,*info,*result,*resign,*promotion,*squares[64];
     GAsyncQueue *incoming,*outgoing;GThread *worker;
-    gint stop;gboolean closing,connected,playing;int room,selected,my_side;unsigned request;
+    gint stop;gboolean closing,connected,playing,ready;int room,selected,my_side;unsigned request;
     char username[25],board[65],turn[8];
 } App;
 static App app;
@@ -49,6 +49,50 @@ static void send_command(cJSON *j){
     if(g_async_queue_length(app.outgoing)>=128){cJSON_Delete(j);set_status("Too many pending commands.");return;}
     g_async_queue_push(app.outgoing,j);
 }
+static void update_challenge(void){
+    const char *target=gtk_editable_get_text(GTK_EDITABLE(app.target));gboolean available=FALSE;
+    for(GtkWidget *row=gtk_widget_get_first_child(app.players);row;row=gtk_widget_get_next_sibling(row)){
+        const char *name=g_object_get_data(G_OBJECT(row),"player-name");
+        if(name && !strcmp(name,target))available=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row),"ready"));
+    }
+    gtk_widget_set_sensitive(app.challenge,app.connected && app.ready && !app.playing && available && strcmp(target,app.username));
+}
+static void on_target_changed(GtkEditable *editable,gpointer data){(void)editable;(void)data;update_challenge();}
+static void on_player_selected(GtkListBox *box,GtkListBoxRow *row,gpointer data){
+    (void)box;(void)data;if(!row)return;
+    const char *name=g_object_get_data(G_OBJECT(row),"player-name");
+    if(name)gtk_editable_set_text(GTK_EDITABLE(app.target),name);
+}
+static void on_refresh(GtkButton *button,gpointer data){(void)button;(void)data;send_command(command("LIST"));}
+static void render_lobby(const cJSON *j){
+    const cJSON *players=cJSON_GetObjectItemCaseSensitive(j,"players"),*p;
+    if(!cJSON_IsArray(players))return;
+    char selected[25];g_strlcpy(selected,gtk_editable_get_text(GTK_EDITABLE(app.target)),sizeof(selected));
+    GtkWidget *child;while((child=gtk_widget_get_first_child(app.players)))gtk_list_box_remove(GTK_LIST_BOX(app.players),child);
+    app.ready=FALSE;int count=0,ready=0;
+    cJSON_ArrayForEach(p,players){
+        const char *name=json_string(p,"name"),*status=json_string(p,"status");
+        if(!*name)continue;
+        gboolean self=!strcmp(name,app.username),available=!strcmp(status,"ready");
+        if(self)app.ready=available;
+        count++;if(available)ready++;
+        const cJSON *elo=cJSON_GetObjectItemCaseSensitive(p,"elo");char rating[40];
+        if(cJSON_IsNumber(elo) && elo->valuedouble>=0 && elo->valuedouble<=2147483647 && elo->valuedouble==elo->valueint)
+            g_snprintf(rating,sizeof(rating),"Elo: %d",elo->valueint);
+        else g_strlcpy(rating,"Elo: Unrated",sizeof(rating));
+        const char *state=!strcmp(status,"playing")?"Playing":available?"Ready":"Online / busy";
+        char line[160];g_snprintf(line,sizeof(line),"%s%s\n%s  |  %s",name,self?" (you)":"",state,rating);
+        GtkWidget *row=gtk_list_box_row_new(),*text=gtk_label_new(line);gtk_label_set_xalign(GTK_LABEL(text),0);
+        gtk_widget_set_margin_top(text,8);gtk_widget_set_margin_bottom(text,8);gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row),text);
+        g_object_set_data_full(G_OBJECT(row),"player-name",g_strdup(name),g_free);
+        g_object_set_data(G_OBJECT(row),"ready",GINT_TO_POINTER(available));
+        gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(row),!self && available);
+        gtk_list_box_append(GTK_LIST_BOX(app.players),row);
+        if(!strcmp(name,selected) && !self && available)gtk_list_box_select_row(GTK_LIST_BOX(app.players),GTK_LIST_BOX_ROW(row));
+    }
+    char summary[80];g_snprintf(summary,sizeof(summary),"%d online · %d ready",count,ready);gtk_label_set_text(GTK_LABEL(app.presence),summary);
+    update_challenge();
+}
 static const char *piece_symbol(char p){
     switch(p){case 'K':return "♔";case 'Q':return "♕";case 'R':return "♖";case 'B':return "♗";case 'N':return "♘";case 'P':return "♙";
     case 'k':return "♚";case 'q':return "♛";case 'r':return "♜";case 'b':return "♝";case 'n':return "♞";case 'p':return "♟";default:return "";}
@@ -78,7 +122,8 @@ static void on_square(GtkButton *button,gpointer user){
     app.selected=-1;render_board();set_status("Move sent; waiting for server validation.");
 }
 static void on_challenge(GtkButton *button,gpointer data){
-    (void)button;(void)data;cJSON *j=command("CHALLENGE");
+    (void)button;(void)data;update_challenge();if(!gtk_widget_get_sensitive(app.challenge))return;
+    cJSON *j=command("CHALLENGE");
     cJSON_AddStringToObject(j,"target",gtk_editable_get_text(GTK_EDITABLE(app.target)));send_command(j);
 }
 static void on_invite(GtkButton *button,gpointer data){
@@ -115,12 +160,9 @@ static gboolean process_events(gpointer data){
     /* Bound work per tick so a busy server cannot starve GTK rendering. */
     for(int batch=0;batch<32 && (j=g_async_queue_try_pop(app.incoming))!=NULL;batch++){
         const char *type=json_string(j,"type");
-        if(!strcmp(type,"WELCOME")){app.connected=TRUE;set_status("Joined as guest. Challenge an available player.");gtk_widget_set_sensitive(app.challenge,TRUE);}
+        if(!strcmp(type,"WELCOME")){app.connected=TRUE;set_status("Joined as guest. Select a ready player to challenge.");gtk_widget_set_sensitive(app.refresh,TRUE);update_challenge();}
         else if(!strcmp(type,"LOBBY")){
-            GtkWidget *child;while((child=gtk_widget_get_first_child(app.players)))gtk_list_box_remove(GTK_LIST_BOX(app.players),child);
-            const cJSON *p,*players=cJSON_GetObjectItemCaseSensitive(j,"players");
-            cJSON_ArrayForEach(p,players){char line[96];g_snprintf(line,sizeof(line),"%s  ·  %s",json_string(p,"name"),json_string(p,"status"));
-                GtkWidget *label=gtk_label_new(line);gtk_label_set_xalign(GTK_LABEL(label),0);gtk_widget_set_margin_top(label,8);gtk_widget_set_margin_bottom(label,8);gtk_list_box_append(GTK_LIST_BOX(app.players),label);}
+            render_lobby(j);
         }else if(!strcmp(type,"INVITE")){
             char text[128];g_snprintf(text,sizeof(text),"%s challenges you (30s)",json_string(j,"from"));gtk_label_set_text(GTK_LABEL(app.invite),text);
             gtk_widget_set_sensitive(app.accept,TRUE);gtk_widget_set_sensitive(app.decline,TRUE);
@@ -138,13 +180,15 @@ static gboolean process_events(gpointer data){
             }
         }else if(!strcmp(type,"GAME_OVER")){
             char text[128];g_snprintf(text,sizeof(text),"Result %s · %s",json_string(j,"result"),json_string(j,"reason"));gtk_label_set_text(GTK_LABEL(app.result),text);
-            app.playing=FALSE;app.selected=-1;gtk_label_set_text(GTK_LABEL(app.invite),"Game finished");gtk_widget_set_sensitive(app.resign,FALSE);gtk_widget_set_sensitive(app.challenge,TRUE);render_board();set_status("Game finished. You can challenge again.");
+            app.playing=FALSE;app.selected=-1;gtk_label_set_text(GTK_LABEL(app.invite),"Game finished");gtk_widget_set_sensitive(app.resign,FALSE);update_challenge();render_board();set_status("Game finished. You can challenge again.");
         }else if(!strcmp(type,"ERROR")){
             char text[256];g_snprintf(text,sizeof(text),"%s %s",json_string(j,"code"),json_string(j,"detail"));set_status(text);
             if(!app.connected)g_atomic_int_set(&app.stop,1);
         }else if(!strcmp(type,"CHALLENGE_SENT"))set_status("Challenge sent. Waiting for acceptance (30s).");
         else if(!strcmp(type,"DISCONNECTED")){
-            app.connected=app.playing=FALSE;app.selected=-1;set_status(json_string(j,"detail"));
+            app.connected=app.playing=app.ready=FALSE;app.selected=-1;set_status(json_string(j,"detail"));
+            GtkWidget *child;while((child=gtk_widget_get_first_child(app.players)))gtk_list_box_remove(GTK_LIST_BOX(app.players),child);
+            gtk_editable_set_text(GTK_EDITABLE(app.target),"");gtk_label_set_text(GTK_LABEL(app.presence),"Not connected");gtk_widget_set_sensitive(app.refresh,FALSE);
             if(app.worker){g_thread_join(app.worker);app.worker=NULL;}
             cJSON *pending;while((pending=g_async_queue_try_pop(app.outgoing)))cJSON_Delete(pending);
             gtk_widget_set_sensitive(app.connect,TRUE);gtk_widget_set_sensitive(app.name,TRUE);gtk_widget_set_sensitive(app.challenge,FALSE);
@@ -188,15 +232,19 @@ static void activate(GtkApplication *application,gpointer data){
     const char *choices[]={"Queen","Rook","Bishop","Knight",NULL};app.promotion=gtk_drop_down_new_from_strings(choices);gtk_box_append(GTK_BOX(controls),app.promotion);
     app.resign=gtk_button_new_with_label("Resign");gtk_widget_set_sensitive(app.resign,FALSE);gtk_box_append(GTK_BOX(controls),app.resign);g_signal_connect(app.resign,"clicked",G_CALLBACK(on_resign),NULL);
     app.result=label("");gtk_box_append(GTK_BOX(left),app.result);
-    GtkWidget *right=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);gtk_widget_set_size_request(right,260,-1);gtk_widget_add_css_class(right,"panel");gtk_box_append(GTK_BOX(content),right);
-    gtk_box_append(GTK_BOX(right),label("ONLINE PLAYERS"));app.players=gtk_list_box_new();gtk_list_box_set_selection_mode(GTK_LIST_BOX(app.players),GTK_SELECTION_NONE);
+    GtkWidget *right=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);gtk_widget_set_size_request(right,280,-1);gtk_widget_add_css_class(right,"panel");gtk_box_append(GTK_BOX(content),right);
+    gtk_box_append(GTK_BOX(right),label("ONLINE PLAYERS"));app.presence=label("Not connected");gtk_box_append(GTK_BOX(right),app.presence);
+    app.refresh=gtk_button_new_with_label("Refresh players");gtk_widget_set_sensitive(app.refresh,FALSE);gtk_box_append(GTK_BOX(right),app.refresh);g_signal_connect(app.refresh,"clicked",G_CALLBACK(on_refresh),NULL);
+    app.players=gtk_list_box_new();gtk_list_box_set_selection_mode(GTK_LIST_BOX(app.players),GTK_SELECTION_SINGLE);
+    g_signal_connect(app.players,"row-selected",G_CALLBACK(on_player_selected),NULL);
     GtkWidget *scroll=gtk_scrolled_window_new();gtk_widget_set_vexpand(scroll,TRUE);gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),app.players);gtk_box_append(GTK_BOX(right),scroll);
     app.target=entry("",180);gtk_entry_set_placeholder_text(GTK_ENTRY(app.target),"Opponent's exact name");gtk_box_append(GTK_BOX(right),app.target);
     app.challenge=gtk_button_new_with_label("Challenge");gtk_widget_add_css_class(app.challenge,"primary");gtk_widget_set_sensitive(app.challenge,FALSE);gtk_box_append(GTK_BOX(right),app.challenge);g_signal_connect(app.challenge,"clicked",G_CALLBACK(on_challenge),NULL);
+    g_signal_connect(app.target,"changed",G_CALLBACK(on_target_changed),NULL);
     app.invite=label("No invitation");gtk_box_append(GTK_BOX(right),app.invite);
     app.accept=gtk_button_new_with_label("Accept");app.decline=gtk_button_new_with_label("Decline");gtk_widget_set_sensitive(app.accept,FALSE);gtk_widget_set_sensitive(app.decline,FALSE);
     gtk_box_append(GTK_BOX(right),app.accept);gtk_box_append(GTK_BOX(right),app.decline);g_signal_connect(app.accept,"clicked",G_CALLBACK(on_invite),"ACCEPT");g_signal_connect(app.decline,"clicked",G_CALLBACK(on_invite),"DECLINE");
-    gtk_box_append(GTK_BOX(right),label("Milestone: guest play + legal moves + saved games.\nAccounts, Elo and replay UI come next."));
+    gtk_box_append(GTK_BOX(right),label("Select a ready opponent.\nGuests are unrated. Account ratings come with the Elo system."));
     app.status=label("Not connected");gtk_box_append(GTK_BOX(root),app.status);
     memcpy(app.board,"rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR",65);app.selected=-1;render_board();
     g_timeout_add(30,process_events,NULL);gtk_window_present(GTK_WINDOW(app.window));

@@ -42,3 +42,35 @@ const char *json_string(const cJSON *j, const char *key) {
 cJSON *message(const char *type) {
     cJSON *j = cJSON_CreateObject(); cJSON_AddStringToObject(j, "type", type); return j;
 }
+static int bounded_string(const cJSON *j,const char *key,size_t min,size_t max){
+    const cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);
+    return cJSON_IsString(v) && strlen(v->valuestring)>=min && strlen(v->valuestring)<=max;
+}
+const char *protocol_validate_request(const cJSON *req){
+    if(!cJSON_IsObject(req))return "BAD_REQUEST";
+    /* Duplicate keys are ambiguous across JSON implementations. */
+    const cJSON *a,*b;
+    cJSON_ArrayForEach(a,req)for(b=a->next;b;b=b->next)
+        if(!strcmp(a->string,b->string))return "BAD_REQUEST";
+    if(!bounded_string(req,"request_id",1,64))return "BAD_REQUEST_ID";
+    if(!bounded_string(req,"type",1,32))return "BAD_TYPE";
+    const char *type=json_string(req,"type");
+    if(!strcmp(type,"HELLO"))return bounded_string(req,"name",1,24)?NULL:"BAD_NAME";
+    if(!strcmp(type,"REGISTER") || !strcmp(type,"LOGIN")){
+        if(!bounded_string(req,"username",1,24) || !bounded_string(req,"password",1,128))return "BAD_FIELDS";
+        return "NOT_IMPLEMENTED";
+    }
+    if(!strcmp(type,"CHALLENGE"))return bounded_string(req,"target",1,24)?NULL:"BAD_TARGET";
+    if(!strcmp(type,"MOVE") || !strcmp(type,"RESIGN")){
+        const cJSON *rid=cJSON_GetObjectItemCaseSensitive(req,"room_id");
+        if(!cJSON_IsNumber(rid) || rid->valuedouble<1 || rid->valuedouble>2147483647 || rid->valuedouble!=rid->valueint)return "BAD_ROOM";
+        if(!strcmp(type,"MOVE")){
+            const char *uci=json_string(req,"uci");size_t n=strlen(uci);
+            if((n!=4 && n!=5) || uci[0]<'a' || uci[0]>'h' || uci[1]<'1' || uci[1]>'8' ||
+               uci[2]<'a' || uci[2]>'h' || uci[3]<'1' || uci[3]>'8' || (n==5 && !strchr("qrbn",uci[4])))return "BAD_FIELDS";
+        }
+        return NULL;
+    }
+    if(!strcmp(type,"LIST") || !strcmp(type,"PING") || !strcmp(type,"ACCEPT") || !strcmp(type,"DECLINE"))return NULL;
+    return "UNKNOWN_COMMAND";
+}

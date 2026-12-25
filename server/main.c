@@ -12,25 +12,34 @@ static void stop_server(int signum){(void)signum;running=0;}
 void emit(int i,const cJSON *j){if(stream_queue(&clients[i].out,j))clients[i].closing=1;}
 void reply(int i,const char *type,const cJSON *req,const char *code){
     cJSON *j=message(type);const char *id=json_string(req,"request_id");
-    if(*id)cJSON_AddStringToObject(j,"request_id",id);
+    if(*id && strlen(id)<=64)cJSON_AddStringToObject(j,"request_id",id);
     if(code)cJSON_AddStringToObject(j,"code",code);
     emit(i,j);cJSON_Delete(j);
 }
 void error(int i,const cJSON *req,const char *code){reply(i,"ERROR",req,code);}
-void lobby(void){
+static int has_invite(int i);
+static cJSON *lobby_message(void){
     cJSON *j=message("LOBBY"),*list=cJSON_AddArrayToObject(j,"players");
     for(int i=0;i<MAX_CLIENTS;i++)if(clients[i].fd!=NET_INVALID && clients[i].name[0] && !clients[i].closing){
         cJSON *p=cJSON_CreateObject();cJSON_AddStringToObject(p,"name",clients[i].name);
-        cJSON_AddStringToObject(p,"status",clients[i].room<0?"ready":"playing");cJSON_AddItemToArray(list,p);
+        cJSON_AddStringToObject(p,"status",clients[i].room>=0?"playing":has_invite(i)?"online":"ready");
+        cJSON_AddBoolToObject(p,"online",1);cJSON_AddNullToObject(p,"elo");
+        cJSON_AddItemToArray(list,p);
     }
+    return j;
+}
+void lobby(void){
+    cJSON *j=lobby_message();
     for(int i=0;i<MAX_CLIENTS;i++)if(clients[i].fd!=NET_INVALID && clients[i].name[0])emit(i,j);
     cJSON_Delete(j);
 }
 static void clear_invites(int i,const char *reason){
+    int changed=0;
     for(int k=0;k<MAX_CLIENTS;k++)if(clients[k].fd!=NET_INVALID && (k==i || clients[k].invite==i) && clients[k].invite>=0){
         int other=clients[k].invite;cJSON *j=message("INVITE_CLOSED");cJSON_AddStringToObject(j,"reason",reason);
-        emit(k,j);if(clients[other].fd!=NET_INVALID)emit(other,j);cJSON_Delete(j);clients[k].invite=-1;
+        emit(k,j);if(clients[other].fd!=NET_INVALID)emit(other,j);cJSON_Delete(j);clients[k].invite=-1;changed=1;
     }
+    if(changed)lobby();
 }
 static void disconnect_client(int i){
     int r=clients[i].room;
@@ -55,7 +64,8 @@ static int has_invite(int i){
 }
 static void handle(int i,cJSON *req){
     Client *c=&clients[i];const char *type=json_string(req,"type"),*id=json_string(req,"request_id");
-    if(!*id || strlen(id)>64){error(i,req,"BAD_REQUEST_ID");return;}
+    const char *validation=protocol_validate_request(req);
+    if(validation){error(i,req,validation);return;}
     if(!strcmp(type,"HELLO")){
         if(c->name[0]){error(i,req,"ALREADY_JOINED");return;}
         const char *name=json_string(req,"name");if(!valid_name(name)){error(i,req,"BAD_NAME");return;}
@@ -64,7 +74,9 @@ static void handle(int i,cJSON *req){
     }
     if(!c->name[0]){error(i,req,"HELLO_REQUIRED");return;}
     if(!strcmp(type,"PING")){reply(i,"PONG",req,NULL);return;}
-    if(!strcmp(type,"LIST")){lobby();return;}
+    if(!strcmp(type,"LIST")){
+        cJSON *j=lobby_message();cJSON_AddStringToObject(j,"request_id",id);emit(i,j);cJSON_Delete(j);return;
+    }
     if(!strcmp(type,"CHALLENGE")){
         if(c->room>=0 || has_invite(i)){error(i,req,"BUSY");return;}
         int target=-1;const char *name=json_string(req,"target");
@@ -73,7 +85,7 @@ static void handle(int i,cJSON *req){
         if(clients[target].room>=0 || has_invite(target)){error(i,req,"TARGET_BUSY");return;}
         clients[target].invite=i;clients[target].invited=time(NULL);
         cJSON *j=message("INVITE");cJSON_AddStringToObject(j,"from",c->name);cJSON_AddNumberToObject(j,"expires_in",30);emit(target,j);cJSON_Delete(j);
-        reply(i,"CHALLENGE_SENT",req,NULL);return;
+        reply(i,"CHALLENGE_SENT",req,NULL);lobby();return;
     }
     if(!strcmp(type,"ACCEPT") || !strcmp(type,"DECLINE")){
         int other=c->invite;if(other<0 || clients[other].fd==NET_INVALID){error(i,req,"NO_INVITE");return;}

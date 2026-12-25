@@ -18,7 +18,19 @@ Mã hiện tại do trợ lý tạo làm nền chung; từng thành viên phải
 vì sao socket không được chặn vòng lặp; server xử lý người đang chơi thoát như thế nào.
 
 **Tiếp theo:** LG02/LG03/SV05 đăng ký, đăng nhập, hash mật khẩu bằng libsodium, gắn tài khoản vào socket;
-UI02/UI03 màn hình tài khoản và hoàn thiện lobby. Không dùng tên guest như một tài khoản thật.
+UI02 màn hình tài khoản; UI03 đã có lobby chọn đối thủ, trạng thái, làm mới và hiển thị Elo theo dữ liệu server.
+Không dùng tên guest như một tài khoản thật. Guest hiển thị chưa xếp hạng; Elo thực tế chờ LG08.
+
+### Bổ sung SV04/UI03
+
+- **SV04:** hợp đồng v0.2 trong `GIAO_THUC.md`, validator dùng chung trong `common/protocol.c`,
+  bảng schema/mã lỗi, LIST phản hồi riêng cùng request_id, MOVE có OK sau khi commit.
+  REGISTER/LOGIN đã chốt cấu trúc để tích hợp, hiện trả NOT_IMPLEMENTED; không coi LG02/LG03/SV05 đã hoàn thành.
+- **UI03:** danh sách snapshot có tên, ready/online-busy/playing, Elo số hoặc Unrated, số người online/sẵn sàng;
+  chọn hàng điền đối thủ, giữ lựa chọn sau cập nhật, khóa thách đấu người bận/bản thân/đã rời,
+  nút Refresh và xóa danh sách cũ khi mất kết nối.
+- Kiểm thử: `make integration` kiểm tra hợp đồng trên TCP thật; `make gui-test` kiểm tra widget
+  với Elo số/null và hai client thật chơi tới chiếu hết. Chưa có backend tài khoản/Elo hoặc demo hai máy LAN.
 
 ## Việt — 4 gói
 
