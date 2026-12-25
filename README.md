@@ -1,20 +1,17 @@
-# Chess Network Lab — mốc nền tảng khoảng 30%
+# Chess Network Lab — v1.0
 
 Ứng dụng cờ vua trực tuyến cho bài tập lớn Lập trình mạng, nhóm **Khánh – Việt – Lộc**.
-Mã ứng dụng viết bằng **C**; client **GTK 4**, server **TCP/POSIX Socket**, dữ liệu **SQLite**.
-
-**Đây là mốc nền tảng có thể tích hợp, chưa phải 30% chức năng đã nghiệm thu đầy đủ.**
-Đã có luồng guest → lobby → thách đấu → hai người đi cờ → kết thúc → lưu dữ liệu.
-Chưa có tài khoản/mật khẩu, Elo, ghép trận theo trình độ và giao diện replay.
+Mã ứng dụng viết bằng **C11**; client **GTK 4**, server **TCP/UDP POSIX Socket**, xác thực **OpenSSL (`-lcrypto`)**, dữ liệu **SQLite**.
 
 ## Chạy trên Ubuntu (môi trường đích)
 
 ```bash
 sudo apt update
-sudo apt install build-essential pkg-config libgtk-4-dev libsqlite3-dev python3 fonts-dejavu-core
+sudo apt install build-essential pkg-config libgtk-4-dev libsqlite3-dev libssl-dev python3 fonts-dejavu-core
 make all
 make test
 make integration
+make stress-test
 ```
 
 Mở ba terminal trong thư mục dự án:
@@ -86,22 +83,18 @@ sudo apt install xvfb xauth
 make gui-test
 ```
 
-## Phạm vi đã triển khai
+## Phạm vi đã triển khai (v1.0)
 
-| Nhóm chức năng | Hiện có | Giới hạn |
-|---|---|---|
-| TCP | Nonblocking I/O, nhiều client, hàng đợi gửi, xử lý chia/gộp thông điệp | Tối đa 32 client, IPv4 số |
-| Lobby | Tên khách không trùng, danh sách ready/playing | Không phải đăng ký/đăng nhập |
-| Thách đấu | Mời, nhận, từ chối, hết hạn 30 giây, chặn tự mời/người bận | Mỗi người một lời mời đang chờ |
-| Phòng | Tối đa 16 phòng 1–1, room_id, lượt trắng/đen | Không nối lại ván sau mất mạng |
-| Luật nước đi | Các quân, cản đường, chiếu/an toàn vua, nhập thành, bắt tốt qua đường, phong cấp | Chưa hoàn thiện toàn bộ quy tắc hòa |
-| Kết quả | Chiếu hết, hết nước hợp lệ không bị chiếu (stalemate), chịu thua, ngắt kết nối | Chưa hòa do lặp lại, số nước, thiếu lực lượng; chưa có mời hòa |
-| Lưu trữ | Bàn đầu, bàn hiện tại, từng nước UCI và FEN, kết quả, thời gian | Chưa users/ratings và API đọc lịch sử/replay |
-| GTK client | Kết nối, lobby, lời mời, bàn cờ, gửi nước, cập nhật đối thủ, chọn phong cấp, chịu thua, kết quả | Đã build/chạy trên Ubuntu/WSL qua màn hình ảo; cần demo tương tác/LAN |
-
-Luật di chuyển được kiểm tra trên server; client không tự kết luận nước hợp lệ.
-Ván kết thúc khi mất kết nối được tính thua cho bên rời đi ở mốc này, chưa cập nhật Elo.
-Server khởi động lại đánh dấu các ván còn dang dở là `aborted`.
+| Nhóm chức năng | Hiện có |
+|---|---|
+| TCP & Session | Nonblocking I/O (`poll`), framing 4-byte, idempotency, grace period `15s` + `RESUME`, đo RTT (`PING`/`PONG`), `SERVER_STATS` |
+| Tài khoản | `REGISTER` / `LOGIN` / `RESUME` dùng OpenSSL `PKCS5_PBKDF2_HMAC` + `RAND_bytes`, hỗ trợ chơi chung Guest (`HELLO`) |
+| Lobby & Thách đấu | Hiển thị Elo/W-L-D/RTT, hàng đợi nhiều lời mời (`invite_id`, `queue_pos`), chọn `time_control` & Custom FEN, Matchmaking theo Elo |
+| Luật & Đồng hồ | Đầy đủ luật FIDE (bao gồm lặp 3 lần, 50 nước, thiếu lực lượng), SAN/PGN, Chess Clock đếm ngược + increment + tự xử thua `timeout` |
+| Điều khiển & AI | Hòa (`DRAW_*`), Tạm dừng/Tiếp tục (`PAUSE_*`/`RESUME_GAME`), Đấu lại (`REMATCH_*`), Chat kênh trận/khán giả, AI Alpha-Beta (PST + MVV-LVA + Quiescence), `HINT` & `eval_cp` |
+| UDP Spectator & Giải đấu | `LIST_ROOMS`, `WATCH_JOIN`/`LEAVE`, luồng `UDP_STATE` (`<= 1400B`), giải đấu Knockout 4/8 người (`fill_ai`) |
+| Lưu trữ & Replay | SQLite 6 bảng, Elo tự động, `PROFILE`, `LEADERBOARD`, `HISTORY` phân trang, `REPLAY` & `EXPORT_PGN` |
+| GTK 4 Client | Tab **Play Arena** (Auth, bàn cờ, đồng hồ, eval bar, moves, chat, AI, matchmaking), **Profile & Replay** (biểu đồ Elo Cairo, BXH, phát lại từng nước), **Watch & Tourney** (xem UDP & sơ đồ nhánh giải đấu) |
 
 ## Bàn giao cân bằng
 

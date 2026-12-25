@@ -1,185 +1,281 @@
-# Giao thức v0.2 — hợp đồng SV04 và lobby UI03
+# Hợp đồng Giao thức Chess Network Lab — v1.0
 
-## Transport
+Tài liệu này là hợp đồng giao tiếp chung giữa **Server** (Khánh, Việt) và **Client GTK 4** (Lộc).
+Mọi tính năng mới khi tích hợp phải tuân thủ đúng tên `type`, kiểu trường JSON, mã lỗi và cấu trúc gói UDP dưới đây.
 
-TCP IPv4. Một frame = `uint32` độ dài **network byte order (big endian)** + đúng số byte JSON UTF-8.
-Độ dài không gồm 4 byte tiền tố; 1–16384 byte. Không gửi ký tự NUL hay xuống dòng ngoài payload.
-Mỗi JSON phải là object. Sai framing/JSON đóng kết nối; sai nghiệp vụ trả ERROR.
-Các Stream tách ranh giới thông điệp và giữ phần chưa đủ byte. Hàng đợi có giới hạn; slow client
-làm tràn hàng đợi bị ngắt để không chặn toàn bộ server.
+> **Trạng thái triển khai:** Các lệnh nhóm **v0.1** (`HELLO`, `LIST`, `CHALLENGE`, `ACCEPT`, `DECLINE`, `MOVE`, `RESIGN`, `PING` và các sự kiện tương ứng) đang chạy trên server/client. Các lệnh **v1.0** đã chốt cấu trúc để 3 thành viên triển khai song song trên từng module.
 
-Client gửi `type` dạng chuỗi 1–32 byte và `request_id` dạng chuỗi 1–64 byte trong mọi request.
-Server trả cùng ID trong phản hồi trực tiếp. ID thiếu/sai kiểu/quá dài không được echo trong ERROR.
-Object có khóa trùng bị từ chối với BAD_REQUEST; trường bổ sung được bỏ qua, không dùng để xác định danh tính.
-STATE là sự kiện broadcast nên cả hai client có thể thấy ID của người gửi MOVE, không dùng ID đó để nhận diện người chơi.
-LOBBY chủ động/INVITE/INVITE_CLOSED/GAME_OVER không có request_id.
-LIST chỉ trả LOBBY có cùng request_id cho người yêu cầu, không phát sang client khác.
-Server chưa cache request_id: **không tự động retry MOVE/RESIGN** sau timeout.
-ID chỉ dùng đối chiếu phản hồi trong một kết nối, không phải khóa chống thực thi lặp.
-Client nên sinh ID mới cho mỗi lệnh. Sự kiện có thể xen giữa các phản hồi; không giả định
-frame kế tiếp là phản hồi của request vừa gửi. Phiên bản hợp đồng này không thêm trường version bắt buộc trên wire.
+---
 
-## Bảng lệnh và phản hồi trực tiếp
+## 1. Tầng truyền tải (TCP, UDP & Đo độ trễ)
 
-Mọi lệnh hoạt động dưới đây cần HELLO thành công trước, ngoại trừ HELLO.
-Tất cả phản hồi lỗi có `type: ERROR`, `code` ổn định và request_id hợp lệ của yêu cầu.
-`detail` là mô tả tùy chọn cho người đọc; client xử lý nghiệp vụ bằng `code`.
+### 1.1. Kênh TCP chính (tin cậy, có thứ tự)
+* **Framing:** Mỗi frame = `uint32` độ dài **network byte order (big-endian)** + đúng số byte JSON UTF-8.
+* **Giới hạn:** `1 ≤ length ≤ 65536` (`FRAME_MAX = 65536`, `STREAM_CAP = 262144`). Không gửi ký tự NUL (`\0`) hay xuống dòng ngoài payload. Mỗi payload bắt buộc là **1 JSON object**.
+* **Định danh request:** Mọi request từ client đều phải có `"request_id"` (chuỗi 1–64 ký tự). Server trả lại cùng `"request_id"` trong phản hồi trực tiếp (`OK`, `ERROR`, `AUTH_OK`, `PONG`, `REPLAY_DATA`...).
+* **Chống gửi đúp (Idempotency):** Server lưu `last_request_id` gần nhất của phiên đối với lệnh `MOVE`/`RESIGN` để tránh thực thi lặp khi client reconnect và gửi lại.
 
-| Lệnh | Trường bắt buộc ngoài type/request_id | Thành công | Sự kiện liên quan |
-|---|---|---|---|
-| HELLO | name: chuỗi ASCII 1–24 byte | WELCOME | LOBBY tới mọi guest |
-| LIST | Không | LOBBY cùng ID, chỉ người yêu cầu | Không |
-| PING | Không | PONG | Không |
-| CHALLENGE | target: tên đối thủ, chuỗi 1–24 byte | CHALLENGE_SENT | INVITE tới đối thủ, LOBBY tới mọi guest |
-| ACCEPT | Không | OK | STATE tới hai bên, LOBBY tới mọi guest |
-| DECLINE | Không | OK | INVITE_CLOSED tới hai bên, LOBBY tới mọi guest |
-| MOVE | room_id: số nguyên dương ≤ 2147483647; uci: chuỗi đúng định dạng | OK sau khi lưu thành công | STATE; nếu kết thúc thêm GAME_OVER và LOBBY |
-| RESIGN | room_id như MOVE | OK sau khi lưu thành công | GAME_OVER, LOBBY |
+### 1.2. Đo độ trễ (RTT)
+```json
+// Client -> Server
+{"type":"PING","request_id":"p1","ts":1733040000123,"last_rtt_ms":14}
+// Server -> Client
+{"type":"PONG","request_id":"p1","ts":1733040000123,"server_ts":1733040000130}
+```
+Client tính `rtt_ms = now_ms - ts` và có thể gửi kèm `last_rtt_ms` ở lần `PING` kế tiếp để server cập nhật `latency_ms` trong `LOBBY` và `SERVER_STATS`.
 
-ACCEPT/DECLINE không cần tên người gửi vì mỗi người chỉ có một lời mời đến đang chờ.
-MOVE gửi ACK `OK` trước STATE. Không gửi OK nếu sai luật hoặc lưu dữ liệu thất bại.
-Thông điệp kết quả do server phát, client không được gửi GAME_OVER để tự nhận thắng.
+### 1.3. Kênh UDP cho Khách xem (Spectator)
+* **Cổng UDP:** Server mở socket UDP tại `udp_port` (mặc định `tcp_port + 1`, trả về trong `AUTH_OK` / `WATCH_OK`).
+* **Đăng ký & giữ kết nối:** Client trước tiên gửi `WATCH_JOIN` qua TCP để kiểm tra phòng hợp lệ và lấy trạng thái đầu; sau đó gửi datagram UDP `UDP_HELLO` mỗi **5 giây** tới `udp_port` để server ghi nhận địa chỉ IP:port UDP. Server xóa khán giả nếu quá **15 giây** không nhận `UDP_HELLO`.
+* **Kích thước datagram:** `≤ 1400 byte` (tránh phân mảnh IP/MTU).
 
-## Hợp đồng tài khoản để tích hợp LG02/LG03/SV05
+```json
+// Client -> Server (UDP)
+{"magic":"CHESSUDP","type":"UDP_HELLO","room_id":1,"token":"..."}
 
-SV04 chốt trước tên lệnh và cấu trúc; phần xác thực vẫn thuộc các đầu việc tài khoản.
+// Server -> Client (UDP broadcast/unicast tới khán giả phòng 1)
+{
+  "magic":"CHESSUDP",
+  "type":"UDP_STATE",
+  "room_id":1,
+  "seq":18,
+  "ply":12,
+  "board":"rnbqkbnr...",
+  "turn":"white",
+  "check":false,
+  "last_move":"g8f6",
+  "white_time_ms":174200,
+  "black_time_ms":168900,
+  "spectators_count":3,
+  "eval_cp":35,
+  "result":"",
+  "reason":""
+}
+```
+*(Client spectator bỏ qua mọi gói có `seq <= last_seq` đã nhận để chống đảo thứ tự gói UDP.)*
 
-| Lệnh | Request | Phản hồi khi triển khai tài khoản |
+---
+
+## 2. Tài khoản, Phiên & Khôi phục kết nối (`server/auth.*`)
+
+* **Chế độ Guest (v0.1, giữ cho test tự động):** `{"type":"HELLO","request_id":"1","name":"Loc"}` → `{"type":"WELCOME","request_id":"1","session_token":"<64-hex>"}`. *(Token cho phép Guest dùng `RESUME` trong thời gian grace `15 giây` khi rớt mạng.)*
+* **Đăng ký & Đăng nhập (v1.0):**
+
+```json
+{"type":"REGISTER","request_id":"r1","username":"Viet","password":"secret123"}
+{"type":"LOGIN","request_id":"r2","username":"Viet","password":"secret123"}
+{"type":"RESUME","request_id":"r3","session_token":"<64-hex>"}
+```
+
+Phản hồi thành công:
+```json
+{
+  "type":"AUTH_OK",
+  "request_id":"r2",
+  "user_id":2,
+  "username":"Viet",
+  "elo":1200,
+  "wins":0,
+  "losses":0,
+  "draws":0,
+  "session_token":"<64-hex>",
+  "udp_port":5556,
+  "active_room_id":-1
+}
+```
+*(Nếu `active_room_id > 0` sau khi `RESUME`, server gửi ngay `STATE` mới nhất của phòng đó.)*
+
+---
+
+## 3. Lobby, Danh sách phòng & Hàng đợi Thách đấu (`server/main.c`)
+
+### 3.1. Danh sách người chơi & phòng đang đấu
+```json
+// Client -> Server
+{"type":"LIST","request_id":"l1"}
+{"type":"LIST_ROOMS","request_id":"l2"}
+
+// Server -> Client (LOBBY)
+{
+  "type":"LOBBY",
+  "players":[
+    {"name":"Loc","status":"ready","elo":1240,"wins":5,"losses":2,"draws":1,"latency_ms":12},
+    {"name":"Viet","status":"playing","elo":1215,"wins":3,"losses":3,"draws":0,"latency_ms":9}
+  ]
+}
+
+// Server -> Client (ROOMS_LIST)
+{
+  "type":"ROOMS_LIST",
+  "request_id":"l2",
+  "rooms":[
+    {"room_id":1,"white":"Loc","black":"Viet","white_elo":1240,"black_elo":1215,"ply":14,"mode":"pvp","time_control":"5+0","spectators_count":2}
+  ]
+}
+```
+Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tournament`.
+
+### 3.2. Hàng đợi thách đấu (hỗ trợ nhiều lời mời & chọn đối thủ)
+```json
+// Client -> Server
+{"type":"CHALLENGE","request_id":"c1","target":"Viet","time_control":"5+0","fen":""}
+{"type":"ACCEPT","request_id":"c2","invite_id":101}      // v0.1 có thể bỏ invite_id nếu chỉ có 1 lời mời
+{"type":"DECLINE","request_id":"c3","invite_id":101}
+
+// Server -> Người gửi
+{"type":"CHALLENGE_SENT","request_id":"c1","invite_id":101,"expires_in":30}
+
+// Server -> Người nhận (có thể nhận nhiều INVITE vào hàng đợi theo thứ tự gửi)
+{"type":"INVITE","invite_id":101,"from":"Loc","from_elo":1240,"time_control":"5+0","fen":"","expires_in":30,"queue_pos":1}
+
+// Server -> Hai bên khi lời mời đóng
+{"type":"INVITE_CLOSED","invite_id":101,"reason":"declined"} // declined | expired | disconnect | accepted_other | cancelled
+```
+
+---
+
+## 4. Trận đấu, Luật cờ, Đồng hồ & Điều khiển ván (`server/match.c`, `server/chess.*`)
+
+### 4.1. Nước đi, `STATE` và `GAME_OVER`
+```json
+// Client -> Server
+{"type":"MOVE","request_id":"m1","room_id":1,"uci":"e2e4"}
+{"type":"RESIGN","request_id":"m2","room_id":1}
+```
+
+`STATE` (Server → hai kỳ thủ, và kèm `eval_cp` cho Spectator/Replay):
+| Trường | Kiểu | Ý nghĩa |
 |---|---|---|
-| REGISTER | type, request_id, username, password | REGISTERED cùng request_id; không tự đăng nhập |
-| LOGIN | type, request_id, username, password | LOGGED_IN cùng request_id, username, elo (số nguyên hoặc null) |
+| `type` | string | `"STATE"` |
+| `room_id` | int | ID ván đấu trong DB (`games.id`) |
+| `ply` | int | Số nửa nước đã đi, bắt đầu từ `0` |
+| `white` / `black` | string | Tên hai bên (`"AI-Medium"` nếu đấu máy) |
+| `board` | string | Đúng 64 ký tự (`a8..h8`, ..., `a1..h1`), `PNBRQK` / `pnbrqk` / `.` |
+| `fen` | string | FEN đầy đủ 6 trường |
+| `turn` | string | `"white"` hoặc `"black"` |
+| `check` | bool | Bên đến lượt có đang bị chiếu không |
+| `last_move` | string | UCI nước vừa đi (`""` lúc bắt đầu) |
+| `mode` | string | `"pvp"` / `"vs_ai"` / `"custom"` / `"tournament"` |
+| `time_control` | string | `"untimed"` / `"1+0"` / `"3+2"` / `"5+0"` / `"10+0"` (hoặc `"sec:<s >[+<inc>]"` khi test) |
+| `white_time_ms` / `black_time_ms` | int | Thời gian còn lại của mỗi bên (ms, `0` nếu `untimed`) |
+| `paused` | bool | Trận có đang tạm dừng không |
+| `draw_offer_from` | string | `""` / `"white"` / `"black"` |
+| `eval_cp` | int | Điểm đánh giá thế cờ cho Trắng (centipawn) |
+| `request_id` | string | ID của lệnh gây ra sự kiện |
 
-username: chuỗi 1–24 byte, sẽ dùng quy tắc `[A-Za-z0-9_]` như tên guest.
-password: chuỗi 1–128 byte. Mật khẩu chỉ nằm trong request, không echo ra phản hồi hoặc ghi log.
-LOGIN sau này gắn tài khoản vào socket hiện tại, không tin trường tên/color trong MOVE.
-Tên guest không được dùng làm bằng chứng xác thực tài khoản.
+`GAME_OVER` (Server → hai kỳ thủ, phát sau `STATE` cuối):
+```json
+{
+  "type":"GAME_OVER",
+  "room_id":1,
+  "result":"0-1",
+  "reason":"checkmate",
+  "white_elo_before":1200,
+  "white_elo_after":1184,
+  "black_elo_before":1200,
+  "black_elo_after":1216
+}
+```
+* `result`: `"1-0"`, `"0-1"`, `"1/2-1/2"`, `"aborted"`.
+* `reason`: `"checkmate"`, `"stalemate"`, `"insufficient_material"`, `"fifty_move"`, `"threefold_repetition"`, `"resign"`, `"timeout"`, `"draw_agreed"`, `"disconnect"`, `"server_shutdown"`.
 
-**Hành vi chạy được hiện tại:** REGISTER/LOGIN thiếu hoặc sai kiểu/độ dài username/password
-trả BAD_FIELDS; đúng kiểu/độ dài trả NOT_IMPLEMENTED, kể cả trước HELLO.
-Chưa tạo tài khoản, kiểm tra mật khẩu, phát REGISTERED/LOGGED_IN hay tính Elo.
-Các mã lỗi dành cho tích hợp sau: USERNAME_TAKEN, INVALID_CREDENTIALS, ALREADY_LOGGED_IN.
-Đây là mã dự kiến, chưa được server hiện tại phát. Chưa gửi mật khẩu trên Internet vì transport chưa có TLS.
+### 4.2. Điều khiển ván & Nước đi hợp lệ
+```json
+{"type":"LEGAL_MOVES","request_id":"lm1","room_id":1}
+// Phản hồi: {"type":"LEGAL_MOVES_LIST","request_id":"lm1","room_id":1,"moves":["e2e4","g1f3",...]}
 
-## Client → server
+{"type":"DRAW_OFFER","request_id":"d1","room_id":1}
+{"type":"DRAW_ACCEPT","request_id":"d2","room_id":1}
+{"type":"DRAW_DECLINE","request_id":"d3","room_id":1}
+{"type":"PAUSE_REQ","request_id":"p1","room_id":1}
+{"type":"PAUSE_RES","request_id":"p2","room_id":1,"accept":true}
+{"type":"RESUME_GAME","request_id":"p3","room_id":1}
+{"type":"REMATCH_REQ","request_id":"rm1","room_id":1}
+{"type":"REMATCH_RES","request_id":"rm2","room_id":1,"accept":true}
+```
+Server phát sự kiện thông báo tương ứng (`DRAW_OFFERED`, `DRAW_DECLINED`, `PAUSE_OFFERED`, `PAUSE_DECLINED`, `REMATCH_OFFERED`, `REMATCH_CLOSED`, hoặc `STATE`/`GAME_OVER` mới).
+
+---
+
+## 5. AI, Thế cờ FEN/PGN, Gợi ý (Hint) & Chat
 
 ```json
-{"type":"HELLO","request_id":"1","name":"Loc"}
-{"type":"LIST","request_id":"2"}
-{"type":"CHALLENGE","request_id":"3","target":"Viet"}
-{"type":"ACCEPT","request_id":"4"}
-{"type":"DECLINE","request_id":"5"}
-{"type":"MOVE","request_id":"6","room_id":1,"uci":"e2e4"}
-{"type":"MOVE","request_id":"7","room_id":1,"uci":"e7e8q"}
-{"type":"RESIGN","request_id":"8","room_id":1}
-{"type":"PING","request_id":"9"}
+// Bắt đầu ván với máy hoặc thế cờ tùy biến (FEN)
+{"type":"AI_START","request_id":"a1","difficulty":"easy|medium|hard","color":"white|black|random","time_control":"untimed","fen":""}
+
+// Xin gợi ý nước đi (chế độ vs_ai / luyện tập)
+{"type":"HINT","request_id":"h1","room_id":1}
+// Phản hồi
+{"type":"HINT_RESULT","request_id":"h1","room_id":1,"best_uci":"g1f3","eval_cp":35}
+
+// Xuất biên bản PGN
+{"type":"EXPORT_PGN","request_id":"pg1","game_id":1}
+// Phản hồi
+{"type":"PGN_DATA","request_id":"pg1","game_id":1,"pgn":"[Event \"...\"]\n..."}
+
+// Chat tách kênh (kỳ thủ vs khán giả)
+{"type":"CHAT","request_id":"ch1","room_id":1,"channel":"match|spectator","text":"Good luck!"}
+// Broadcast
+{"type":"CHAT_MSG","room_id":1,"channel":"match|spectator","from":"Loc","text":"Good luck!","ts":1733040120}
 ```
 
-- HELLO bắt buộc trước các lệnh khác; quá 15 giây chưa HELLO thì đóng kết nối.
-- Tên guest: 1–24 ký tự ASCII `[A-Za-z0-9_]`, phân biệt hoa thường, không trùng người đang kết nối.
-- CHALLENGE: đối thủ phải ready, khác bản thân, cả hai không có lời mời đang chờ. Hết hạn sau 30 giây.
-- ACCEPT/DECLINE áp dụng cho lời mời duy nhất của người nhận. Người gửi cầm trắng, người nhận cầm đen.
-- `room_id` là ID ván trong database, không phải chỉ số mảng phòng; phải khớp ván của socket hiện tại.
-- UCI dùng chữ thường, ví dụ `g1f3`, `e1g1`, `e7e8q`; phong cấp bắt buộc thêm `q/r/b/n`.
-- Người chơi được xác định từ socket, không tin tên/color mà client tự truyền.
+---
 
-## Server → client
+## 6. Ghép trận, Hồ sơ, BXH, Khách xem, Giải đấu & Giám sát
 
 ```json
-{"type":"WELCOME","request_id":"1"}
-{"type":"LOBBY","players":[{"name":"Loc","status":"ready","online":true,"elo":null},{"name":"Viet","status":"playing","online":true,"elo":null}]}
-{"type":"CHALLENGE_SENT","request_id":"3"}
-{"type":"INVITE","from":"Loc","expires_in":30}
-{"type":"INVITE_CLOSED","reason":"declined"}
-{"type":"OK","request_id":"4"}
-{"type":"PONG","request_id":"9"}
-{"type":"OK","request_id":"6"}
-{"type":"ERROR","request_id":"6","code":"ILLEGAL_MOVE","detail":"Move leaves king in check"}
+// Ghép trận theo Elo
+{"type":"MATCHMAKE_JOIN","request_id":"mm1","time_control":"5+0"}
+{"type":"MATCHMAKE_CANCEL","request_id":"mm2"}
+// Server -> Client
+{"type":"MATCHMAKE_STATUS","request_id":"mm1","status":"queued|cancelled","time_control":"5+0"}
+// Khi tìm được đối thủ phù hợp Elo, server tạo phòng và phát STATE + LOBBY tới hai bên.
+
+// Hồ sơ, BXH, Lịch sử, Replay
+{"type":"PROFILE","request_id":"pr1","username":"Viet"}
+// Phản hồi: {"type":"PROFILE_DATA","request_id":"pr1","user_id":2,"username":"Viet","elo":1216,"wins":1,"losses":0,"draws":0,"elo_history":[...]}
+{"type":"LEADERBOARD","request_id":"lb1","limit":20}
+// Phản hồi: {"type":"LEADERBOARD_DATA","request_id":"lb1","players":[{"rank":1,"user_id":2,"username":"Viet","elo":1216,"wins":1,"losses":0,"draws":0}]}
+{"type":"HISTORY","request_id":"hs1","username":"Viet","page":1,"limit":20}
+// Phản hồi: {"type":"HISTORY_DATA","request_id":"hs1","username":"Viet","page":1,"limit":20,"games":[...]}
+{"type":"REPLAY","request_id":"rp1","game_id":1}
+// Phản hồi: {"type":"REPLAY_DATA","request_id":"rp1","game_id":1,"white":"Loc","black":"Viet","mode":"pvp","time_control":"untimed","initial_fen":"...","current_fen":"...","result":"0-1","reason":"checkmate","moves":[...]}
+
+// Khách xem (điều khiển TCP + luồng UDP)
+{"type":"WATCH_JOIN","request_id":"w1","room_id":1}
+{"type":"WATCH_LEAVE","request_id":"w2","room_id":1}
+// Phản hồi: WATCH_OK kèm udp_port và state ban đầu
+
+// Giải đấu mini (Knockout 4/8 người)
+{"type":"TOURNAMENT_LIST","request_id":"t1"}
+{"type":"TOURNAMENT_CREATE","request_id":"t2","name":"Mini Cup","max_players":4,"time_control":"3+2","fill_ai":true}
+{"type":"TOURNAMENT_JOIN","request_id":"t3","tournament_id":1}
+{"type":"TOURNAMENT_LEAVE","request_id":"t4","tournament_id":1}
+{"type":"TOURNAMENT_START","request_id":"t5","tournament_id":1}
+// Broadcast: TOURNAMENT_STATE (tournament_id, status, round, matches[], winner)
+
+// Giám sát tải server
+{"type":"SERVER_STATS","request_id":"st1"}
+// Phản hồi: STATS_DATA (connections, active_rooms, spectators, avg_rtt_ms, uptime_sec)
 ```
 
-LOBBY là **snapshot đầy đủ**: thay thế danh sách cũ, không nối thêm. Mỗi phần tử có:
+---
 
-| Trường | Kiểu / ý nghĩa |
-|---|---|
-| name | Tên duy nhất của người đang kết nối |
-| online | true; người đã ngắt kết nối bị loại khỏi snapshot |
-| status | ready = có thể mời; playing = đang chơi; online = đang chờ lời mời/phản hồi và tạm bận |
-| elo | Số nguyên không âm khi có xếp hạng; null = chưa xếp hạng |
+## 7. Quy tắc Xử lý Lỗi & Ngoại lệ
 
-Guest hiện tại luôn có `elo: null`. GUI hiển thị `Elo: Unrated`, không thay null bằng 0 hay điểm giả.
-GUI đã hỗ trợ hiển thị số Elo từ server để tích hợp với LG08 sau này, bao gồm giá trị 0.
-Server phát lại snapshot khi vào/rời lobby, gửi/đóng/hết hạn lời mời, bắt đầu/kết thúc trận.
-Client giữ tên đối thủ đang chọn khi danh sách cập nhật; chỉ cho thách đấu nếu cả mình và đối thủ
-ready, khác bản thân, kết nối còn hoạt động và không trong trận. Server vẫn kiểm tra lại để xử lý tranh chấp thời điểm.
+### 7.1. Khi nào Server ĐÓNG KẾT NỐI ngay
+1. Frame header có độ dài `0` hoặc `> FRAME_MAX` (`65536`).
+2. Payload không phải JSON object hợp lệ hoặc chứa byte NUL thừa (`end != body + n`).
+3. Slow client làm tràn bộ đệm gửi (`STREAM_CAP`) hoặc client spam làm tràn bộ đệm nhận.
+4. Quá `15 giây` sau khi `accept()` mà chưa gửi `HELLO` / `REGISTER` / `LOGIN` / `RESUME`.
 
-STATE có các trường:
-
-| Trường | Ý nghĩa |
-|---|---|
-| type | `STATE` |
-| room_id | ID ván SQLite |
-| ply | Số nửa nước đã đi, bắt đầu 0 |
-| white / black | Tên hai người |
-| board | Đúng 64 ký tự, từ a8 đến h8, rồi a7… đến h1 |
-| fen | FEN đầy đủ gồm lượt, nhập thành, en passant, halfmove, fullmove |
-| turn | `white` hoặc `black` |
-| check | Bên đến lượt có đang bị chiếu không |
-| last_move | UCI của nước vừa đi, rỗng lúc bắt đầu |
-| request_id | ID của MOVE/ACCEPT gây ra sự kiện |
-
-`PNBRQK` là quân trắng, `pnbrqk` là quân đen, `.` là ô trống.
-Khởi tạo bàn:
-
-```text
-rnbqkbnr
-pppppppp
-........
-........
-........
-........
-PPPPPPPP
-RNBQKBNR
-```
-
-Server lưu thành công trước khi phát STATE. Không đổi bàn khi nhận ERROR.
-Khi có nước kết thúc: STATE cuối → GAME_OVER → LOBBY. Client giữ bàn cuối nhưng khóa thao tác.
-
+### 7.2. Khi nào Server TRẢ `ERROR` và GIỮ KẾT NỐI
+Format chung:
 ```json
-{"type":"GAME_OVER","room_id":1,"result":"0-1","reason":"checkmate"}
+{"type":"ERROR","request_id":"...","code":"ILLEGAL_MOVE","detail":"Move leaves king in check"}
 ```
-
-`result`: `1-0`, `0-1`, `1/2-1/2`. `reason`: `checkmate`, `stalemate`, `resign`, `disconnect`.
-Khi server dừng/khởi động lại, ván dang dở được lưu `aborted`; chưa có cơ chế resume/thông báo phục hồi.
-
-## Mã lỗi đang hoạt động
-
-| Code | Ý nghĩa |
-|---|---|
-| BAD_REQUEST | Object không hợp lệ hoặc khóa trùng |
-| BAD_REQUEST_ID | Thiếu/sai kiểu/rỗng/quá 64 byte |
-| BAD_TYPE | type thiếu/sai kiểu/rỗng/quá 32 byte |
-| BAD_FIELDS | Sai trường của lệnh tài khoản hoặc sai định dạng UCI |
-| UNKNOWN_COMMAND | Không có lệnh này trong bộ lệnh |
-| NOT_IMPLEMENTED | REGISTER/LOGIN đã được dành tên nhưng chưa có backend tài khoản |
-| ALREADY_JOINED | Socket đã HELLO thành công |
-| BAD_NAME / NAME_TAKEN | Tên guest không hợp lệ / đang được dùng |
-| HELLO_REQUIRED | Lệnh hoạt động yêu cầu tham gia trước |
-| BUSY / TARGET_BUSY | Bản thân / đối thủ đang chơi hoặc có lời mời |
-| BAD_TARGET | target sai kiểu/độ dài, không tồn tại hoặc là bản thân |
-| NO_INVITE | Không có lời mời còn hiệu lực |
-| SERVER_FULL | Không còn phòng trống |
-| STORAGE_ERROR | Không lưu được dữ liệu; không áp dụng nước đi mới |
-| NOT_IN_GAME | Người gửi không ở trong ván |
-| BAD_ROOM | ID phòng sai kiểu, không phải số nguyên dương hợp lệ hoặc không khớp ván |
-| NOT_YOUR_TURN | Chưa tới lượt người gửi |
-| ILLEGAL_MOVE | UCI đúng cú pháp nhưng nước đi vi phạm luật; có thể kèm detail |
-
-Thứ tự kiểm tra: object/khóa trùng → request_id → type → schema/tên lệnh →
-HELLO/phiên → điều kiện nghiệp vụ → lưu dữ liệu → phản hồi/sự kiện.
-ERROR nghiệp vụ không đóng kết nối. Frame/JSON sai đóng kết nối và không bảo đảm có ERROR.
-Client phải hiển thị lỗi và cho người dùng tiếp tục thao tác phù hợp.
-
-## Chưa có backend trong v0.2
-
-REGISTER/LOGIN (chỉ có hợp đồng và lỗi NOT_IMPLEMENTED), tính Elo, MATCHMAKE,
-PAUSE/RESUME, DRAW_OFFER/ACCEPT, REMATCH, HISTORY, REPLAY.
-Các lệnh chưa được dành tên trả UNKNOWN_COMMAND. Không hiển thị chúng như tính năng đã hoạt động.
+Bảng mã lỗi chuẩn:
+* **Khung & Phiên:** `BAD_REQUEST_ID`, `ALREADY_JOINED`, `BAD_NAME`, `BAD_PASSWORD`, `NAME_TAKEN`, `AUTH_FAILED`, `SESSION_EXPIRED`, `HELLO_REQUIRED`, `UNKNOWN_COMMAND`, `NOT_IMPLEMENTED`, `RATE_LIMITED`.
+* **Lobby & Thách đấu:** `BUSY`, `BAD_TARGET`, `TARGET_BUSY`, `NO_INVITE`, `INVITE_EXPIRED`, `BAD_TIME_CONTROL`, `BAD_OPTION`, `SERVER_FULL`, `STORAGE_ERROR`.
+* **Trận đấu & Luật:** `NOT_IN_GAME`, `BAD_ROOM`, `NOT_YOUR_TURN`, `GAME_PAUSED`, `ILLEGAL_MOVE`, `INVALID_FEN`, `DRAW_PENDING`, `HINT_NOT_ALLOWED`.
+* **Giải đấu & Khán giả:** `TOURNAMENT_FULL`, `TOURNAMENT_STARTED`, `BAD_TOURNAMENT`.
