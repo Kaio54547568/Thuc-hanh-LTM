@@ -114,11 +114,9 @@ typedef enum {
     T_HDR_ONLINE,
     T_PH_TARGET,
     T_LBL_CLOCK,
-    T_TC_UNTIMED,
-    T_TC_1_0,
-    T_TC_3_2,
-    T_TC_5_0,
     T_TC_10_0,
+    T_TC_20_0,
+    T_TC_30_0,
     T_PH_FEN,
     T_BTN_CHALLENGE,
     T_BTN_FIND_MATCH,
@@ -249,5 +247,14 @@ const char *i18n_error_detail(const char *code, const char *detail);
  * @param items Mang chuoi ket thuc bang NULL.
  */
 void i18n_dropdown_set_strings(GtkWidget *dropdown, const char *const *items);
+
+/** @brief Tao danh sach thoi gian moi ben, mac dinh 10 phut. */
+GtkWidget *i18n_time_control_dropdown(void);
+
+/** @brief Cap nhat nhan thoi gian sau khi doi ngon ngu. */
+void i18n_time_control_apply_lang(GtkWidget *dropdown);
+
+/** @brief Lay gia tri time_control de gui server tu lua chon hien tai. */
+const char *i18n_time_control_selected(GtkWidget *dropdown);
 
 #endif

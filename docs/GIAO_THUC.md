@@ -156,7 +156,7 @@ Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tour
 | `check` | bool | Bên đến lượt có đang bị chiếu không |
 | `last_move` | string | UCI nước vừa đi (`""` lúc bắt đầu) |
 | `mode` | string | `"pvp"` / `"vs_ai"` / `"custom"` / `"tournament"` |
-| `time_control` | string | `"untimed"` / `"1+0"` / `"3+2"` / `"5+0"` / `"10+0"` (hoặc `"sec:<s >[+<inc>]"` khi test) |
+| `time_control` | string | Client cho chọn `"10+0"`, `"20+0"` hoặc `"30+0"` (số phút mỗi bên, không cộng giờ mỗi nước). Server cũng nhận `"untimed"`, `"<phút>[+<giây>]"` và `"sec:<giây>[+<inc>]"` khi test. |
 | `white_time_ms` / `black_time_ms` | int | Thời gian còn lại của mỗi bên (ms, `0` nếu `untimed`) |
 | `paused` | bool | Trận có đang tạm dừng không |
 | `draw_offer_from` | string | `""` / `"white"` / `"black"` |

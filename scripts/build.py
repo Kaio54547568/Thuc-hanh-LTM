@@ -15,7 +15,7 @@ if not CC:
     sys.exit('GCC not found. Install build-essential (Ubuntu) or an MSYS2 UCRT64 toolchain (Windows).')
 os.environ['PATH'] = str(Path(CC).parent) + os.pathsep + os.environ.get('PATH', '')
 PKG = shutil.which('pkg-config')
-FLAGS = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Wpedantic', '-Icommon', '-Iserver', '-Ivendor']
+FLAGS = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Wpedantic', '-D_POSIX_C_SOURCE=200809L', '-Icommon', '-Iserver', '-Ivendor']
 COMMON = ['common/net.c', 'common/protocol.c', 'vendor/cJSON.c']
 NET = ['-lws2_32', '-lm'] if os.name == 'nt' else ['-lm']
 
@@ -47,9 +47,11 @@ def compile_target(name, sources, packages, extra_libs=()):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('target', choices=['core', 'gui', 'all', 'test', 'integration'], nargs='?', default='core')
+    parser.add_argument('target', choices=['core', 'gui', 'all', 'test', 'integration', 'python-ui'], nargs='?', default='core')
     args = parser.parse_args()
     Path('build').mkdir(exist_ok=True)
+    if args.target in ('python-ui', 'all'):
+        compile_target('chess-bridge', ['client/bridge.c'], ['glib-2.0'])
     if args.target in ('core', 'all', 'test', 'integration'):
         compile_target('chess-server', [
             'server/main.c', 'server/match.c', 'server/chess.c', 'server/storage.c', 'server/log.c',

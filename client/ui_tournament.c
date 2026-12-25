@@ -84,14 +84,12 @@ static void on_t_create(GtkButton *btn, gpointer data) {
     (void)data;
     const char *name = gtk_editable_get_text(GTK_EDITABLE(ut.t_name));
     if (!name || !*name) name = "Mini Cup";
-    const char *tcs[] = {"untimed", "1+0", "3+2", "5+0", "10+0"};
     guint si = gtk_drop_down_get_selected(GTK_DROP_DOWN(ut.t_size));
-    guint ti = gtk_drop_down_get_selected(GTK_DROP_DOWN(ut.t_tc));
 
     cJSON *req = client_command("TOURNAMENT_CREATE");
     cJSON_AddStringToObject(req, "name", name);
     cJSON_AddNumberToObject(req, "max_players", (si == 1) ? 8 : 4);
-    cJSON_AddStringToObject(req, "time_control", tcs[ti < 5 ? ti : 0]);
+    cJSON_AddStringToObject(req, "time_control", i18n_time_control_selected(ut.t_tc));
     cJSON_AddBoolToObject(req, "fill_ai",
                           gtk_check_button_get_active(GTK_CHECK_BUTTON(ut.t_fill_ai)));
     client_send_command(req);
@@ -254,9 +252,8 @@ GtkWidget *ui_build_tournament_panel(void) {
     ut.t_name = ui_entry("Mini Cup", 110);
     gtk_widget_set_hexpand(ut.t_name, TRUE);
     const char *sizes[] = {tr(T_T_SIZE_4), tr(T_T_SIZE_8), NULL};
-    const char *tcs[] = {tr(T_TC_UNTIMED), "1+0", "3+2", "5+0", "10+0", NULL};
     ut.t_size = gtk_drop_down_new_from_strings(sizes);
-    ut.t_tc = gtk_drop_down_new_from_strings(tcs);
+    ut.t_tc = i18n_time_control_dropdown();
     ut.t_fill_ai = gtk_check_button_new_with_label(tr(T_BTN_FILL_AI));
     gtk_check_button_set_active(GTK_CHECK_BUTTON(ut.t_fill_ai), TRUE);
     ut.t_create_btn = gtk_button_new_with_label(tr(T_BTN_CREATE));
@@ -394,9 +391,8 @@ void ui_tournament_apply_lang(void) {
 
     if (ut.lbl_tourney) gtk_label_set_text(GTK_LABEL(ut.lbl_tourney), tr(T_HDR_TOURNEY));
     const char *sizes[] = {tr(T_T_SIZE_4), tr(T_T_SIZE_8), NULL};
-    const char *tcs[] = {tr(T_TC_UNTIMED), "1+0", "3+2", "5+0", "10+0", NULL};
     i18n_dropdown_set_strings(ut.t_size, sizes);
-    i18n_dropdown_set_strings(ut.t_tc, tcs);
+    i18n_time_control_apply_lang(ut.t_tc);
     if (ut.t_fill_ai) gtk_check_button_set_label(GTK_CHECK_BUTTON(ut.t_fill_ai), tr(T_BTN_FILL_AI));
     if (ut.t_create_btn) gtk_button_set_label(GTK_BUTTON(ut.t_create_btn), tr(T_BTN_CREATE));
     if (ut.t_refresh_btn) gtk_button_set_label(GTK_BUTTON(ut.t_refresh_btn), tr(T_BTN_LIST));
