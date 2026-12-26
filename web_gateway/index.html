@@ -1,0 +1,1101 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Cờ Vua Mạng · Chess Network Lab</title>
+  <style>
+    @font-face { font-family: 'Bricolage Grotesque'; src: url('/fonts/BricolageGrotesque-700.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: 'Bricolage Grotesque'; src: url('/fonts/BricolageGrotesque-800.ttf') format('truetype'); font-weight: 800; font-display: swap; }
+    @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-Regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+    @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-Medium.ttf') format('truetype'); font-weight: 500; font-display: swap; }
+    @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-SemiBold.ttf') format('truetype'); font-weight: 600; font-display: swap; }
+    @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+
+    :root {
+      --bg: #fff8f1;
+      --surface-lowest: #ffffff;
+      --surface-low: #fcf2e5;
+      --surface-container: #f6eddf;
+      --surface-high: #f0e7d9;
+      --ink: #0b3c5d;
+      --on-surface: #1f1b13;
+      --muted: #4f4635;
+      --outline: #d2c5af;
+      --primary: #d41511;
+      --primary-hover: #b8110e;
+      --on-primary: #ffffff;
+      --primary-container: #ffdad5;
+      --on-primary-container: #410000;
+      --secondary: #0f79ad;
+      --secondary-container: #c9e6ff;
+      --on-secondary-container: #001e2f;
+      --elo-bg: #fff0cc; --elo-fg: #6b4500; --elo-bd: #e6c373;
+      --good-bg: #dcf5e7; --good-fg: #0b5a34; --good-bd: #96d4b3;
+      --mid-bg: #fef0d1; --mid-fg: #7a4c00; --mid-bd: #e5be70;
+      --bad-bg: #ffdad6; --bad-fg: #8c1414; --bad-bd: #e89f97;
+      --shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+      --sq-light: #EEEED2; --sq-dark: #769656;
+    }
+    [data-theme="dark"] {
+      --bg: #16130b;
+      --surface-lowest: #110e07;
+      --surface-low: #1f1b13;
+      --surface-container: #231f17;
+      --surface-high: #2e2a21;
+      --ink: #f5ede0;
+      --on-surface: #eae1d4;
+      --muted: #d2c5af;
+      --outline: #4f4635;
+      --primary: #d9382e;
+      --primary-hover: #eb493f;
+      --on-primary: #ffffff;
+      --primary-container: #5e1a16;
+      --on-primary-container: #ffdad5;
+      --secondary: #8bceff;
+      --secondary-container: #004b6f;
+      --on-secondary-container: #c9e6ff;
+      --elo-bg: #3c2c10; --elo-fg: #f7d07a; --elo-bd: #694d1c;
+      --good-bg: #153826; --good-fg: #8ce6b3; --good-bd: #265c40;
+      --mid-bg: #3f2e0f; --mid-fg: #ffd27d; --mid-bd: #6b4f1b;
+      --bad-bg: #4d1a19; --bad-fg: #ffb4ab; --bad-bd: #7a2c29;
+      --shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      --sq-light: #FBF1E3; --sq-dark: #B5835A;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      color: var(--on-surface);
+      background:
+        radial-gradient(circle at 12% 14%, rgba(212, 21, 17, 0.08), transparent 46%),
+        radial-gradient(circle at 88% 82%, rgba(15, 121, 173, 0.09), transparent 46%),
+        var(--bg);
+    }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 18px 16px 32px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 18px;
+    }
+    .brand { display: flex; flex-direction: column; gap: 2px; }
+    .eyebrow {
+      font-size: 11px; font-weight: 700; letter-spacing: 1px;
+      color: var(--secondary); text-transform: uppercase;
+    }
+    h1, h2, h3 {
+      margin: 0; font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', sans-serif;
+      color: var(--ink);
+    }
+    h1 { font-size: clamp(24px, 4vw, 34px); font-weight: 800; letter-spacing: -0.5px; }
+    h2 { font-size: 21px; font-weight: 700; }
+    .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .card {
+      background: var(--surface-low); border: 1px solid var(--outline);
+      border-radius: 20px; padding: 20px;
+    }
+    .float-card {
+      background: var(--surface-lowest); border: 1px solid var(--outline);
+      border-radius: 24px; padding: 24px; box-shadow: var(--shadow);
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--outline); background: var(--surface-container);
+    }
+    .pill.elo { background: var(--elo-bg); color: var(--elo-fg); border-color: var(--elo-bd); }
+    .pill.good { background: var(--good-bg); color: var(--good-fg); border-color: var(--good-bd); }
+    .pill.mid { background: var(--mid-bg); color: var(--mid-fg); border-color: var(--mid-bd); }
+    .pill.bad { background: var(--bad-bg); color: var(--bad-fg); border-color: var(--bad-bd); }
+    .pill.udp { background: var(--secondary-container); color: var(--on-secondary-container); border-color: var(--secondary); font-weight: 700; }
+
+    button, input, select {
+      font: inherit; color: var(--on-surface);
+    }
+    button {
+      cursor: pointer; border-radius: 999px; padding: 10px 16px; font-weight: 600;
+      border: 1px solid var(--outline); background: var(--surface-container);
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { background: var(--surface-high); border-color: var(--secondary); }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 700; }
+    button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    button.tonal { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+    button.danger { background: var(--bad-bg); color: var(--bad-fg); border-color: var(--bad-bd); }
+    button.tab-active { background: var(--secondary-container); color: var(--on-secondary-container); border-color: var(--secondary); font-weight: 700; }
+
+    input, select {
+      width: 100%; background: var(--surface-lowest); border: 1.5px solid var(--outline);
+      border-radius: 14px; padding: 10px 14px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--secondary); }
+    label.fld { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
+
+    .hidden { display: none !important; }
+    .auth-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 28px; align-items: center; }
+    .lobby-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
+    .match-grid { display: grid; grid-template-columns: minmax(280px, 640px) 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 860px) {
+      .auth-grid, .lobby-grid, .match-grid { grid-template-columns: 1fr; }
+    }
+
+    .list {
+      display: flex; flex-direction: column; gap: 6px;
+      max-height: 310px; overflow-y: auto; padding-right: 2px;
+    }
+    .list-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 10px 12px; border-radius: 14px; background: var(--surface-lowest);
+      border: 1px solid var(--outline); cursor: pointer;
+    }
+    .list-item:hover { border-color: var(--secondary); }
+    .list-item.selected { background: var(--secondary-container); color: var(--on-secondary-container); border-color: var(--secondary); font-weight: 600; }
+
+    .board-stage { display: flex; gap: 10px; align-items: stretch; }
+    .eval-bar {
+      width: 24px; border-radius: 10px; overflow: hidden; background: #2e2a21;
+      border: 1px solid var(--outline); position: relative; flex-shrink: 0;
+    }
+    .eval-white {
+      position: absolute; left: 0; right: 0; bottom: 0; background: #fff8f1;
+      transition: height 0.25s ease;
+    }
+    .eval-txt {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 9px; font-weight: 700; writing-mode: vertical-rl; text-orientation: mixed;
+      color: #817663; pointer-events: none;
+    }
+    .board {
+      width: 100%; aspect-ratio: 1 / 1; display: grid;
+      grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
+      border-radius: 16px; overflow: hidden; border: 2px solid var(--outline);
+      user-select: none; touch-action: manipulation;
+    }
+    .sq {
+      position: relative; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; padding: 3%;
+    }
+    .sq.light { background: var(--sq-light); }
+    .sq.dark { background: var(--sq-dark); }
+    .sq.last { box-shadow: inset 0 0 0 999px rgba(246, 212, 68, 0.42); }
+    .sq.sel { box-shadow: inset 0 0 0 999px rgba(15, 121, 173, 0.36); }
+    .sq.hint { box-shadow: inset 0 0 0 4px #0f79ad; }
+    .sq.check { background: radial-gradient(circle, #ff4b45 0%, #d41511 65%, #8c0c0a 100%) !important; }
+    .sq svg { width: 92%; height: 92%; pointer-events: none; display: block; }
+    .dot {
+      width: 30%; height: 30%; border-radius: 50%;
+      background: rgba(11, 60, 93, 0.42); pointer-events: none;
+    }
+    .ring {
+      position: absolute; inset: 6%; border-radius: 50%;
+      border: 4px solid rgba(212, 21, 17, 0.65); pointer-events: none;
+    }
+    .coord {
+      position: absolute; font-size: 10px; font-weight: 700; opacity: 0.72; pointer-events: none;
+    }
+    .coord.rank { top: 2px; left: 4px; }
+    .coord.file { bottom: 2px; right: 4px; }
+
+    .strip {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin: 8px 0;
+    }
+    .avatar {
+      width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+      background: var(--ink); color: var(--surface-lowest); font-weight: 800;
+      font-family: 'Bricolage Grotesque', sans-serif;
+    }
+    .clock {
+      padding: 7px 14px; border-radius: 14px; font-family: 'Bricolage Grotesque', monospace;
+      font-size: 17px; font-weight: 800; background: var(--surface-high); border: 1px solid var(--outline);
+      min-width: 84px; text-align: center;
+    }
+    .clock.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    .log-box {
+      background: var(--surface-lowest); border: 1px solid var(--outline); border-radius: 14px;
+      padding: 10px; height: 135px; overflow-y: auto; font-size: 13px; white-space: pre-wrap;
+    }
+    .toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: var(--ink); color: var(--surface-lowest); padding: 10px 18px;
+      border-radius: 999px; font-weight: 600; font-size: 13px; z-index: 90;
+      box-shadow: var(--shadow); max-width: 92vw; text-align: center;
+    }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
+      display: grid; place-items: center; z-index: 100; padding: 16px;
+    }
+    .modal {
+      background: var(--surface-lowest); border: 1px solid var(--outline);
+      border-radius: 24px; padding: 22px; max-width: 440px; width: 100%; box-shadow: var(--shadow);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <span class="eyebrow">Chess Network Lab · C11 TCP/UDP Gateway</span>
+        <h1>Cờ Vua Mạng</h1>
+      </div>
+      <div class="row">
+        <span id="topIdentity" class="pill elo hidden"></span>
+        <span id="topRtt" class="pill good">Offline</span>
+        <button id="btnTheme" type="button">Sáng / Tối</button>
+        <button id="btnStats" type="button" class="hidden">Thống kê server</button>
+        <button id="btnSignOut" type="button" class="danger hidden">Ngắt kết nối</button>
+      </div>
+    </div>
+
+    <!-- AUTH VIEW -->
+    <section id="viewAuth" class="auth-grid">
+      <div class="card">
+        <span class="eyebrow">KẾT NỐI TRỰC TIẾP SERVER C</span>
+        <h2 style="margin-top:6px;">Thách đấu cả lớp ngay trên trình duyệt</h2>
+        <p class="sub">Mỗi phiên Web kết nối qua Protocol Gateway thành 1 kết nối <b>raw TCP :5555</b> (4-byte framing) và <b>raw UDP :5556</b> thật tới <code>chess-server</code> C — chơi chéo trực tiếp với app Desktop PySide6 / GTK 4.</p>
+        <div class="row" style="margin:14px 0 18px;">
+          <span class="pill" style="background:var(--primary-container);color:var(--on-primary-container);border:0;">TCP 4B Framing</span>
+          <span class="pill udp">UDP Live :5556</span>
+          <span class="pill elo">AI pthread · PBKDF2</span>
+        </div>
+        <div id="previewBoard" class="board" style="max-width:360px;margin:0 auto;pointer-events:none;"></div>
+      </div>
+
+      <div class="float-card">
+        <span class="eyebrow">ĐĂNG NHẬP</span>
+        <h2 style="margin-top:4px;">Tham gia sàn đấu</h2>
+        <p class="sub">Dùng tên ASCII 1–24 ký tự (không dấu, không khoảng trắng).</p>
+        <label class="fld">Tên người chơi</label>
+        <input id="authName" maxlength="24" placeholder="vd: Minh_2023" />
+        <label class="fld">Mật khẩu (bỏ trống nếu Vào Khách)</label>
+        <input id="authPass" type="password" maxlength="128" placeholder="Password" />
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:16px;">
+          <button id="btnLogin" class="primary" type="button">Đăng nhập</button>
+          <div class="row">
+            <button id="btnRegister" class="tonal" type="button" style="flex:1;">Tạo tài khoản</button>
+            <button id="btnGuest" type="button" style="flex:1;">Vào Khách nhanh</button>
+          </div>
+          <button id="btnResume" class="tonal hidden" type="button">Khôi phục phiên gần nhất (15s)</button>
+        </div>
+        <p id="authErr" class="sub" style="color:var(--bad-fg);font-weight:600;margin-top:10px;"></p>
+      </div>
+    </section>
+
+    <!-- LOBBY VIEW -->
+    <section id="viewLobby" class="hidden">
+      <div class="row" style="margin-bottom:14px;">
+        <button class="tab-active" data-tab="arena">Sàn đấu</button>
+        <button data-tab="ai">Đấu AI</button>
+        <button data-tab="live">Xem Live (UDP) &amp; Giải đấu</button>
+        <button data-tab="profile">Hồ sơ &amp; BXH</button>
+      </div>
+
+      <div id="tabArena" class="lobby-grid">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <span class="eyebrow">NGƯỜI CHƠI TRỰC TUYẾN</span>
+            <button id="btnRefreshPlayers" type="button" style="padding:6px 12px;font-size:12px;">Làm mới</button>
+          </div>
+          <div id="playersList" class="list"></div>
+        </div>
+
+        <div class="float-card">
+          <span class="eyebrow">THÁCH ĐẤU 1–1</span>
+          <h2 style="margin-top:4px;">Tạo ván mới</h2>
+          <label class="fld">Đối thủ (chạm tên bên trái hoặc gõ)</label>
+          <input id="chalTarget" placeholder="Username" />
+          <label class="fld">Thời gian mỗi bên</label>
+          <select id="chalTc">
+            <option value="10+0">10 phút</option>
+            <option value="20+0">20 phút</option>
+            <option value="30+0">30 phút</option>
+            <option value="3+2">3 phút + 2s</option>
+            <option value="1+0">1 phút</option>
+            <option value="untimed">Không giới hạn</option>
+          </select>
+          <label class="fld">Thế cờ mẫu / FEN (tùy chọn)</label>
+          <select id="chalPreset">
+            <option value="">Bàn cờ chuẩn</option>
+            <option value="7k/P7/8/8/8/8/7p/7K w - - 0 1">Phong cấp tốt (a7-a8)</option>
+            <option value="r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4">Chiếu hết 1 nước (Qxf7#)</option>
+            <option value="rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3">Bắt tốt qua đường (e5xf6)</option>
+          </select>
+          <input id="chalFen" placeholder="FEN (optional)" style="margin-top:6px;" />
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
+            <button id="btnChallenge" class="primary" type="button">Thách đấu</button>
+            <div class="row">
+              <button id="btnMatchmake" class="tonal" type="button" style="flex:1;">Tìm trận theo Elo</button>
+              <button id="btnMatchCancel" type="button">Hủy tìm</button>
+            </div>
+          </div>
+          <div style="margin-top:16px;">
+            <span class="eyebrow">HÀNG ĐỢI LỜI MỜI ĐẾN</span>
+            <div id="invitesList" class="list" style="max-height:150px;margin-top:8px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tabAi" class="hidden">
+        <div class="float-card" style="max-width:520px;">
+          <span class="eyebrow">PTHREAD ALPHA-BETA WORKER</span>
+          <h2 style="margin-top:4px;">Luyện tập cùng AI</h2>
+          <label class="fld">Độ khó</label>
+          <select id="aiDiff">
+            <option value="easy">Easy · Depth 1</option>
+            <option value="medium" selected>Medium · Depth 2</option>
+            <option value="hard">Hard · Depth 3</option>
+          </select>
+          <label class="fld">Màu quân của bạn</label>
+          <select id="aiColor">
+            <option value="white">Trắng (White)</option>
+            <option value="black">Đen (Black)</option>
+            <option value="random">Ngẫu nhiên</option>
+          </select>
+          <label class="fld">Thời gian mỗi bên</label>
+          <select id="aiTc">
+            <option value="10+0">10 phút</option>
+            <option value="3+2">3 phút + 2s</option>
+            <option value="untimed">Không giới hạn</option>
+          </select>
+          <button id="btnAiStart" class="primary" type="button" style="width:100%;margin-top:16px;">Bắt đầu đấu AI</button>
+        </div>
+      </div>
+
+      <div id="tabLive" class="lobby-grid hidden">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <span class="eyebrow">PHÒNG ĐANG ĐẤU (UDP :5556)</span>
+            <button id="btnRefreshRooms" type="button" style="padding:6px 12px;font-size:12px;">Làm mới</button>
+          </div>
+          <p class="sub" style="margin-bottom:10px;">Chạm một phòng để vào xem trực tiếp qua kênh UDP.</p>
+          <div id="roomsList" class="list"></div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <span class="eyebrow">GIẢI ĐẤU KNOCKOUT</span>
+            <button id="btnRefreshTourney" type="button" style="padding:6px 12px;font-size:12px;">Làm mới</button>
+          </div>
+          <div id="tourneyList" class="list" style="max-height:160px;margin-bottom:10px;"></div>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="tName" value="Class Cup" style="flex:2;" />
+            <select id="tSize" style="flex:1;"><option value="4">4 người</option><option value="8">8 người</option></select>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input id="tFillAi" type="checkbox" checked style="width:auto;" /> Fill AI</label>
+            <button id="btnTCreate" class="primary" type="button">Tạo giải</button>
+          </div>
+          <div id="tourneyBracket" class="log-box" style="height:120px;"></div>
+        </div>
+      </div>
+
+      <div id="tabProfile" class="card hidden">
+        <div class="row" style="margin-bottom:12px;">
+          <input id="profUser" placeholder="Username" style="max-width:260px;" />
+          <button id="btnLoadProfile" class="primary" type="button">Xem hồ sơ</button>
+          <button id="btnLeaderboard" class="tonal" type="button">Bảng xếp hạng</button>
+        </div>
+        <div id="profSummary" class="pill elo" style="margin-bottom:8px;"></div>
+        <p id="profEloTrail" class="sub" style="margin-bottom:12px;"></p>
+        <span class="eyebrow">LỊCH SỬ VÁN ĐẤU (CHẠM ĐỂ XEM LẠI REPLAY)</span>
+        <div id="historyList" class="list" style="margin-top:8px;"></div>
+      </div>
+    </section>
+
+    <!-- MATCH / SPECTATE / REPLAY VIEW -->
+    <section id="viewMatch" class="hidden">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <h2 id="matchTitle">Trận đấu</h2>
+        <div class="row">
+          <span id="matchBadge" class="pill good"></span>
+          <button id="btnLeaveMatch" class="danger" type="button">Thoát trận</button>
+        </div>
+      </div>
+
+      <div class="match-grid">
+        <div>
+          <div class="strip">
+            <div class="row"><div id="topAvatar" class="avatar">?</div><strong id="topName">—</strong></div>
+            <div id="topClock" class="clock">—</div>
+          </div>
+          <div class="board-stage">
+            <div class="eval-bar"><div id="evalWhite" class="eval-white" style="height:50%;"></div><div id="evalTxt" class="eval-txt">0.0</div></div>
+            <div id="matchBoard" class="board"></div>
+          </div>
+          <div class="strip">
+            <div class="row"><div id="botAvatar" class="avatar">?</div><strong id="botName">—</strong></div>
+            <div id="botClock" class="clock">—</div>
+          </div>
+        </div>
+
+        <div class="float-card" style="display:flex;flex-direction:column;gap:12px;">
+          <div id="matchResult" class="pill elo hidden" style="justify-content:center;font-size:14px;"></div>
+          <div id="replayWrap" class="hidden">
+            <span class="eyebrow">PHÁT LẠI TỪNG NƯỚC (REPLAY)</span>
+            <input id="replaySlider" type="range" min="0" max="0" value="0" style="padding:0;border:0;" />
+          </div>
+          <div>
+            <span class="eyebrow">BIÊN BẢN NƯỚC ĐI</span>
+            <div id="movesLog" class="log-box" style="margin-top:6px;"></div>
+          </div>
+          <div>
+            <span class="eyebrow">CHAT</span>
+            <div id="chatLog" class="log-box" style="margin-top:6px;"></div>
+            <div class="row" style="margin-top:6px;flex-wrap:nowrap;">
+              <input id="chatInput" maxlength="500" placeholder="Nhắn tin..." />
+              <button id="btnChatSend" class="tonal" type="button">Gửi</button>
+            </div>
+          </div>
+          <div class="row" id="matchControls">
+            <button id="btnResign" class="danger" type="button" style="flex:1;">Đầu hàng</button>
+            <button id="btnDraw" type="button" style="flex:1;">Mời hòa</button>
+            <button id="btnFlip" type="button" style="flex:1;">Lật bàn</button>
+          </div>
+          <div class="row" id="matchExtra">
+            <button id="btnPause" type="button" style="flex:1;">Tạm dừng</button>
+            <button id="btnResumeGame" type="button" style="flex:1;">Tiếp tục</button>
+            <button id="btnRematch" class="tonal" type="button" style="flex:1;">Đấu lại</button>
+            <button id="btnHint" class="tonal" type="button" style="flex:1;">Gợi ý</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="promoModal" class="modal-bg hidden">
+    <div class="modal" style="text-align:center;">
+      <span class="eyebrow">PHONG CẤP TỐT</span>
+      <h2 style="margin:6px 0 14px;">Chọn quân phong cấp</h2>
+      <div class="row" style="justify-content:center;">
+        <button class="primary" data-promo="q">Hậu (Q)</button>
+        <button class="tonal" data-promo="r">Xe (R)</button>
+        <button class="tonal" data-promo="b">Tượng (B)</button>
+        <button class="tonal" data-promo="n">Mã (N)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="infoModal" class="modal-bg hidden">
+    <div class="modal">
+      <h2 id="infoTitle" style="margin-bottom:10px;">Thông tin</h2>
+      <pre id="infoBody" class="log-box" style="height:260px;margin:0 0 14px;"></pre>
+      <button id="btnInfoClose" class="primary" type="button" style="width:100%;">Đóng</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const INITIAL = "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR";
+    const PATHS = {
+      P: '<circle cx="50" cy="27" r="12"/><path d="M40 40 Q32 46 41 53 L37 68 H63 L59 53 Q68 46 60 40 Z"/>',
+      R: '<path d="M25 19 H37 V31 H45 V19 H55 V31 H63 V19 H75 V40 L65 48 V68 H35 V48 L25 40 Z"/><path d="M35 45 H65 M35 57 H65" fill="none"/>',
+      N: '<path d="M30 68 L37 50 L27 52 L22 42 L37 29 L43 14 L54 26 Q78 30 74 68 Z"/><path d="M43 32 L54 39 L40 51 M45 18 L45 29" fill="none"/><circle cx="44" cy="36" r="2.7" fill="{edge}" stroke="none"/>',
+      B: '<path d="M50 14 Q28 31 34 44 Q38 51 45 51 L36 68 H64 L55 51 Q71 47 66 33 Q63 25 50 14 Z"/><path d="M54 25 L43 42 M39 56 H61" fill="none"/><circle cx="50" cy="13" r="4"/>',
+      Q: '<path d="M28 35 L38 66 H62 L72 35 L59 49 L50 27 L41 49 Z"/><circle cx="26" cy="30" r="5"/><circle cx="50" cy="22" r="5"/><circle cx="74" cy="30" r="5"/><path d="M36 59 H64" fill="none"/>',
+      K: '<path d="M45 15 H55 V23 H63 V31 H55 V39 H45 V31 H37 V23 H45 Z"/><path d="M50 42 Q28 27 28 47 Q29 58 38 66 H62 Q71 58 72 47 Q72 27 50 42 Z"/><path d="M50 42 V60 M35 59 H65" fill="none"/>'
+    };
+    const svgCache = {};
+    function pieceSvg(ch) {
+      if (!svgCache[ch]) {
+        const w = ch === ch.toUpperCase();
+        const fill = w ? "#fff6df" : "#303940";
+        const edge = w ? "#3a332c" : "#a8b4b9";
+        const d = PATHS[ch.toUpperCase()].replace("{edge}", edge);
+        svgCache[ch] = `<svg viewBox="0 0 100 100"><ellipse cx="50" cy="84" rx="31" ry="5" fill="#000" opacity=".2"/><g fill="${fill}" stroke="${edge}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">${d}<path d="M33 68 H67 L72 77 H28 Z"/><path d="M27 78 H73 V84 H27 Z"/></g></svg>`;
+      }
+      return svgCache[ch];
+    }
+
+    const $ = id => document.getElementById(id);
+    const sqName = idx => "abcdefgh"[idx % 8] + (8 - Math.floor(idx / 8));
+    const sqIndex = s => (8 - Number(s[1])) * 8 + (s.charCodeAt(0) - 97);
+    function fenToBoard(fen) {
+      let out = "";
+      for (const ch of (fen || "").split(" ")[0]) {
+        if (ch >= "1" && ch <= "8") out += ".".repeat(Number(ch));
+        else if (ch !== "/") out += ch;
+      }
+      return out.length === 64 ? out : INITIAL;
+    }
+
+    const S = {
+      ws: null, reqSeq: 0, connected: false, username: "", elo: 1200,
+      token: sessionStorage.getItem("chess_token") || "",
+      rtt: 0, pingSent: 0, room: -1, state: null, playing: false, watching: false, replaying: false,
+      flipped: false, selected: -1, legal: [], hint: "", udpSeq: 0, udpViewers: 0,
+      invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null
+    };
+
+    let toastTimer = null;
+    function toast(msg) {
+      $("toast").textContent = msg;
+      $("toast").classList.remove("hidden");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => $("toast").classList.add("hidden"), 3200);
+    }
+    function showInfo(title, body) {
+      $("infoTitle").textContent = title;
+      $("infoBody").textContent = body;
+      $("infoModal").classList.remove("hidden");
+    }
+
+    function send(type, fields = {}) {
+      if (!S.ws || S.ws.readyState !== 1) return "";
+      S.reqSeq += 1;
+      const reqId = `web-${S.reqSeq}`;
+      S.ws.send(JSON.stringify({ type, request_id: reqId, ...fields }));
+      return reqId;
+    }
+
+    function rttClass() {
+      if (!S.connected) return "bad";
+      if (S.rtt <= 60) return "good";
+      if (S.rtt <= 180) return "mid";
+      return "bad";
+    }
+    function updateHeader() {
+      const rttEl = $("topRtt");
+      rttEl.className = "pill " + rttClass();
+      rttEl.textContent = S.connected ? `RTT · ${S.rtt} ms` : "Offline";
+      $("topIdentity").classList.toggle("hidden", !S.connected);
+      $("btnStats").classList.toggle("hidden", !S.connected);
+      $("btnSignOut").classList.toggle("hidden", !S.connected);
+      if (S.connected) $("topIdentity").textContent = `${S.username} · Elo ${S.elo}`;
+      const mb = $("matchBadge");
+      if (S.watching) {
+        mb.className = "pill udp";
+        mb.textContent = `UDP Live · seq #${S.udpSeq} · ${S.udpViewers} khán giả · RTT ${S.rtt}ms`;
+      } else {
+        mb.className = "pill " + rttClass();
+        mb.textContent = S.replaying ? "Replay Mode" : `RTT TCP · ${S.rtt} ms`;
+      }
+    }
+
+    function showSection(name) {
+      $("viewAuth").classList.toggle("hidden", name !== "auth");
+      $("viewLobby").classList.toggle("hidden", name !== "lobby");
+      $("viewMatch").classList.toggle("hidden", name !== "match");
+    }
+
+    function connectAndAuth(mode) {
+      const name = $("authName").value.trim();
+      const pass = $("authPass").value;
+      if (mode !== "RESUME" && !/^[A-Za-z0-9_]{1,24}$/.test(name)) {
+        $("authErr").textContent = "Tên cần 1–24 ký tự ASCII, số hoặc dấu _.";
+        return;
+      }
+      if ((mode === "LOGIN" || mode === "REGISTER") && !pass) {
+        $("authErr").textContent = "Vui lòng nhập mật khẩu.";
+        return;
+      }
+      $("authErr").textContent = "Đang kết nối tới chess-server...";
+      if (S.ws) { try { S.ws.close(); } catch {} }
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      S.ws = ws;
+      ws.onopen = () => {
+        if (mode === "HELLO") send("HELLO", { name });
+        else if (mode === "LOGIN") send("LOGIN", { username: name, password: pass });
+        else if (mode === "REGISTER") send("REGISTER", { username: name, password: pass });
+        else if (mode === "RESUME") send("RESUME", { session_token: S.token });
+        $("authPass").value = "";
+      };
+      ws.onmessage = ev => {
+        try { onEvent(JSON.parse(ev.data)); } catch {}
+      };
+      ws.onclose = () => {
+        S.connected = S.playing = S.watching = S.replaying = false;
+        S.room = -1; S.state = null; S.invites = [];
+        updateHeader();
+        $("btnResume").classList.toggle("hidden", !S.token);
+        showSection("auth");
+      };
+    }
+
+    function onEvent(ev) {
+      const t = ev.type || "";
+      if (t === "WELCOME" || t === "AUTH_OK") {
+        S.connected = true;
+        S.username = ev.username || $("authName").value.trim();
+        S.elo = ev.elo || 1200;
+        if (ev.session_token) {
+          S.token = ev.session_token;
+          sessionStorage.setItem("chess_token", S.token);
+        }
+        $("authErr").textContent = "";
+        $("profUser").value = S.username;
+        updateHeader();
+        showSection("lobby");
+        doPing();
+        send("LIST");
+        return;
+      }
+      if (t === "PONG") {
+        S.rtt = Math.max(0, Math.round(performance.now() - S.pingSent));
+        updateHeader();
+        return;
+      }
+      if (t === "ERROR") {
+        const msg = `${ev.code || "ERROR"}${ev.detail ? ": " + ev.detail : ""}`;
+        toast(msg);
+        if (!S.connected) {
+          $("authErr").textContent = msg;
+          if (S.ws) S.ws.close();
+        }
+        return;
+      }
+      if (t === "DISCONNECTED") {
+        $("authErr").textContent = ev.detail || "Ngắt kết nối server";
+        toast(ev.detail || "Mất kết nối server");
+        return;
+      }
+      if (t === "LOBBY") {
+        const list = $("playersList");
+        list.innerHTML = "";
+        for (const p of ev.players || []) {
+          const d = document.createElement("div");
+          d.className = "list-item";
+          d.innerHTML = `<span><b>${p.name}</b> · ${p.elo || 1200} Elo</span><span class="pill" style="padding:3px 9px;">${p.status} · ${p.latency_ms || 0}ms</span>`;
+          d.onclick = () => { $("chalTarget").value = p.name; };
+          list.appendChild(d);
+        }
+        return;
+      }
+      if (t === "INVITE") {
+        S.invites.push(ev);
+        renderInvites();
+        toast(`Lời mời #${ev.queue_pos || S.invites.length} từ ${ev.from}`);
+        return;
+      }
+      if (t === "INVITE_CLOSED") {
+        S.invites = S.invites.filter(x => x.invite_id !== ev.invite_id);
+        renderInvites();
+        return;
+      }
+      if (t === "STATE") {
+        acceptState(ev, false);
+        return;
+      }
+      if (t === "LEGAL_MOVES_LIST" && ev.room_id === S.room) {
+        S.legal = ev.moves || [];
+        renderBoard($("matchBoard"), S.state, S.flipped);
+        return;
+      }
+      if (t === "HINT_RESULT") {
+        S.hint = ev.best_uci || "";
+        renderBoard($("matchBoard"), S.state, S.flipped);
+        toast("Gợi ý nước đi: " + S.hint);
+        return;
+      }
+      if (t === "GAME_OVER" && ev.room_id === S.room) {
+        S.playing = false; S.selected = -1; S.legal = [];
+        const side = S.state && S.state.white === S.username ? "white" : "black";
+        const b = ev[side + "_elo_before"] ?? S.elo;
+        const a = ev[side + "_elo_after"] ?? S.elo;
+        S.elo = a;
+        const delta = a !== b ? ` · Elo ${b} → ${a} (${a - b >= 0 ? "+" : ""}${a - b})` : "";
+        $("matchResult").textContent = `${ev.result} · ${ev.reason}${delta}`;
+        $("matchResult").classList.remove("hidden");
+        updateHeader();
+        renderBoard($("matchBoard"), S.state, S.flipped);
+        return;
+      }
+      if (t === "DRAW_OFFERED" || t === "PAUSE_OFFERED" || t === "REMATCH_OFFERED") {
+        const label = t === "DRAW_OFFERED" ? "mời hòa" : (t === "PAUSE_OFFERED" ? "xin tạm dừng" : "mời đấu lại");
+        const yes = confirm(`${ev.from || "Đối thủ"} ${label}. Bạn đồng ý không?`);
+        if (t === "DRAW_OFFERED") send(yes ? "DRAW_ACCEPT" : "DRAW_DECLINE", { room_id: ev.room_id });
+        else if (t === "PAUSE_OFFERED") send("PAUSE_RES", { room_id: ev.room_id, accept: yes });
+        else send("REMATCH_RES", { room_id: ev.room_id, accept: yes });
+        return;
+      }
+      if (t === "CHAT_MSG" && ev.room_id === S.room) {
+        $("chatLog").textContent += `${ev.from}: ${ev.text}\n`;
+        $("chatLog").scrollTop = $("chatLog").scrollHeight;
+        return;
+      }
+      if (t === "ROOMS_LIST") {
+        const list = $("roomsList");
+        list.innerHTML = "";
+        for (const r of ev.rooms || []) {
+          const d = document.createElement("div");
+          d.className = "list-item";
+          d.innerHTML = `<span><b>#${r.room_id}</b> ${r.white} vs ${r.black}</span><span class="pill udp" style="padding:3px 9px;">${r.spectators_count || 0} xem</span>`;
+          d.onclick = () => send("WATCH_JOIN", { room_id: r.room_id });
+          list.appendChild(d);
+        }
+        if (!list.children.length) list.innerHTML = '<p class="sub">Chưa có phòng nào đang đấu.</p>';
+        return;
+      }
+      if (t === "WATCH_OK") {
+        S.watching = true; S.playing = false; S.replaying = false;
+        S.udpSeq = 0; S.udpViewers = (ev.state && ev.state.spectators_count) || 1;
+        S.room = ev.room_id;
+        $("movesLog").textContent = ""; $("chatLog").textContent = "";
+        acceptState({ ...(ev.state || {}), room_id: ev.room_id }, true);
+        updateHeader();
+        return;
+      }
+      if (t === "UDP_STATE" && S.watching) {
+        S.udpSeq = ev.seq || S.udpSeq;
+        S.udpViewers = ev.spectators_count ?? S.udpViewers;
+        acceptState({ ...(S.state || {}), ...ev }, true);
+        updateHeader();
+        if (ev.result) {
+          $("matchResult").textContent = `${ev.result} · ${ev.reason}`;
+          $("matchResult").classList.remove("hidden");
+        }
+        return;
+      }
+      if (t === "TOURNAMENT_LIST_DATA") {
+        const list = $("tourneyList");
+        list.innerHTML = "";
+        for (const tr of ev.tournaments || []) {
+          const d = document.createElement("div");
+          d.className = "list-item";
+          d.innerHTML = `<span><b>#${tr.tournament_id}</b> ${tr.name} (${tr.status})</span>
+            <span class="row"><button data-act="TOURNAMENT_JOIN" style="padding:4px 10px;font-size:12px;">Vào</button>
+            <button data-act="TOURNAMENT_START" class="tonal" style="padding:4px 10px;font-size:12px;">Bắt đầu</button></span>`;
+          d.querySelectorAll("button").forEach(b => b.onclick = e => {
+            e.stopPropagation();
+            send(b.dataset.act, { tournament_id: tr.tournament_id });
+          });
+          list.appendChild(d);
+        }
+        return;
+      }
+      if (t === "TOURNAMENT_STATE") {
+        const lines = [`${ev.name || "Tournament"} · ${ev.status} · Round ${ev.round || ""}`];
+        for (const m of ev.matches || []) lines.push(`  ${m.white || "—"} vs ${m.black || "—"}  ${m.result || ""}`);
+        if (ev.winner) lines.push(`Winner: ${ev.winner}`);
+        $("tourneyBracket").textContent = lines.join("\n");
+        return;
+      }
+      if (t === "PROFILE_DATA") {
+        $("profSummary").textContent = `${ev.username} · ${ev.elo} Elo · W ${ev.wins} / L ${ev.losses} / D ${ev.draws}`;
+        const hist = ev.elo_history || [];
+        $("profEloTrail").textContent = hist.length
+          ? "Biến động Elo: " + hist.slice(-6).map(h => `#${h.game_id}: ${h.old_elo}→${h.new_elo} (${h.delta >= 0 ? "+" : ""}${h.delta})`).join(" · ")
+          : "Chưa có biến động Elo.";
+        return;
+      }
+      if (t === "HISTORY_DATA") {
+        const list = $("historyList");
+        list.innerHTML = "";
+        for (const g of ev.games || []) {
+          const gid = g.game_id ?? g.id;
+          const d = document.createElement("div");
+          d.className = "list-item";
+          d.innerHTML = `<span><b>#${gid}</b> ${g.white} — ${g.black}</span><span class="pill" style="padding:3px 9px;">${g.result}</span>`;
+          d.onclick = () => send("REPLAY", { game_id: gid });
+          list.appendChild(d);
+        }
+        return;
+      }
+      if (t === "REPLAY_DATA") {
+        S.playing = false; S.watching = false; S.replaying = true;
+        S.room = ev.game_id;
+        const base = {
+          room_id: ev.game_id, white: ev.white, black: ev.black, time_control: "untimed",
+          board: fenToBoard(ev.initial_fen), turn: (ev.initial_fen || "").includes(" b ") ? "black" : "white",
+          last_move: "", eval_cp: 0, check: false
+        };
+        S.replayFrames = [base];
+        for (const m of ev.moves || []) {
+          const fen = m.fen_after || m.fen || "";
+          S.replayFrames.push({
+            ...base, board: fenToBoard(fen), turn: fen.includes(" b ") ? "black" : "white",
+            last_move: m.uci || "", eval_cp: m.eval_cp || 0, check: (m.san || "").endsWith("+") || (m.san || "").endsWith("#")
+          });
+        }
+        $("replayWrap").classList.remove("hidden");
+        $("replaySlider").max = String(S.replayFrames.length - 1);
+        $("replaySlider").value = "0";
+        $("matchControls").classList.add("hidden");
+        $("matchExtra").classList.add("hidden");
+        $("matchResult").textContent = `${ev.result} · ${ev.reason}`;
+        $("matchResult").classList.remove("hidden");
+        $("movesLog").textContent = (ev.moves || []).map((m, i) => `${Math.floor(i / 2) + 1}${i % 2 ? "…" : "."} ${m.san || m.uci}`).join("\n");
+        S.state = S.replayFrames[0];
+        S.flipped = false;
+        showSection("match");
+        updateMatchMeta();
+        renderBoard($("matchBoard"), S.state, S.flipped);
+        updateHeader();
+        return;
+      }
+      if (t === "LEADERBOARD_DATA") {
+        const txt = (ev.players || []).map(p => `${p.rank}. ${p.username} · ${p.elo} Elo (W${p.wins}/L${p.losses}/D${p.draws})`).join("\n");
+        showInfo("Bảng xếp hạng Elo", txt || "Chưa có dữ liệu.");
+        return;
+      }
+      if (t === "STATS_DATA") {
+        showInfo("Thống kê tải Server", [
+          `Kết nối TCP hiện tại: ${ev.connections} / ${ev.max_clients || 128}`,
+          `Phòng đang đấu: ${ev.active_rooms} / ${ev.max_rooms || 64}`,
+          `Khán giả UDP: ${ev.spectators}`,
+          `Độ trễ RTT trung bình: ${ev.avg_rtt_ms} ms`,
+          `Uptime: ${ev.uptime_sec} s`
+        ].join("\n"));
+        return;
+      }
+      if (["CHALLENGE_SENT", "MATCHMAKE_STATUS", "REMATCH_CLOSED", "PAUSE_DECLINED", "DRAW_DECLINED"].includes(t)) {
+        toast(`${t}: ${ev.status || ev.reason || "OK"}`);
+      }
+    }
+
+    function renderInvites() {
+      const box = $("invitesList");
+      box.innerHTML = "";
+      for (const inv of S.invites) {
+        const d = document.createElement("div");
+        d.className = "list-item";
+        d.innerHTML = `<span><b>#${inv.queue_pos || 1}</b> ${inv.from} (${inv.from_elo || 1200}) · ${inv.time_control || "untimed"}</span>
+          <span class="row"><button class="tonal" data-a="ACCEPT" style="padding:4px 10px;font-size:12px;">Nhận</button>
+          <button data-a="DECLINE" style="padding:4px 10px;font-size:12px;">Từ chối</button></span>`;
+        d.querySelectorAll("button").forEach(b => b.onclick = () => send(b.dataset.a, { invite_id: inv.invite_id }));
+        box.appendChild(d);
+      }
+      if (!box.children.length) box.innerHTML = '<p class="sub">Chưa có lời mời nào.</p>';
+    }
+
+    function acceptState(ev, spectator) {
+      if (!ev.board || ev.board.length !== 64) return;
+      const isNew = S.room !== ev.room_id || !S.state;
+      const prevPly = isNew ? -1 : (S.state.ply ?? -1);
+      if (isNew) {
+        $("movesLog").textContent = "";
+        $("chatLog").textContent = "";
+        $("matchResult").classList.add("hidden");
+        S.flipped = !spectator && ev.black === S.username;
+      }
+      S.room = ev.room_id;
+      S.state = { ...ev };
+      S.syncedAt = performance.now();
+      S.selected = -1; S.hint = "";
+      if (!spectator) { S.playing = true; S.watching = false; S.replaying = false; }
+      $("replayWrap").classList.add("hidden");
+      $("matchControls").classList.toggle("hidden", spectator);
+      $("matchExtra").classList.toggle("hidden", spectator);
+      if (ev.last_move && (ev.ply || 0) > prevPly) {
+        const ply = ev.ply || 0;
+        $("movesLog").textContent += `${Math.ceil(ply / 2)}${ply % 2 ? "." : "…"} ${ev.last_move}\n`;
+        $("movesLog").scrollTop = $("movesLog").scrollHeight;
+      }
+      showSection("match");
+      updateMatchMeta();
+      renderBoard($("matchBoard"), S.state, S.flipped);
+      updateHeader();
+      const mySide = ev.white === S.username ? "white" : "black";
+      if (S.playing && !ev.paused && ev.turn === mySide) {
+        send("LEGAL_MOVES", { room_id: S.room });
+      } else {
+        S.legal = [];
+      }
+    }
+
+    function updateMatchMeta() {
+      if (!S.state) return;
+      const w = S.state.white || "White", b = S.state.black || "Black";
+      $("matchTitle").textContent = `${w} · ${b}`;
+      const topU = S.flipped ? w : b, botU = S.flipped ? b : w;
+      $("topName").textContent = `${topU} (${S.flipped ? "Trắng" : "Đen"})`;
+      $("botName").textContent = `${botU} (${S.flipped ? "Đen" : "Trắng"})`;
+      $("topAvatar").textContent = (topU[0] || "?").toUpperCase();
+      $("botAvatar").textContent = (botU[0] || "?").toUpperCase();
+      const cp = S.state.eval_cp || 0;
+      const frac = 1 / (1 + Math.exp(-Math.max(-3000, Math.min(3000, cp)) / 350));
+      $("evalWhite").style.height = `${Math.round(frac * 100)}%`;
+      $("evalTxt").textContent = Math.abs(cp) >= 29000 ? (cp > 0 ? "+M" : "-M") : (cp / 100).toFixed(1);
+    }
+
+    function renderBoard(el, st, flipped) {
+      const board = (st && st.board) || INITIAL;
+      const last = (st && st.last_move) || "";
+      const lastA = last.length >= 4 ? sqIndex(last.slice(0, 2)) : -1;
+      const lastB = last.length >= 4 ? sqIndex(last.slice(2, 4)) : -1;
+      const hintA = S.hint.length >= 4 ? sqIndex(S.hint.slice(0, 2)) : -1;
+      const hintB = S.hint.length >= 4 ? sqIndex(S.hint.slice(2, 4)) : -1;
+      let checkSq = -1;
+      if (st && st.check) {
+        const k = st.turn === "white" ? "K" : "k";
+        checkSq = board.indexOf(k);
+      }
+      const targets = new Set();
+      if (S.selected >= 0) {
+        const from = sqName(S.selected);
+        for (const m of S.legal) if (m.startsWith(from)) targets.add(sqIndex(m.slice(2, 4)));
+      }
+      el.innerHTML = "";
+      for (let v = 0; v < 64; v++) {
+        const idx = flipped ? 63 - v : v;
+        const r = Math.floor(idx / 8), c = idx % 8;
+        const sq = document.createElement("div");
+        sq.className = "sq " + ((r + c) % 2 === 0 ? "light" : "dark");
+        if (idx === lastA || idx === lastB) sq.classList.add("last");
+        if (idx === S.selected) sq.classList.add("sel");
+        if (idx === hintA || idx === hintB) sq.classList.add("hint");
+        if (idx === checkSq) sq.classList.add("check");
+        const ch = board[idx];
+        if (ch !== ".") sq.innerHTML = pieceSvg(ch);
+        if (targets.has(idx)) {
+          const mark = document.createElement("div");
+          mark.className = ch === "." ? "dot" : "ring";
+          sq.appendChild(mark);
+        }
+        if (v % 8 === 0) {
+          const lb = document.createElement("span");
+          lb.className = "coord rank"; lb.textContent = String(8 - r);
+          sq.appendChild(lb);
+        }
+        if (v >= 56) {
+          const lb = document.createElement("span");
+          lb.className = "coord file"; lb.textContent = "abcdefgh"[c];
+          sq.appendChild(lb);
+        }
+        if (el.id === "matchBoard") sq.onclick = () => onSquareClick(idx);
+        el.appendChild(sq);
+      }
+    }
+
+    function onSquareClick(idx) {
+      if (!S.playing || S.watching || S.replaying || !S.state || S.state.paused) return;
+      const mySide = S.state.white === S.username ? "white" : "black";
+      if (S.state.turn !== mySide) return;
+      const ch = S.state.board[idx];
+      const mine = ch !== "." && ((mySide === "white") === (ch === ch.toUpperCase()));
+      if (S.selected >= 0) {
+        const prefix = sqName(S.selected) + sqName(idx);
+        const matches = S.legal.filter(m => m.startsWith(prefix));
+        if (matches.length > 1) {
+          S.pendingPromo = prefix;
+          $("promoModal").classList.remove("hidden");
+          return;
+        }
+        if (matches.length === 1) {
+          send("MOVE", { room_id: S.room, uci: matches[0] });
+          S.selected = -1;
+          return;
+        }
+      }
+      S.selected = mine ? idx : -1;
+      renderBoard($("matchBoard"), S.state, S.flipped);
+    }
+
+    function tickClocks() {
+      if (!S.state || S.replaying) return;
+      for (const [side, el] of [["white", S.flipped ? $("topClock") : $("botClock")], ["black", S.flipped ? $("botClock") : $("topClock")]]) {
+        const active = S.playing && !S.state.paused && S.state.turn === side;
+        el.classList.toggle("active", active);
+        if ((S.state.time_control || "untimed") === "untimed") { el.textContent = "∞"; continue; }
+        let ms = S.state[side + "_time_ms"] || 0;
+        if (active) ms -= (performance.now() - S.syncedAt);
+        const sec = Math.max(0, Math.ceil(ms / 1000));
+        el.textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+      }
+    }
+
+    function doPing() {
+      if (!S.connected) return;
+      S.pingSent = performance.now();
+      send("PING", { ts: Date.now(), last_rtt_ms: S.rtt });
+    }
+
+    // Bind UI actions
+    $("btnTheme").onclick = () => {
+      const cur = document.documentElement.dataset.theme;
+      document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+    };
+    $("btnStats").onclick = () => send("SERVER_STATS");
+    $("btnSignOut").onclick = () => { if (S.ws) S.ws.close(); };
+    $("btnLogin").onclick = () => connectAndAuth("LOGIN");
+    $("btnRegister").onclick = () => connectAndAuth("REGISTER");
+    $("btnGuest").onclick = () => connectAndAuth("HELLO");
+    $("btnResume").onclick = () => connectAndAuth("RESUME");
+    $("authPass").onkeydown = e => { if (e.key === "Enter") connectAndAuth("LOGIN"); };
+    $("btnRefreshPlayers").onclick = () => send("LIST");
+    $("chalPreset").onchange = e => { $("chalFen").value = e.target.value; };
+    $("btnChallenge").onclick = () => send("CHALLENGE", {
+      target: $("chalTarget").value.trim(), time_control: $("chalTc").value, fen: $("chalFen").value.trim()
+    });
+    $("btnMatchmake").onclick = () => send("MATCHMAKE_JOIN", { time_control: $("chalTc").value });
+    $("btnMatchCancel").onclick = () => send("MATCHMAKE_CANCEL");
+    $("btnAiStart").onclick = () => send("AI_START", {
+      difficulty: $("aiDiff").value, color: $("aiColor").value, time_control: $("aiTc").value, fen: $("chalFen").value.trim()
+    });
+    $("btnRefreshRooms").onclick = () => send("LIST_ROOMS");
+    $("btnRefreshTourney").onclick = () => send("TOURNAMENT_LIST");
+    $("btnTCreate").onclick = () => send("TOURNAMENT_CREATE", {
+      name: $("tName").value.trim() || "Class Cup", max_players: Number($("tSize").value),
+      time_control: "10+0", fill_ai: $("tFillAi").checked
+    });
+    $("btnLoadProfile").onclick = () => {
+      const u = $("profUser").value.trim() || S.username;
+      send("PROFILE", { username: u });
+      send("HISTORY", { username: u, page: 1, limit: 30 });
+    };
+    $("btnLeaderboard").onclick = () => send("LEADERBOARD", { limit: 20 });
+    $("btnLeaveMatch").onclick = () => {
+      if (S.watching) send("WATCH_LEAVE", { room_id: S.room });
+      else if (S.playing) {
+        if (!confirm("Thoát trận sẽ tính đầu hàng. Tiếp tục?")) return;
+        send("RESIGN", { room_id: S.room });
+      }
+      S.playing = S.watching = S.replaying = false; S.room = -1; S.state = null;
+      showSection("lobby");
+      send("LIST");
+      updateHeader();
+    };
+    $("btnResign").onclick = () => { if (S.playing && confirm("Bạn muốn đầu hàng?")) send("RESIGN", { room_id: S.room }); };
+    $("btnDraw").onclick = () => send("DRAW_OFFER", { room_id: S.room });
+    $("btnFlip").onclick = () => { S.flipped = !S.flipped; updateMatchMeta(); renderBoard($("matchBoard"), S.state, S.flipped); };
+    $("btnPause").onclick = () => send("PAUSE_REQ", { room_id: S.room });
+    $("btnResumeGame").onclick = () => send("RESUME_GAME", { room_id: S.room });
+    $("btnRematch").onclick = () => send("REMATCH_REQ", { room_id: S.room });
+    $("btnHint").onclick = () => send("HINT", { room_id: S.room });
+    $("btnChatSend").onclick = () => {
+      const txt = $("chatInput").value.trim();
+      if (!txt || S.replaying) return;
+      send("CHAT", { room_id: S.room, channel: S.watching ? "spectator" : "match", text: txt });
+      $("chatInput").value = "";
+    };
+    $("chatInput").onkeydown = e => { if (e.key === "Enter") $("btnChatSend").click(); };
+    $("replaySlider").oninput = e => {
+      const i = Number(e.target.value);
+      if (S.replayFrames[i]) {
+        S.state = S.replayFrames[i];
+        updateMatchMeta();
+        renderBoard($("matchBoard"), S.state, S.flipped);
+      }
+    };
+    $("btnInfoClose").onclick = () => $("infoModal").classList.add("hidden");
+    document.querySelectorAll("#promoModal [data-promo]").forEach(b => {
+      b.onclick = () => {
+        if (S.pendingPromo) send("MOVE", { room_id: S.room, uci: S.pendingPromo + b.dataset.promo });
+        S.pendingPromo = null; S.selected = -1;
+        $("promoModal").classList.add("hidden");
+      };
+    });
+    document.querySelectorAll("[data-tab]").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("tab-active", x === btn));
+        const t = btn.dataset.tab;
+        $("tabArena").classList.toggle("hidden", t !== "arena");
+        $("tabAi").classList.toggle("hidden", t !== "ai");
+        $("tabLive").classList.toggle("hidden", t !== "live");
+        $("tabProfile").classList.toggle("hidden", t !== "profile");
+        if (t === "live") { send("LIST_ROOMS"); send("TOURNAMENT_LIST"); }
+        if (t === "profile") $("btnLoadProfile").click();
+      };
+    });
+
+    $("btnResume").classList.toggle("hidden", !S.token);
+    renderBoard($("previewBoard"), { board: INITIAL }, false);
+    setInterval(tickClocks, 150);
+    setInterval(doPing, 5000);
+  </script>
+</body>
+</html>

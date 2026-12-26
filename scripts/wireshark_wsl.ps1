@@ -12,7 +12,7 @@
 #>
 param(
     [int]$Port = 5555,
-    [string]$Interface = "lo",
+    [string]$Interface = "any",
     [string]$OutFile = "",
     [int]$Seconds = 0
 )

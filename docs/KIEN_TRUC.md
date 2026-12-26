@@ -98,4 +98,5 @@ stateDiagram-v2
 | **Tầng Mạng phía Client (`net_worker.c`, `chess-bridge`)** | **100% C11** | Socket TCP + UDP non-blocking, framing 4-byte, tự động trả `PONG` khi server thăm dò. |
 | **Client GTK 4 (`chess-client`)** | **100% C11** | Giao diện Linux thuần C + GTK 4. |
 | **Client Desktop nâng cao (`desktop/`)** | **Python 3 + PySide6** | Chỉ làm lớp vỏ giao diện đồ họa (Kaio Material 3); **không tự mở socket game**, giao tiếp 100% qua tiến trình C `chess-bridge`. |
-| **Kiểm thử & Công cụ Demo (`tests/`, `scripts/`)** | **Python 3 / Lua / PowerShell** | Stress-test chịu tải, integration test, `demo_network_proof.py` và Wireshark Lua dissector. |
+| **Web Gateway cho lớp thử tải (`web_gateway/`)** | **Python 3 (`aiohttp`) + HTML/JS** | Protocol Adapter mỏng (không chứa luật cờ/DB): chuyển tiếp mỗi phiên WebSocket thành **1 kết nối raw TCP `:5555` + UDP `:5556` thật** vào `chess-server` C để cả lớp vào chơi chung qua trình duyệt mà không cần cài app. |
+| **Kiểm thử & Công cụ Demo (`tests/`, `scripts/`)** | **Python 3 / Lua / PowerShell** | Stress-test chịu tải, integration test, `demo_network_proof.py`, `start_public_demo.ps1` và Wireshark Lua dissector. |
