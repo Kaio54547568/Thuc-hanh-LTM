@@ -48,7 +48,7 @@ flowchart LR
 |---|---|---|
 | **Tầng Socket đa nền tảng** | `common/net.c/.h` | Đóng gói khác biệt POSIX (`poll()`, `O_NONBLOCK`, `TCP_NODELAY`) và Winsock (`WSAPoll()`), cộng socket UDP `net_udp_bind/sendto/recvfrom`. |
 | **Tầng Framing & Giao thức** | `common/protocol.c/.h` | Đóng/mở khung TCP `[4-byte uint32 big-endian][JSON UTF-8]`, `Stream` 256 KB xử lý chia/gộp dòng byte (`partial send/recv`), không chứa logic cờ. |
-| **Event Loop & Điều phối** | `server/main.c` | Sở hữu duy nhất mảng `clients[32]` và `rooms[16]` trong 1 vòng lặp `poll(30ms)`. Xử lý Lobby, Invite Queue (tối đa 8 lời mời/người), `PING`/`PONG` RTT, `SERVER_STATS`, timeout handshake 15s & invite 30s. |
+| **Event Loop & Điều phối** | `server/main.c` | Sở hữu duy nhất mảng `clients[128]` và `rooms[64]` trong 1 vòng lặp `poll(30ms)`. Xử lý Lobby, Invite Queue (tối đa 8 lời mời/người), `PING`/`PONG` RTT, **Server Heartbeat Ping** (thăm dò sau 20s im lặng, timeout 10s), `SERVER_STATS`, timeout handshake 15s & invite 30s. |
 | **Bảo mật & Phiên** | `server/auth.c/.h`, `server/crypto.c/.h` | Đăng ký/đăng nhập dùng **OpenSSL `PKCS5_PBKDF2_HMAC` (SHA-256) + salt ngẫu nhiên**, sinh `session_token` 64-hex (`RAND_bytes`), hỗ trợ **`RESUME` khôi phục ván trong grace period 15 giây**. |
 | **Luật cờ & Trận đấu** | `server/match.c`, `server/chess.c/.h`, `server/clock.c/.h` | Luật FIDE đầy đủ (nhập thành, bắt tốt qua đường, phong cấp, chiếu hết, stalemate, hòa 3 lần lặp, hòa 50 nước, thiếu lực lượng), đồng hồ cờ vua, idempotency theo `request_id`, copy-then-commit DB trước khi broadcast `STATE`. |
 | **Xử lý song song AI** | `server/ai.c/.h`, `server/match.c` | Thuật toán Alpha-Beta + quiescence/eval centipawn chạy trên **luồng nền `pthread`** (copy trạng thái bàn cờ thuần túy → trả kết quả qua mutex queue → event loop commit), **không bao giờ chặn vòng lặp `poll()`**. |
@@ -85,8 +85,17 @@ stateDiagram-v2
 
 ---
 
-## 4. Thiết kế Xử lý Song song & Chịu tải
+## 4. Thiết kế Xử lý Song song, Chịu tải & Phân định Ngôn ngữ
 
-- **Tầng I/O mạng (Concurrent I/O):** Dùng **I/O Multiplexing `poll()` / `WSAPoll()` non-blocking** quản lý đồng thời `listener + 32 TCP clients + 1 UDP socket` trong 1 tiến trình duy nhất, loại bỏ chi phí context-switch và race condition trên trạng thái phòng/lobby.
+- **Tầng I/O mạng (Concurrent I/O):** Dùng **I/O Multiplexing `poll()` / `WSAPoll()` non-blocking** quản lý đồng thời `listener + 128 TCP clients + 1 UDP socket` (64 phòng đấu 1–1 & 128 khán giả UDP) trong 1 tiến trình duy nhất, loại bỏ chi phí context-switch và race condition trên trạng thái phòng/lobby.
 - **Tầng tính toán nặng (Parallel Compute):** Khi đấu với AI (`AI_START` / giải đấu `fill_ai`), `server/match.c` sao chép thế cờ và tạo **luồng nền `pthread` (`pthread_create` + `pthread_detach`)** để chạy Alpha-Beta, sau đó đẩy nước đi tốt nhất về event loop qua `pthread_mutex_t`. Nhờ đó các trận PvP khác và kênh UDP không bị khựng ngay cả khi AI chạy độ sâu `hard`.
-- **Bảo vệ Slow Client:** Mỗi client có bộ đệm `Stream` giới hạn 256 KB; nếu client không đọc dữ liệu làm tràn hàng đợi gửi (`stream_queue`), server đánh dấu `closing = 1` và ngắt riêng client đó để bảo vệ toàn hệ thống.
+- **Bảo vệ Slow Client & Phát hiện treo mạng:** Mỗi client có bộ đệm `Stream` giới hạn 256 KB; slow client tràn hàng đợi bị ngắt riêng (`SEND_OVERFLOW`). Client im lặng quá 20s được server chủ động `PING` thăm dò (`PING_PROBE`); sau 10s không phản hồi `PONG` → `HEARTBEAT_TIMEOUT`.
+
+### Phân định ngôn ngữ sử dụng (Ghi chú minh bạch cho GV)
+| Thành phần | Ngôn ngữ | Ghi chú |
+|---|---|---|
+| **Backend Server (`chess-server`)** | **100% C11** | POSIX Socket / Winsock, `poll()`, `pthread`, OpenSSL (`-lcrypto`), SQLite 3 (`-lsqlite3`), `cJSON`. Không dùng ngôn ngữ backend khác. |
+| **Tầng Mạng phía Client (`net_worker.c`, `chess-bridge`)** | **100% C11** | Socket TCP + UDP non-blocking, framing 4-byte, tự động trả `PONG` khi server thăm dò. |
+| **Client GTK 4 (`chess-client`)** | **100% C11** | Giao diện Linux thuần C + GTK 4. |
+| **Client Desktop nâng cao (`desktop/`)** | **Python 3 + PySide6** | Chỉ làm lớp vỏ giao diện đồ họa (Kaio Material 3); **không tự mở socket game**, giao tiếp 100% qua tiến trình C `chess-bridge`. |
+| **Kiểm thử & Công cụ Demo (`tests/`, `scripts/`)** | **Python 3 / Lua / PowerShell** | Stress-test chịu tải, integration test, `demo_network_proof.py` và Wireshark Lua dissector. |

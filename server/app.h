@@ -16,8 +16,8 @@
 #include "clock.h"
 #include <time.h>
 
-#define MAX_CLIENTS 32         /* So ket noi TCP dong thoi toi da trong event loop */
-#define MAX_ROOMS 16           /* So phong dau 1-1 hoat dong dong thoi toi da */
+#define MAX_CLIENTS 128        /* So ket noi TCP dong thoi toi da trong event loop */
+#define MAX_ROOMS 64           /* So phong dau 1-1 hoat dong dong thoi toi da */
 #define MAX_POS_HISTORY 104    /* Lich su vi tri tu nuoc bat thuan nghich gan nhat (luat lap 3 lan) */
 #define MAX_PENDING_INVITES 8  /* So loi moi thach dau toi da nam trong hang doi cua mot client */
 
@@ -49,6 +49,10 @@ typedef struct {
     InviteItem invites[MAX_PENDING_INVITES]; /* Hang doi cac loi moi thach dau den client nay */
     int closing;                /* Co danh dau ngat ket noi an toan cuoi vong lap */
     time_t connected;           /* Moc thoi gian accept() de kiem tra timeout HELLO (15s) */
+    time_t last_activity;       /* Moc nhan du lieu/lenh gan nhat de kich hoat server PING tham do */
+    time_t ping_sent_at;        /* Moc server chu dong gui PING tham do (0 neu chua gui) */
+    int64_t ping_sent_ms;       /* Moc monotonic (ms) de tinh RTT khi client phan hoi PONG */
+    int awaiting_pong;          /* 1 neu dang cho client phan hoi PONG sau khi server ping lai */
     char last_game_req_id[65];  /* request_id gan nhat da commit MOVE/RESIGN (chong gui dup) */
     int last_game_id;           /* ID van dau gan nhat (games.id) de phuc vu REMATCH */
     int last_opponent;          /* Slot doi thu gan nhat (-1 neu khong co) */

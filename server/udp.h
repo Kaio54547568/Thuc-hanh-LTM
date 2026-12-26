@@ -12,7 +12,7 @@
 #include "cJSON.h"
 #include <time.h>
 
-#define UDP_MAX_SPECTATORS 64   /* So khan gia UDP toi da server theo doi dong thoi */
+#define UDP_MAX_SPECTATORS 128  /* So khan gia UDP toi da server theo doi dong thoi */
 #define UDP_KEEPALIVE_SEC  15   /* Xoa khan gia neu qua 15 giay khong nhan UDP_HELLO */
 
 /* Thong tin mot khan gia dang xem mot phong qua UDP. */

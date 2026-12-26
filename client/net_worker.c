@@ -152,6 +152,22 @@ static gpointer network_worker(gpointer data) {
                 if (stream_feed(in, bytes, (size_t)n)) break;
                 int rc;
                 while ((rc = stream_next(in, &j)) == 1) {
+                    /* Tu dong phan hoi PONG ngay tai luong mang C khi server chu dong PING tham do. */
+                    if (!strcmp(json_string(j, "type"), "PING")) {
+                        cJSON *pong = message("PONG");
+                        const char *rid = json_string(j, "request_id");
+                        if (*rid) cJSON_AddStringToObject(pong, "request_id", rid);
+                        const cJSON *ts = cJSON_GetObjectItemCaseSensitive(j, "ts");
+                        if (cJSON_IsNumber(ts)) cJSON_AddNumberToObject(pong, "ts", ts->valuedouble);
+                        if (stream_queue(out, pong) != 0) {
+                            cJSON_Delete(pong);
+                            cJSON_Delete(j);
+                            goto done;
+                        }
+                        cJSON_Delete(pong);
+                        cJSON_Delete(j);
+                        continue;
+                    }
                     if (!strcmp(json_string(j, "type"), "WATCH_OK")) {
                         const cJSON *rid_j = cJSON_GetObjectItemCaseSensitive(j, "room_id");
                         const cJSON *port_j = cJSON_GetObjectItemCaseSensitive(j, "udp_port");

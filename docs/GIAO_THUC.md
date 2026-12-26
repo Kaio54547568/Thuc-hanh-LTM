@@ -15,14 +15,19 @@ Mọi tính năng mới khi tích hợp phải tuân thủ đúng tên `type`, k
 * **Định danh request:** Mọi request từ client đều phải có `"request_id"` (chuỗi 1–64 ký tự). Server trả lại cùng `"request_id"` trong phản hồi trực tiếp (`OK`, `ERROR`, `AUTH_OK`, `PONG`, `REPLAY_DATA`...).
 * **Chống gửi đúp (Idempotency):** Server lưu `last_request_id` gần nhất của phiên đối với lệnh `MOVE`/`RESIGN` để tránh thực thi lặp khi client reconnect và gửi lại.
 
-### 1.2. Đo độ trễ (RTT)
+### 1.2. Đo độ trễ (RTT) & Server Heartbeat Ping (khi người chơi không phản hồi)
 ```json
-// Client -> Server
+// Client -> Server (đo RTT chủ động)
 {"type":"PING","request_id":"p1","ts":1733040000123,"last_rtt_ms":14}
 // Server -> Client
 {"type":"PONG","request_id":"p1","ts":1733040000123,"server_ts":1733040000130}
+
+// Server -> Client (Server chủ động thăm dò khi client im lặng quá 20s)
+{"type":"PING","request_id":"srv-ping-0-1733040020","ts":1733040020000}
+// Client (client/net_worker.c tự động phản hồi ngay) -> Server
+{"type":"PONG","request_id":"srv-ping-0-1733040020","ts":1733040020000}
 ```
-Client tính `rtt_ms = now_ms - ts` và có thể gửi kèm `last_rtt_ms` ở lần `PING` kế tiếp để server cập nhật `latency_ms` trong `LOBBY` và `SERVER_STATS`.
+Client tính `rtt_ms = now_ms - ts` và gửi kèm `last_rtt_ms` ở lần `PING` kế tiếp để server cập nhật `latency_ms` trong `LOBBY` và `SERVER_STATS`. Ngược lại, nếu client im lặng quá `CHESS_IDLE_PING_SEC` (mặc định **20 giây**), server chủ động gửi `PING` thăm dò (`PING_PROBE`); nếu sau `CHESS_PONG_TIMEOUT_SEC` (mặc định **10 giây**) không nhận được `PONG`, server ghi log `HEARTBEAT_TIMEOUT` và ngắt kết nối (kích hoạt thời gian chờ khôi phục `RESUME` 15 giây nếu đang trong trận).
 
 ### 1.3. Kênh UDP cho Khách xem (Spectator)
 * **Cổng UDP:** Server mở socket UDP tại `udp_port` (mặc định `tcp_port + 1`, trả về trong `AUTH_OK` / `WATCH_OK`).

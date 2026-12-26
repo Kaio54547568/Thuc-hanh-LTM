@@ -240,11 +240,72 @@ def run_demo(host: str, port: int, db_path: Path | None):
         w2.send("RESIGN", room_id=ai_s0["room_id"])
         w2.until("GAME_OVER")
 
-        banner("HOAN THANH 6/6 KICH BAN CHUNG MINH TANG MANG!")
+        banner("HOAN THANH 6/6 KICH BAN TREN SERVER!")
     finally:
         udp_sock.close()
         for p in peers:
             p.close()
+
+
+def run_heartbeat_demo():
+    """Kich ban 7: Chung minh server tu dong gui PING tham do khi nguoi choi im lang."""
+    banner("7. SERVER CHU DONG PING LAI KHI NGUOI CHOI KHONG PHAN HOI (HEARTBEAT)")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    with tempfile.TemporaryDirectory(prefix="chess-hb-") as tmp:
+        db_file = Path(tmp) / "hb.db"
+        log_file = Path(tmp) / "hb.log"
+        env = dict(__import__("os").environ, CHESS_IDLE_PING_SEC="1", CHESS_PONG_TIMEOUT_SEC="2")
+        proc = subprocess.Popen(
+            [str(SERVER_BIN), "127.0.0.1", str(port), str(db_file), str(log_file)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env
+        )
+        alive = zombie = None
+        try:
+            for _ in range(60):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), 0.2):
+                        break
+                except OSError:
+                    time.sleep(0.05)
+
+            alive = RawClient("127.0.0.1", port, "ALIVE")
+            zombie = RawClient("127.0.0.1", port, "ZOMBIE")
+            alive.send("HELLO", name="AlivePlayer")
+            alive.until("WELCOME")
+            zombie.send("HELLO", name="ZombiePlayer")
+            zombie.until("WELCOME")
+
+            # Cho 1s im lang -> server tu gui PING tham do xuong ca 2 client.
+            probe_alive = alive.until("PING")
+            probe_zombie = zombie.until("PING")
+            print(f"  -> Server chu dong gui PING tham do sau 1s im lang: req_id={probe_alive['request_id']}")
+
+            # Client 'alive' phan hoi PONG -> tiep tuc song sot.
+            alive.send("PONG", ts=probe_alive.get("ts", 0))
+            print("  [OK] AlivePlayer tra loi PONG -> giu ket noi va cap nhat RTT tren server.")
+
+            # Client 'zombie' gia lap treo mang khong tra PONG -> server ngat sau 2s.
+            zombie.sock.settimeout(4.0)
+            disconnected = False
+            deadline = time.monotonic() + 4.0
+            while time.monotonic() < deadline:
+                try:
+                    zombie.recv()
+                except EOFError:
+                    disconnected = True
+                    break
+            assert disconnected, "Server did not disconnect unresponsive zombie client!"
+            alive.send("LIST")
+            alive.until("LOBBY")
+            print(f"  [OK] ZombiePlayer khong tra PONG sau 2s -> bi server ngat ket noi; AlivePlayer van hoat dong binh thuong!")
+        finally:
+            if alive: alive.close()
+            if zombie: zombie.close()
+            proc.terminate()
+            proc.wait(timeout=5)
 
 
 def main():
@@ -284,6 +345,8 @@ def main():
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+    run_heartbeat_demo()
+    banner("HOAN THANH 7/7 KICH BAN CHUNG MINH TANG MANG!")
 
 
 if __name__ == "__main__":

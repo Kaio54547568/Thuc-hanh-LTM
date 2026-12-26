@@ -11,10 +11,10 @@ import os
 from pathlib import Path
 from PySide6.QtGui import QFontDatabase, QFont
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QTimer, QProcess
+from PySide6.QtCore import Qt, QTimer, QProcess, QPropertyAnimation, QEasingCurve
 from PySide6.QtWidgets import (QApplication, QMainWindow, QStackedWidget, QMessageBox,
-    QListWidgetItem, QDialog, QVBoxLayout, QPlainTextEdit, QFileDialog)
-from desktop.core.theme_manager import ThemeManager, STYLE
+    QListWidgetItem, QDialog, QVBoxLayout, QPlainTextEdit, QFileDialog, QGraphicsOpacityEffect)
+from desktop.core.theme_manager import ThemeManager, load_kaio_fonts, build_stylesheet
 from desktop.core.transport import Transport
 from desktop.widgets.common import label, button
 from desktop.widgets.board_2d import INITIAL, square
@@ -37,13 +37,13 @@ def fen_board(fen):
 class ChessWindow(QMainWindow):
     def __init__(self, config_path=None):
         super().__init__()
-        if not QFontDatabase.families() and os.name == "nt":
-            QFontDatabase.addApplicationFont(str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"))
-            QApplication.instance().setFont(QFont("Segoe UI", 10))
-        self.setWindowTitle("Cờ Vua Mạng · Desktop")
+        load_kaio_fonts()
+        self.setWindowTitle("Cờ Vua Mạng · Kaio Desktop")
         self.resize(1360, 860)
         self.setMinimumSize(1024, 700)
         self.settings = ThemeManager(config_path)
+        self._last_appearance = ""
+        self._fade_anim = None
         self.translations = []
         self.username = ""
         self.elo = 1200
@@ -76,11 +76,38 @@ class ChessWindow(QMainWindow):
         self.ping_timer = QTimer(self)
         self.ping_timer.timeout.connect(self.ping)
         self.ping_timer.start(5000)
-        self.setStyleSheet(STYLE)
+        self.apply_appearance()
         self.statusBar().showMessage(self.settings.tr("Sẵn sàng", "Ready"))
         self.lobby_timer = QTimer(self)
         self.lobby_timer.timeout.connect(self.refresh_live)
         self.lobby_timer.start(10000)
+
+    def apply_appearance(self):
+        mode = self.settings.data.get("appearance", "light")
+        if mode != self._last_appearance:
+            self._last_appearance = mode
+            self.setStyleSheet(build_stylesheet(mode))
+
+    def toggle_appearance(self):
+        cur = self.settings.data.get("appearance", "light")
+        self.settings.set(appearance="dark" if cur == "light" else "light")
+
+    def switch_view(self, widget):
+        if self.stack.currentWidget() is widget:
+            return
+        self.stack.setCurrentWidget(widget)
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        effect = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(170)
+        anim.setStartValue(0.35)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.finished.connect(lambda: widget.setGraphicsEffect(None) if isValid(widget) else None)
+        self._fade_anim = anim
+        anim.start()
 
     def lab(self, vi, en, role=None):
         w = label(self.settings.tr(vi, en), role)
@@ -88,12 +115,13 @@ class ChessWindow(QMainWindow):
             self.translations.append((w, vi, en))
         return w
 
-    def btn(self, vi, en, callback=None, primary=False):
-        w = button(self.settings.tr(vi, en), callback, primary)
+    def btn(self, vi, en, callback=None, primary=False, role=None):
+        w = button(self.settings.tr(vi, en), callback, primary, role)
         self.translations.append((w, vi, en))
         return w
 
     def retranslate(self):
+        self.apply_appearance()
         self.translations = [(w, vi, en) for w, vi, en in self.translations if isValid(w)]
         for widget, vi, en in self.translations:
             widget.setText(self.settings.tr(vi, en))
@@ -139,19 +167,34 @@ class ChessWindow(QMainWindow):
     def notice(self, text):
         self.statusBar().showMessage(text)
         self.auth.error.setText(text)
+        self.auth.error.setVisible(bool(text))
+
+    def _rtt_role(self):
+        if not self.connected:
+            return "rttBad"
+        if self.rtt <= 60:
+            return "rttGood"
+        if self.rtt <= 180:
+            return "rttMid"
+        return "rttBad"
 
     def update_identity(self):
+        self.lobby.avatar.setText(self.username[:1].upper() if self.username else "?")
         self.lobby.identity.setText(f"{self.username} · Elo {self.elo}")
+        rtt_role = self._rtt_role()
         ping = f"RTT TCP · {self.rtt} ms" if self.connected else "Offline"
-        self.lobby.ping.setText(ping)
+        self.lobby.ping.setObjectName(rtt_role)
+        self.lobby.ping.setText("• " + ping)
+        self.lobby.ping.style().unpolish(self.lobby.ping)
+        self.lobby.ping.style().polish(self.lobby.ping)
         if self.watching:
             seq_txt = f"seq #{self.udp_seq} · " if self.udp_seq > 0 else ""
             view_txt = f"{self.udp_viewers} " + self.settings.tr("khán giả", "viewers") + " · "
             self.match.connection.setObjectName("udpBadge")
             self.match.connection.setText(f"UDP Live · {seq_txt}{view_txt}{ping}")
         else:
-            self.match.connection.setObjectName("badge")
-            self.match.connection.setText("● " + ping)
+            self.match.connection.setObjectName(rtt_role)
+            self.match.connection.setText("• " + ping)
         self.match.connection.style().unpolish(self.match.connection)
         self.match.connection.style().polish(self.match.connection)
 
@@ -179,7 +222,7 @@ class ChessWindow(QMainWindow):
         self.state = {}
         self.auth.busy(False)
         self.auth.resume.setVisible(bool(self.token))
-        self.stack.setCurrentWidget(self.auth)
+        self.switch_view(self.auth)
         self.update_identity()
         self.lobby.players.clear()
         self.lobby.invites.clear()
@@ -195,7 +238,7 @@ class ChessWindow(QMainWindow):
             self.token = event.get("session_token", "")
             self.auth.busy(False)
             self.lobby.profile_name.setText(self.username)
-            self.stack.setCurrentWidget(self.lobby)
+            self.switch_view(self.lobby)
             self.update_identity()
             self.ping()
             self.send("LIST")
@@ -231,7 +274,8 @@ class ChessWindow(QMainWindow):
             per_player = self.settings.tr("mỗi bên", "per player")
             if event.get("time_control") not in (None, "", "untimed"):
                 control = f"{control} {per_player}"
-            item = QListWidgetItem(f"{event.get('from')} · {event.get('from_elo', 1200)} · {control}")
+            pos = event.get("queue_pos", self.lobby.invites.count() + 1)
+            item = QListWidgetItem(f"#{pos} · {event.get('from')} · {event.get('from_elo', 1200)} Elo · {control}")
             item.setData(Qt.UserRole, event["invite_id"])
             self.lobby.invites.addItem(item)
             self.lobby.invites.setCurrentItem(item)
@@ -276,6 +320,25 @@ class ChessWindow(QMainWindow):
             self.show_pgn(event.get("pgn", ""))
         elif kind == "PROFILE_DATA":
             self.lobby.profile.setText(f"{event.get('username')} · {event.get('elo')} Elo · W {event.get('wins')} / L {event.get('losses')} / D {event.get('draws')}")
+            hist = event.get("elo_history", [])
+            if hist:
+                parts = [f"#{h.get('game_id', 0)}: {h.get('old_elo')}→{h.get('new_elo')} ({h.get('delta', 0):+d})" for h in hist[-6:]]
+                prefix = self.settings.tr("Biến động Elo gần nhất: ", "Recent Elo history: ")
+                self.lobby.elo_trail.setText(prefix + "  ·  ".join(parts))
+            else:
+                self.lobby.elo_trail.setText(self.settings.tr("Chưa có biến động Elo.", "No Elo history yet."))
+        elif kind == "STATS_DATA":
+            title = self.settings.tr("Thống kê tải Server", "Server Load Stats")
+            max_c = event.get('max_clients', 128)
+            max_r = event.get('max_rooms', 64)
+            body = "\n".join([
+                f"{self.settings.tr('Kết nối TCP hiện tại', 'Active TCP connections')}: {event.get('connections', 0)} / {max_c}",
+                f"{self.settings.tr('Phòng đang đấu', 'Active rooms')}: {event.get('active_rooms', 0)} / {max_r}",
+                f"{self.settings.tr('Khán giả UDP', 'UDP spectators')}: {event.get('spectators', 0)}",
+                f"{self.settings.tr('Độ trễ RTT trung bình', 'Average TCP RTT')}: {event.get('avg_rtt_ms', 0)} ms",
+                f"{self.settings.tr('Thời gian hoạt động', 'Server uptime')}: {event.get('uptime_sec', 0)} s",
+            ])
+            self.show_text(title, body)
         elif kind == "HISTORY_DATA":
             self.lobby.history.clear()
             for game in event.get("games", []):
@@ -361,7 +424,7 @@ class ChessWindow(QMainWindow):
             if self.settings.data["sound"]:
                 QApplication.beep()
         self.match.replay_slider.hide()
-        self.stack.setCurrentWidget(self.match)
+        self.switch_view(self.match)
         if interactive:
             room, ply = self.room, event.get("ply", 0)
             QTimer.singleShot(0, lambda: self.request_legal(room, ply))
@@ -390,7 +453,7 @@ class ChessWindow(QMainWindow):
         self.match.board.interactive = False
         self.state = {}
         self.room = -1
-        self.stack.setCurrentWidget(self.lobby)
+        self.switch_view(self.lobby)
         self.send("LIST")
 
     def offer(self, event):

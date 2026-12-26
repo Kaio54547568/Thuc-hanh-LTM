@@ -26,15 +26,50 @@ static volatile sig_atomic_t running = 1;
 static time_t server_started_at = 0;
 static int next_invite_id = 1;
 
+/* Doc thoi gian im lang (giay) truoc khi server chu dong gui PING tham do client. */
+static int server_idle_ping_sec(void) {
+    const char *env = getenv("CHESS_IDLE_PING_SEC");
+    if (!env || !*env) return 20;
+    char *end = NULL;
+    long v = strtol(env, &end, 10);
+    if (!end || *end || v < 0 || v > 3600) return 20;
+    return (int)v;
+}
+
+/* Doc thoi gian cho PONG (giay) sau khi server gui PING tham do truoc khi dong ket noi. */
+static int server_pong_timeout_sec(void) {
+    const char *env = getenv("CHESS_PONG_TIMEOUT_SEC");
+    if (!env || !*env) return 10;
+    char *end = NULL;
+    long v = strtol(env, &end, 10);
+    if (!end || *end || v < 1 || v > 300) return 10;
+    return (int)v;
+}
+
 static void stop_server(int signum) {
     (void)signum;
     running = 0;
 }
 
 void emit(int i, const cJSON *j) {
-    /* Neu slow client lam tran hang doi gui -> danh dau dong ket noi de bao ve server. */
+    /* Buoc 1: Dong khung [4-byte big-endian + JSON] vao hang doi gui non-blocking. */
+    size_t before = clients[i].out.size;
     if (stream_queue(&clients[i].out, j) != 0) {
+        /* Neu slow client lam tran hang doi gui -> danh dau dong ket noi de bao ve server. */
+        log_write(LOG_WARN, "SEND_OVERFLOW slot=%d user=%s",
+                  i, clients[i].name[0] ? clients[i].name : "<anon>");
         clients[i].closing = 1;
+        return;
+    }
+
+    /* Buoc 2: Ghi log chieu gui TCP (doi xung voi RECV, bo qua PONG, tuyet doi an token). */
+    const char *type = json_string(j, "type");
+    if (*type && strcmp(type, "PONG") != 0) {
+        const char *req_id = json_string(j, "request_id");
+        size_t framed_bytes = clients[i].out.size - before;
+        log_write(LOG_NET, "SEND slot=%d user=%s type=%s bytes=%zu req_id=%s",
+                  i, clients[i].name[0] ? clients[i].name : "<anon>",
+                  type, framed_bytes, *req_id ? req_id : "-");
     }
 }
 
@@ -196,7 +231,7 @@ static void handle_request(int i, cJSON *req) {
     const char *id = json_string(req, "request_id");
 
     /* Ghi log moi ban tin mang den (khong bao gio ghi password/session_token). */
-    if (strcmp(type, "PING") != 0) {
+    if (strcmp(type, "PING") != 0 && strcmp(type, "PONG") != 0) {
         log_write(LOG_NET, "RECV slot=%d user=%s type=%s req_id=%s",
                   i, c->name[0] ? c->name : "<anon>",
                   *type ? type : "-", *id ? id : "-");
@@ -256,7 +291,20 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 2: Cac lenh tien ich, do RTT & giam sat tai server (PING, LIST, SERVER_STATS). */
+    /* Buoc 2: Cac lenh tien ich, do RTT, phan hoi heartbeat PONG & giam sat tai server. */
+    if (strcmp(type, "PONG") == 0) {
+        if (c->awaiting_pong) {
+            int64_t rtt_ms = clock_now_ms() - c->ping_sent_ms;
+            if (rtt_ms < 0) rtt_ms = 0;
+            if (rtt_ms > 60000) rtt_ms = 60000;
+            c->latency_ms = (int)rtt_ms;
+            c->awaiting_pong = 0;
+            c->ping_sent_at = 0;
+            log_write(LOG_NET, "PONG_OK slot=%d user=%s rtt_ms=%d",
+                      i, c->name[0] ? c->name : "<anon>", c->latency_ms);
+        }
+        return;
+    }
     if (strcmp(type, "PING") == 0) {
         const cJSON *rtt = cJSON_GetObjectItemCaseSensitive(req, "last_rtt_ms");
         if (cJSON_IsNumber(rtt) && rtt->valueint >= 0 && rtt->valueint <= 60000) {
@@ -299,7 +347,9 @@ static void handle_request(int i, cJSON *req) {
         cJSON *st = message("STATS_DATA");
         cJSON_AddStringToObject(st, "request_id", id);
         cJSON_AddNumberToObject(st, "connections", conns);
+        cJSON_AddNumberToObject(st, "max_clients", MAX_CLIENTS);
         cJSON_AddNumberToObject(st, "active_rooms", active_rooms);
+        cJSON_AddNumberToObject(st, "max_rooms", MAX_ROOMS);
         cJSON_AddNumberToObject(st, "spectators", spectators);
         cJSON_AddNumberToObject(st, "avg_rtt_ms", rtt_count ? (double)(rtt_sum / rtt_count) : 0.0);
         cJSON_AddNumberToObject(st, "uptime_sec",
@@ -570,8 +620,12 @@ int main(int argc, char **argv) {
                 if (slot < 0 || net_nonblock(fd) != 0) {
                     net_close(fd);
                 } else {
+                    time_t accept_now = time(NULL);
                     clients[slot].fd = fd;
-                    clients[slot].connected = time(NULL);
+                    clients[slot].connected = accept_now;
+                    clients[slot].last_activity = accept_now;
+                    clients[slot].awaiting_pong = 0;
+                    clients[slot].ping_sent_at = 0;
                     log_write(LOG_NET, "Accepted connection slot=%d", slot);
                 }
             }
@@ -591,6 +645,7 @@ int main(int argc, char **argv) {
                 if (n == 0 || (n < 0 && !net_would_block())) {
                     c->closing = 1;
                 } else if (n > 0) {
+                    c->last_activity = time(NULL);
                     if (stream_feed(&c->in, buf, (size_t)n) != 0) {
                         c->closing = 1;
                     } else {
@@ -605,14 +660,39 @@ int main(int argc, char **argv) {
                 }
             }
 
-            if (!c->closing && stream_flush(&c->out, c->fd) != 0) c->closing = 1;
-            if (!c->name[0] && time(NULL) - c->connected >= 15) c->closing = 1;
             time_t inv_now = time(NULL);
+            if (!c->name[0] && inv_now - c->connected >= 15) c->closing = 1;
+
+            /* Neu nguoi choi im lang qua nguong -> server chu dong PING tham do; qua han khong tra PONG -> ngat. */
+            int idle_ping_sec = server_idle_ping_sec();
+            int pong_timeout_sec = server_pong_timeout_sec();
+            if (!c->closing && c->name[0] && idle_ping_sec > 0) {
+                if (!c->awaiting_pong && inv_now - c->last_activity >= idle_ping_sec) {
+                    cJSON *probe = message("PING");
+                    char pid[40];
+                    snprintf(pid, sizeof(pid), "srv-ping-%d-%ld", i, (long)inv_now);
+                    cJSON_AddStringToObject(probe, "request_id", pid);
+                    cJSON_AddNumberToObject(probe, "ts", (double)clock_epoch_ms());
+                    c->awaiting_pong = 1;
+                    c->ping_sent_at = inv_now;
+                    c->ping_sent_ms = clock_now_ms();
+                    log_write(LOG_NET, "PING_PROBE slot=%d user=%s idle_sec=%ld",
+                              i, c->name, (long)(inv_now - c->last_activity));
+                    emit(i, probe);
+                    cJSON_Delete(probe);
+                } else if (c->awaiting_pong && inv_now - c->ping_sent_at >= pong_timeout_sec) {
+                    log_write(LOG_WARN, "HEARTBEAT_TIMEOUT slot=%d user=%s wait_sec=%ld",
+                              i, c->name, (long)(inv_now - c->ping_sent_at));
+                    c->closing = 1;
+                }
+            }
+
             for (int m = 0; m < MAX_PENDING_INVITES; m++) {
                 if (c->invites[m].active && inv_now - c->invites[m].created_at >= 30) {
                     close_invite_slot(i, m, "expired");
                 }
             }
+            if (!c->closing && stream_flush(&c->out, c->fd) != 0) c->closing = 1;
             if (c->closing) disconnect_client(i);
         }
 

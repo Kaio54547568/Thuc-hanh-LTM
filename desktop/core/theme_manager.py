@@ -1,13 +1,509 @@
-"""Validated, atomic settings persistence. No passwords or session tokens on disk."""
+"""Kaio Material 3 Design System tokens, font loader, and atomic settings persistence.
+
+No passwords or session tokens are stored on disk.
+"""
 import json
 import os
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QStandardPaths, QSaveFile, QIODevice
+from PySide6.QtGui import QFontDatabase, QFont
+from PySide6.QtWidgets import QApplication
 
-THEMES = {"green": ("#EEEED2", "#769656"), "wood": ("#F0D9B5", "#B58863"),
-          "slate": ("#4B5563", "#1F2937")}
-DEFAULTS = dict(theme="green", pieces="classic", renderer="2d", coordinates=True,
-                sound=True, highlights=True, language="vi", host="127.0.0.1", port=5555)
+THEMES = {
+    "green": ("#EEEED2", "#769656"),
+    "wood": ("#F0D9B5", "#B58863"),
+    "kaio": ("#FBF1E3", "#B5835A"),
+    "slate": ("#4B5563", "#1F2937"),
+}
+DEFAULTS = dict(
+    appearance="light",
+    theme="green",
+    pieces="classic",
+    renderer="2d",
+    coordinates=True,
+    sound=True,
+    highlights=True,
+    language="vi",
+    host="127.0.0.1",
+    port=5555,
+)
+
+_FONTS_LOADED = False
+
+
+def load_kaio_fonts():
+    """Load bundled Be Vietnam Pro & Bricolage Grotesque TTF fonts once."""
+    global _FONTS_LOADED
+    if _FONTS_LOADED:
+        return
+    fonts_dir = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+    if fonts_dir.is_dir():
+        for ttf in sorted(fonts_dir.glob("*.ttf")):
+            QFontDatabase.addApplicationFont(str(ttf))
+    app = QApplication.instance()
+    if app is not None:
+        families = set(QFontDatabase.families())
+        if "Be Vietnam Pro" in families:
+            app.setFont(QFont("Be Vietnam Pro", 10))
+        elif not families and os.name == "nt":
+            QFontDatabase.addApplicationFont(
+                str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf")
+            )
+            app.setFont(QFont("Segoe UI", 10))
+    _FONTS_LOADED = True
+
+
+KAIO_PALETTES = {
+    "light": {
+        "bg": "#fff8f1",
+        "surface_lowest": "#ffffff",
+        "surface_low": "#fcf2e5",
+        "surface_container": "#f6eddf",
+        "surface_high": "#f0e7d9",
+        "surface_highest": "#eae1d4",
+        "glass_rail": "rgba(255, 252, 247, 228)",
+        "glass_card": "rgba(255, 255, 255, 238)",
+        "ink": "#0b3c5d",
+        "on_surface": "#1f1b13",
+        "on_surface_variant": "#4f4635",
+        "outline": "#817663",
+        "outline_variant": "#d2c5af",
+        "primary": "#d41511",
+        "primary_hover": "#b8110e",
+        "primary_pressed": "#990d0a",
+        "on_primary": "#ffffff",
+        "primary_container": "#ffdad5",
+        "on_primary_container": "#410000",
+        "secondary": "#0f79ad",
+        "secondary_hover": "#0c6591",
+        "secondary_container": "#c9e6ff",
+        "on_secondary_container": "#001e2f",
+        "tertiary_container": "#cee5ff",
+        "on_tertiary_container": "#001d32",
+        "danger_bg": "#ffdad6",
+        "danger_fg": "#8c1414",
+        "danger_border": "#e8a59e",
+        "danger_hover": "#ffcac4",
+        "rtt_good_bg": "#dcf5e7",
+        "rtt_good_fg": "#0b5a34",
+        "rtt_good_border": "#96d4b3",
+        "rtt_mid_bg": "#fef0d1",
+        "rtt_mid_fg": "#7a4c00",
+        "rtt_mid_border": "#e5be70",
+        "rtt_bad_bg": "#ffdad6",
+        "rtt_bad_fg": "#8c1414",
+        "rtt_bad_border": "#e89f97",
+        "elo_bg": "#fff0cc",
+        "elo_fg": "#6b4500",
+        "elo_border": "#e6c373",
+        "udp_bg": "#c9e6ff",
+        "udp_fg": "#003f5e",
+        "udp_border": "#7dc1eb",
+        "clock_idle_bg": "#f0e7d9",
+        "clock_idle_fg": "#1f1b13",
+        "avatar_bg": "#0b3c5d",
+        "avatar_fg": "#fff8f1",
+        "scroll_handle": "#c7baa3",
+        "scroll_hover": "#a6977f",
+        "ambient_a": (212, 21, 17, 24),
+        "ambient_b": (15, 121, 173, 24),
+    },
+    "dark": {
+        "bg": "#16130b",
+        "surface_lowest": "#110e07",
+        "surface_low": "#1f1b13",
+        "surface_container": "#231f17",
+        "surface_high": "#2e2a21",
+        "surface_highest": "#39342b",
+        "glass_rail": "rgba(35, 31, 23, 232)",
+        "glass_card": "rgba(38, 33, 25, 242)",
+        "ink": "#f5ede0",
+        "on_surface": "#eae1d4",
+        "on_surface_variant": "#d2c5af",
+        "outline": "#9b8f7b",
+        "outline_variant": "#4f4635",
+        "primary": "#d9382e",
+        "primary_hover": "#ea493f",
+        "primary_pressed": "#b82920",
+        "on_primary": "#ffffff",
+        "primary_container": "#5e1a16",
+        "on_primary_container": "#ffdad5",
+        "secondary": "#8bceff",
+        "secondary_hover": "#a9dcff",
+        "secondary_container": "#004b6f",
+        "on_secondary_container": "#c9e6ff",
+        "tertiary_container": "#1f4a6c",
+        "on_tertiary_container": "#cee5ff",
+        "danger_bg": "#4d1a19",
+        "danger_fg": "#ffb4ab",
+        "danger_border": "#7a2c29",
+        "danger_hover": "#632220",
+        "rtt_good_bg": "#153826",
+        "rtt_good_fg": "#8ce6b3",
+        "rtt_good_border": "#265c40",
+        "rtt_mid_bg": "#3f2e0f",
+        "rtt_mid_fg": "#ffd27d",
+        "rtt_mid_border": "#6b4f1b",
+        "rtt_bad_bg": "#4d1a19",
+        "rtt_bad_fg": "#ffb4ab",
+        "rtt_bad_border": "#7a2c29",
+        "elo_bg": "#3c2c10",
+        "elo_fg": "#f7d07a",
+        "elo_border": "#694d1c",
+        "udp_bg": "#0b344d",
+        "udp_fg": "#8bceff",
+        "udp_border": "#1d5d82",
+        "clock_idle_bg": "#2e2a21",
+        "clock_idle_fg": "#eae1d4",
+        "avatar_bg": "#8bceff",
+        "avatar_fg": "#00344e",
+        "scroll_handle": "#584f3e",
+        "scroll_hover": "#7a6e59",
+        "ambient_a": (217, 56, 46, 30),
+        "ambient_b": (139, 206, 255, 22),
+    },
+}
+
+
+def build_stylesheet(appearance="light"):
+    p = KAIO_PALETTES.get(appearance, KAIO_PALETTES["light"])
+    return f"""
+QMainWindow, QDialog {{
+    background: {p['bg']};
+    color: {p['on_surface']};
+}}
+QWidget {{
+    color: {p['on_surface']};
+    font-family: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+    font-size: 14px;
+}}
+QWidget#page {{
+    background: transparent;
+}}
+QFrame#card {{
+    background: {p['surface_low']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 20px;
+}}
+QFrame#floatCard {{
+    background: {p['glass_card']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 24px;
+}}
+QFrame#navRail {{
+    background: {p['glass_rail']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 24px;
+}}
+QFrame#boardFrame {{
+    background: {p['surface_lowest']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 20px;
+}}
+QLabel#hero {{
+    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+    font-size: 40px;
+    font-weight: 800;
+    color: {p['ink']};
+    letter-spacing: -0.6px;
+}}
+QLabel#title {{
+    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+    font-size: 25px;
+    font-weight: 700;
+    color: {p['ink']};
+}}
+QLabel#section {{
+    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: {p['ink']};
+}}
+QLabel#eyebrow {{
+    font-size: 11px;
+    font-weight: 700;
+    color: {p['secondary']};
+    letter-spacing: 1px;
+}}
+QLabel#subtitle {{
+    color: {p['on_surface_variant']};
+    font-size: 13px;
+}}
+QLabel#errorText {{
+    color: {p['danger_fg']};
+    font-size: 13px;
+    font-weight: 600;
+}}
+QLabel#badge {{
+    background: {p['elo_bg']};
+    color: {p['elo_fg']};
+    border: 1px solid {p['elo_border']};
+    padding: 7px 14px;
+    border-radius: 14px;
+    font-weight: 600;
+}}
+QLabel#rttGood {{
+    background: {p['rtt_good_bg']};
+    color: {p['rtt_good_fg']};
+    border: 1px solid {p['rtt_good_border']};
+    padding: 6px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#rttMid {{
+    background: {p['rtt_mid_bg']};
+    color: {p['rtt_mid_fg']};
+    border: 1px solid {p['rtt_mid_border']};
+    padding: 6px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#rttBad {{
+    background: {p['rtt_bad_bg']};
+    color: {p['rtt_bad_fg']};
+    border: 1px solid {p['rtt_bad_border']};
+    padding: 6px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#udpBadge {{
+    background: {p['udp_bg']};
+    color: {p['udp_fg']};
+    border: 1px solid {p['udp_border']};
+    padding: 7px 14px;
+    border-radius: 14px;
+    font-weight: 700;
+}}
+QLabel#chipPrimary {{
+    background: {p['primary_container']};
+    color: {p['on_primary_container']};
+    border-radius: 12px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#chipSecondary {{
+    background: {p['secondary_container']};
+    color: {p['on_secondary_container']};
+    border-radius: 12px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#chipTertiary {{
+    background: {p['tertiary_container']};
+    color: {p['on_tertiary_container']};
+    border-radius: 12px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#clockActive {{
+    background: {p['primary']};
+    color: {p['on_primary']};
+    border: 1px solid {p['primary_hover']};
+    padding: 8px 18px;
+    border-radius: 16px;
+    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', monospace;
+    font-size: 18px;
+    font-weight: 800;
+}}
+QLabel#clockIdle {{
+    background: {p['clock_idle_bg']};
+    color: {p['clock_idle_fg']};
+    border: 1px solid {p['outline_variant']};
+    padding: 8px 18px;
+    border-radius: 16px;
+    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', monospace;
+    font-size: 17px;
+    font-weight: 700;
+}}
+QLabel#avatar {{
+    background: {p['avatar_bg']};
+    color: {p['avatar_fg']};
+    border-radius: 19px;
+    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', sans-serif;
+    font-size: 16px;
+    font-weight: 800;
+}}
+QPushButton, QToolButton {{
+    background: {p['surface_container']};
+    color: {p['on_surface']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 18px;
+    padding: 10px 18px;
+    font-weight: 600;
+}}
+QPushButton:hover, QToolButton:hover {{
+    background: {p['surface_high']};
+    border-color: {p['secondary']};
+}}
+QPushButton:pressed {{
+    background: {p['surface_highest']};
+}}
+QPushButton:disabled {{
+    color: {p['outline']};
+    background: {p['surface_container']};
+    border-color: {p['outline_variant']};
+}}
+QPushButton#primary {{
+    background: {p['primary']};
+    color: {p['on_primary']};
+    border: 1px solid {p['primary']};
+    font-weight: 700;
+}}
+QPushButton#primary:hover {{
+    background: {p['primary_hover']};
+    border-color: {p['primary_hover']};
+}}
+QPushButton#primary:pressed {{
+    background: {p['primary_pressed']};
+}}
+QPushButton#tonal {{
+    background: {p['secondary_container']};
+    color: {p['on_secondary_container']};
+    border: 1px solid {p['udp_border']};
+}}
+QPushButton#tonal:hover {{
+    border-color: {p['secondary']};
+}}
+QPushButton#danger {{
+    background: {p['danger_bg']};
+    color: {p['danger_fg']};
+    border: 1px solid {p['danger_border']};
+}}
+QPushButton#danger:hover {{
+    background: {p['danger_hover']};
+    border-color: {p['primary']};
+}}
+QPushButton#navItem {{
+    background: transparent;
+    color: {p['on_surface_variant']};
+    border: 1px solid transparent;
+    border-radius: 18px;
+    padding: 11px 16px;
+    text-align: left;
+    font-weight: 600;
+}}
+QPushButton#navItem:hover {{
+    background: {p['surface_container']};
+    color: {p['on_surface']};
+}}
+QPushButton#navItem[active="true"] {{
+    background: {p['secondary_container']};
+    color: {p['on_secondary_container']};
+    border: 1px solid {p['udp_border']};
+    font-weight: 700;
+}}
+QLineEdit, QSpinBox, QComboBox {{
+    background: {p['surface_lowest']};
+    color: {p['on_surface']};
+    border: 1.5px solid {p['outline_variant']};
+    border-radius: 14px;
+    padding: 10px 14px;
+    selection-background-color: {p['secondary_container']};
+    selection-color: {p['on_secondary_container']};
+    min-height: 20px;
+}}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
+    border: 1.5px solid {p['secondary']};
+}}
+QComboBox::drop-down {{
+    border: 0;
+    width: 28px;
+}}
+QComboBox QAbstractItemView {{
+    background: {p['surface_lowest']};
+    color: {p['on_surface']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 12px;
+    padding: 4px;
+    selection-background-color: {p['secondary_container']};
+    selection-color: {p['on_secondary_container']};
+}}
+QListWidget, QTextBrowser, QPlainTextEdit, QTableWidget {{
+    background: {p['surface_lowest']};
+    color: {p['on_surface']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 16px;
+    padding: 8px;
+    selection-background-color: {p['secondary_container']};
+    selection-color: {p['on_secondary_container']};
+}}
+QListWidget::item {{
+    padding: 11px 14px;
+    border-bottom: 1px solid {p['surface_container']};
+    border-radius: 10px;
+}}
+QListWidget::item:hover {{
+    background: {p['surface_low']};
+}}
+QListWidget::item:selected {{
+    background: {p['secondary_container']};
+    color: {p['on_secondary_container']};
+    font-weight: 600;
+}}
+QMenu {{
+    background: {p['surface_lowest']};
+    color: {p['on_surface']};
+    border: 1px solid {p['outline_variant']};
+    border-radius: 16px;
+    padding: 6px;
+}}
+QMenu::item {{
+    padding: 9px 22px;
+    border-radius: 10px;
+}}
+QMenu::item:selected {{
+    background: {p['secondary_container']};
+    color: {p['on_secondary_container']};
+}}
+QCheckBox {{
+    spacing: 10px;
+    padding: 5px;
+}}
+QSplitter::handle {{
+    background: transparent;
+    width: 8px;
+}}
+QStatusBar {{
+    background: {p['surface_low']};
+    color: {p['on_surface_variant']};
+    border-top: 1px solid {p['outline_variant']};
+    padding: 4px 14px;
+    font-size: 12px;
+}}
+QScrollBar:vertical {{
+    background: transparent;
+    width: 8px;
+    margin: 4px 2px;
+}}
+QScrollBar::handle:vertical {{
+    background: {p['scroll_handle']};
+    border-radius: 4px;
+    min-height: 28px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {p['scroll_hover']};
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0px;
+}}
+QToolTip {{
+    background: {p['ink']};
+    color: {p['surface_lowest']};
+    border: 0;
+    padding: 7px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+}}
+"""
+
+
+STYLE = build_stylesheet("light")
 
 
 class ThemeManager(QObject):
@@ -30,8 +526,13 @@ class ThemeManager(QObject):
         self.validate()
 
     def validate(self):
-        for key, options in {"theme": THEMES, "pieces": ("classic", "neo"),
-                             "renderer": ("2d",), "language": ("vi", "en")}.items():
+        for key, options in {
+            "appearance": ("light", "dark"),
+            "theme": THEMES,
+            "pieces": ("classic", "neo"),
+            "renderer": ("2d",),
+            "language": ("vi", "en"),
+        }.items():
             if not isinstance(self.data[key], str) or self.data[key] not in options:
                 self.data[key] = DEFAULTS[key]
         for k in ("coordinates", "sound", "highlights"):
@@ -61,45 +562,3 @@ class ThemeManager(QObject):
 
     def tr(self, vi, en):
         return en if self.data["language"] == "en" else vi
-
-
-STYLE = """
-QMainWindow, QDialog, QWidget#page { background:#14171c; color:#f2efe9; }
-QWidget { color:#f2efe9; font-family:'Be Vietnam Pro','Segoe UI', sans-serif; font-size:14px; }
-QFrame#card { background:#1d2128; border:1px solid #2e3440; border-radius:16px; }
-QLabel#title { font-size:28px; font-weight:700; color:#f8f6f1; }
-QLabel#subtitle { color:#9ca5b4; font-size:14px; }
-QLabel#hero { font-size:44px; font-weight:800; color:#f8f6f1; letter-spacing:-0.5px; }
-QLabel#badge { background:#232f24; color:#b8e082; border:1px solid #395035; padding:8px 14px; border-radius:10px; font-weight:600; }
-QLabel#udpBadge { background:#1b2c3a; color:#7cd4fd; border:1px solid #2b4c65; padding:8px 14px; border-radius:10px; font-weight:600; }
-QLabel#clockActive { background:#6c8f3d; color:#ffffff; border:1px solid #96be5f; padding:8px 14px; border-radius:10px; font-weight:700; }
-QPushButton, QToolButton { background:#272c35; border:1px solid #3a414f;
- border-radius:10px; padding:10px 16px; font-weight:600; }
-QPushButton:hover, QToolButton:hover { background:#323945; border-color:#87ad52; }
-QPushButton:pressed { background:#1e2229; }
-QPushButton:disabled { color:#6e7684; background:#1f232a; border-color:#2a2f38; }
-QPushButton#primary { background:#7ba344; color:#ffffff; border:1px solid #94be59; }
-QPushButton#primary:hover { background:#8bb551; }
-QPushButton#danger { background:#352224; color:#ffb4ab; border:1px solid #5c3338; }
-QPushButton#danger:hover { background:#472a2d; border-color:#e06c75; }
-QLineEdit, QSpinBox, QComboBox { background:#16191f; border:1px solid #383f4d;
- border-radius:10px; padding:10px 12px; selection-background-color:#708f46; min-height:20px; }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color:#9cc665; }
-QComboBox QAbstractItemView { background:#1d2128; border:1px solid #3a414f; selection-background-color:#445a2f; }
-QListWidget, QTextBrowser, QPlainTextEdit, QTableWidget { background:#171a20;
- border:1px solid #2e3440; border-radius:10px; padding:8px; selection-background-color:#3a4f2b; }
-QListWidget::item { padding:11px 12px; border-bottom:1px solid #252a33; }
-QListWidget::item:selected { background:#324526; border-radius:8px; color:#f8f6f1; }
-QHeaderView::section { background:#252a33; padding:8px; border:0; font-weight:600; }
-QTabWidget::pane { border:0; }
-QTabBar::tab { padding:11px 20px; background:#1d2128; border-top-left-radius:10px; border-top-right-radius:10px; margin-right:4px; }
-QTabBar::tab:selected { background:#262d26; color:#bfe68a; border-bottom:2px solid #8eb855; font-weight:700; }
-QScrollArea { border:0; background:transparent; }
-QGroupBox { border:1px solid #303744; border-radius:12px; margin-top:15px; padding:15px; font-weight:600; }
-QGroupBox::title { subcontrol-origin:margin; left:12px; padding:0 6px; color:#c8d0dc; }
-QMenu { background:#21262e; border:1px solid #3d4656; border-radius:10px; padding:6px; }
-QMenu::item { padding:9px 22px; border-radius:6px; } QMenu::item:selected { background:#445c2f; }
-QCheckBox { spacing:10px; padding:5px; }
-QSplitter::handle { background:#282e38; width:5px; }
-QToolTip { background:#262c24; color:#f8f6f1; border:1px solid #85ab53; padding:6px 10px; border-radius:6px; }
-"""

@@ -21,7 +21,7 @@
 | 8 | Chuyển thông tin nước đi & quản lý phòng 1–1 (đồng bộ `STATE`, idempotency `request_id`) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/match.c`, `client/net_worker.c` |
 | 9 | Kiểm tra tính hợp lệ của nước đi (luật cờ vua FIDE đầy đủ, nhập thành, en passant, phong cấp) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c/.h`, `tests/test_core.c` |
 | 10 | Xác định kết quả ván cờ (chiếu hết, stalemate, lặp 3 lần, 50 nước, thiếu quân, timeout, disconnect) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c`, `server/match.c` |
-| 11 | Ghi log hoạt động realtime (timestamp, `NET/INFO/WARN/ERROR`, ẩn mật khẩu/token, file log) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/log.c/.h`, `server/main.c`, `server/udp.c` |
+| 11 | Ghi log hoạt động realtime (timestamp, `NET/INFO/WARN/ERROR`, 2 chiều `RECV`/`SEND` + byte, ẩn mật khẩu/token, file log) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/log.c/.h`, `server/main.c`, `server/udp.c` |
 | 12 | Chuyển kết quả và biên bản ván cờ (`GAME_OVER`, biến động Elo, xuất chuẩn PGN) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/match.c` (`end_room`, `handle_export_pgn`) |
 | 13 | Lưu thông tin ván đấu, thống kê & phát lại (SQLite 6 bảng, `PROFILE`/`HISTORY`/`REPLAY` slider) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/storage.c/.h`, `desktop/main.py`, `client/ui_replay.c` |
 | 14 | Xây dựng hệ thống tính điểm Elo ($K=32$, lưu `elo_history`, BXH `LEADERBOARD`) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/rating.c/.h`, `server/match.c` |
@@ -49,7 +49,8 @@ UDP Packet: [ JSON UTF-8 "magic":"CHESSUDP","type":"UDP_STATE","seq":k,... ]   (
 - Mọi lệnh có `request_id` (1–64 byte) để đối chiếu phản hồi và chống gửi đúp (**Idempotency**) cho `MOVE`/`RESIGN`.
 
 ### Phút 2:00 – 3:00 | Đồng thời (`poll()` + `pthread`) & Độ tin cậy
-- Server dùng **1 vòng lặp `poll()` non-blocking** phục vụ đồng thời TCP listener + 32 client + UDP socket; slow client tràn buffer bị ngắt riêng để bảo vệ server.
+- Server dùng **1 vòng lặp `poll()` non-blocking** phục vụ đồng thời TCP listener + **128 client (64 phòng đấu 1–1 & 128 khán giả UDP)** + UDP socket; slow client tràn buffer bị ngắt riêng (`SEND_OVERFLOW`), client im lặng quá 20s được server chủ động `PING` thăm dò (`PING_PROBE`) và ngắt sau 10s không phản hồi (`HEARTBEAT_TIMEOUT`).
+- **Phân định ngôn ngữ minh bạch:** Toàn bộ Backend Server (`chess-server`), tầng mạng Client (`net_worker.c`, `chess-bridge`) và Client GTK 4 viết **100% thuần C11**; chỉ lớp vỏ giao diện Desktop nâng cao (`desktop/`, Kaio Material 3 Light/Dark) dùng **Python/PySide6** gọi `chess-bridge` C (không tự mở socket).
 - AI Alpha-Beta chạy trên **luồng nền `pthread`** (sao chép thế cờ → đẩy kết quả qua `pthread_mutex_t`) để không làm khựng các trận PvP khác.
 - Server luôn là nguồn sự thật duy nhất (**Authoritative Server**): thử nước đi trên bản sao → commit SQLite transaction → mới phát `STATE` & `UDP_STATE`.
 
@@ -63,9 +64,13 @@ UDP Packet: [ JSON UTF-8 "magic":"CHESSUDP","type":"UDP_STATE","seq":k,... ]   (
    # Trên WSL Ubuntu (chấp nhận cả LAN bằng 0.0.0.0)
    ./build/chess-server 0.0.0.0 5555 chess.db server.log
    ```
-2. **Wireshark:**
-   - Chọn interface **Wi-Fi / LAN** (demo 2 máy) hoặc **Loopback** (demo 1 máy).
-   - Đặt sẵn Display Filter: `tcp.port == 5555 || udp.port == 5556`
+2. **Wireshark + Lua Dissector (`scripts/chess_dissector.lua`):**
+   - Đã cài sẵn dissector tại `%APPDATA%\Wireshark\plugins\chess_dissector.lua` → Wireshark hiển thị thẳng cột **`CHESS-TCP`** (tách rõ 4-byte length + `type` + `request_id` + JSON) và **`CHESS-UDP`** (tách `room_id`, `seq`, `ply`, kích thước `≤1400B`).
+   - **Nếu demo 1 máy (Server chạy trong WSL2):** chạy trực tiếp 1 lệnh PowerShell để live-stream từ card `lo` của WSL2 sang Wireshark Windows:
+     ```powershell
+     .\scripts\wireshark_wsl.ps1
+     ```
+   - **Nếu demo 2 máy qua LAN/Wi-Fi:** mở Wireshark chọn card Wi-Fi/Ethernet và đặt Display Filter: `chess_tcp || chess_udp || tcp.port == 5555 || udp.port == 5556`
 3. **2 cửa sổ Desktop PySide6** (trên 2 máy hoặc 2 cửa sổ cạnh nhau):
    ```powershell
    python -m desktop.main
@@ -80,7 +85,7 @@ UDP Packet: [ JSON UTF-8 "magic":"CHESSUDP","type":"UDP_STATE","seq":k,... ]   (
 | **B3** | 2.0 phút | **Chơi 1–1 & Xem trực tiếp qua UDP**: máy thứ 3 vào tab Live → `WATCH_JOIN`; 2 máy đi 4 nước Fool's Mate (`f2f3 e7e5 g2g4 d8h4#`) | Chỉ **Wireshark**: TCP 4-byte framing (`00 00 00 xx` + JSON) và gói **UDP :5556** (`UDP_HELLO`, `UDP_STATE ≤ 1400B`, `seq` tăng dần); chỉ hiệu ứng **vua đỏ**, badge **UDP Live · seq #**, biến động **Elo (+16/-16)** và **Replay slider + Xuất PGN**. |
 | **B4** | 1.5 phút | **Tính năng nâng cao**: Đấu **AI** (chỉ log `AI_THREAD start/done` chứng minh `pthread`) + bấm **Gợi ý (`HINT`)** + thanh `eval_bar` + **Custom FEN** phong cấp / **Giải đấu Knockout** | Chỉ **Log Server** thấy AI chạy trên luồng nền song song không chặn client khác. |
 | **B5** | 2.0 phút | **Chứng minh các ca không bấm được trên GUI** — chạy trực tiếp 1 lệnh: `python3 scripts/demo_network_proof.py --host 127.0.0.1 --port 5555 --db chess.db` | Cho thầy thấy trực tiếp trên terminal + Wireshark: **split frame 1 byte/lần**, **coalesced frame**, **ngắt riêng client gửi > 65536B**, **idempotency trùng `request_id`**, **chặn gian lận sai lượt/phạm luật**, **rớt mạng & `RESUME` 15s**. |
-| **B6** | 1.5 phút | **Chịu tải server** — chạy `python3 tests/stress_test.py` | Chỉ số liệu thật: **24 client đồng thời**, `avg RTT`, `p95 RTT`, 0 lỗi, `SERVER_STATS`. |
+| **B6** | 1.5 phút | **Chịu tải server (cả lớp thử) & cấu hình phần cứng** — chạy `python3 tests/stress_test.py --clients 64` | Chỉ số liệu thật: **64 client đồng thời** (20 phòng PvP + 16 UDP spectator + 4 giải đấu + 4 client độ trễ cao), `avg RTT 32ms / p95 55.5ms`, `Peak RSS 9.6 MB`, giới hạn `MAX_CLIENTS=128 / MAX_ROOMS=64` trên máy 12 cores / 7.6 GB RAM. |
 
 ### Lệnh SQLite kiểm tra nhanh lúc demo
 ```bash

@@ -1,18 +1,18 @@
 # Kiểm thử và nghiệm thu
 
-## Kết quả nghiệm thu v1.0 (Bản bảo vệ BTL — 25/12/2026)
+## Kết quả nghiệm thu v1.0 (Bản bảo vệ BTL — 26/12/2026)
 
-Môi trường kiểm thử thực tế: **Ubuntu 22.04 (WSL2)** với GCC (`-std=c11 -O2 -Wall -Wextra -Wpedantic`), GLib 2.72.4, GTK 4.6.9, SQLite 3.37.2, OpenSSL 3.0.2, Xvfb.
+Môi trường kiểm thử thực tế: **Windows 11 + WSL2 Ubuntu 22.04** (`12 cores`, `RAM 7.6 GB`, `ulimit -n = 10240`) với GCC (`-std=c11 -O2 -Wall -Wextra -Wpedantic`), GLib 2.72.4, GTK 4.6.9, SQLite 3.37.2, OpenSSL 3.0.2, Python 3.10 + PySide6 6.12.1, Wireshark 5.0.1.
 
 | Bộ kiểm thử | Lệnh chạy | Kết quả thực tế |
 |---|---|---|
 | Biên dịch sạch toàn bộ (`server`, `test-core`, `chess-client`, `chess-bridge`) | `make clean && make all` | **0 warning / 0 error** |
 | Unit test lõi (luật FIDE, perft, FEN, framing, UDP/DNS, SQLite 6 bảng, AI, Elo, clock, PBKDF2) | `make test` | **PASS 254/254 checks** |
 | Kiểm thử tích hợp TCP + UDP toàn trình (Auth/PBKDF2, Multi-invite, Reconnect 15s, UDP Spectator `≤1400B`, AI, Tournament, Replay/PGN) | `make integration` | **PASS toàn bộ 3 giai đoạn (Core + Stage 5 + Stage 6)** |
-| Kiểm thử chịu tải & độ trễ đồng thời | `make stress-test` | **PASS: 24 client đồng thời · avg RTT = 26.8 ms · p95 = 29.4 ms · 8 phòng + 4 UDP spectator + giải đấu 4 người** |
-| Kiểm thử chứng minh tầng mạng cho bảo vệ (split/coalesced frame, PBKDF2 hash, frame `>65536B`, idempotency, UDP `seq`, `RESUME`, AI `pthread`) | `python3 scripts/demo_network_proof.py` | **PASS 6/6 kịch bản** (`MOVE` xác nhận 2.1 ms, `AI_THREAD` pthread trả lời 42.7 ms, `UDP_STATE` 289–303B) |
-| Kiểm thử giao diện GTK 4 thật với server thật (2 cửa sổ, Fool's Mate, khóa bàn, chụp ảnh) | `make gui-test` | **PASS** (`build/gui-Loc.png`, `build/gui-Viet.png`) |
-| Kiểm tra cú pháp Python giao diện PySide6 & launcher | `python -m py_compile desktop/... scripts/...` | **PASS** (`desktop/` dùng chung C bridge `build/chess-bridge`) |
+| Mô phỏng chịu tải server + kết nối độ trễ cao + đo phần cứng | `python3 tests/stress_test.py --clients 64` | **PASS: 64 client đồng thời** (20 phòng PvP + 16 UDP spectator + 4 giải đấu + 4 client độ trễ cao) · **avg RTT = 32.0 ms · p95 = 55.5 ms · p99 = 134.9 ms · ~101 frames/s · Peak RSS = 9.6 MB** (`MAX_CLIENTS=128`, `MAX_ROOMS=64`) |
+| Kiểm thử chứng minh tầng mạng cho bảo vệ (split/coalesced frame, PBKDF2, frame `>65536B`, idempotency, UDP `seq`, `RESUME` 15s, AI `pthread`, **Server Heartbeat Ping/Pong**) | `python3 scripts/demo_network_proof.py` | **PASS 7/7 kịch bản** (`MOVE` 2.6 ms, `AI_THREAD` pthread 49.7 ms, `UDP_STATE` 289–294B, `PING_PROBE` phát hiện & ngắt client treo sau 2s) |
+| Kiểm thử giao diện Desktop PySide6 (Kaio Light/Dark) ↔ C bridge ↔ C server thật | `python -m unittest discover -s tests -p test_desktop.py -v` | **PASS 2/2 (3.59s)** (3 cửa sổ đồng thời, đăng ký/đăng nhập, mời đấu, đồng hồ, UDP Live, Fool's Mate, PGN, Replay, AI, Custom FEN phong cấp) |
+| Kiểm thử Wireshark 5.0.1 + Lua Dissector (`scripts/chess_dissector.lua`) | `tshark -r ... -Y "chess_tcp \|\| chess_udp"` | **PASS** — giải mã đúng `CHESS-TCP` (split/coalesced/`INVALID_FRAME_LEN=65537`) và `CHESS-UDP` (`UDP_HELLO`, `UDP_STATE`, `seq`, `ply`) |
 
 ---
 
