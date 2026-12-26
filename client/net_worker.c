@@ -7,7 +7,11 @@
  *   - Trao doi ban tin JSON voi luong GTK chinh qua GAsyncQueue (incoming/outgoing).
  */
 
+#ifdef CHESS_HEADLESS
+#include "bridge.h"
+#else
 #include "app.h"
+#endif
 #include <string.h>
 
 /* Day mot ban tin JSON vao hang doi incoming cho luong GTK xu ly. */
@@ -204,6 +208,7 @@ done:
     return NULL;
 }
 
+#ifndef CHESS_HEADLESS
 cJSON *client_command(const char *type) {
     cJSON *j = message(type);
     char id[32];
@@ -285,3 +290,4 @@ void client_on_disconnected(const char *detail) {
     ui_replay_handle_event("DISCONNECTED", NULL);
     ui_tournament_handle_event("DISCONNECTED", NULL);
 }
+#endif

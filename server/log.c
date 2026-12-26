@@ -55,6 +55,7 @@ void log_write(LogLevel level, const char *fmt, ...) {
 
     const char *tag = level_tag(level);
     fprintf(stderr, "[%s] [%s] %s\n", ts, tag, msg);
+    fflush(stderr);
     if (g_log_file) {
         fprintf(g_log_file, "[%s] [%s] %s\n", ts, tag, msg);
         fflush(g_log_file);

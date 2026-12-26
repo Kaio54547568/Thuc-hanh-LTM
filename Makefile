@@ -1,7 +1,7 @@
 CC = gcc
 PKG_CONFIG ?= pkg-config
 PYTHON ?= python3
-CPPFLAGS += -Icommon -Iserver -Ivendor
+CPPFLAGS += -Icommon -Iserver -Ivendor -D_POSIX_C_SOURCE=200809L
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Wpedantic
 COMMON = common/net.c common/protocol.c vendor/cJSON.c
 SERVER_SRCS = server/main.c server/match.c server/chess.c server/storage.c server/log.c \
@@ -10,6 +10,9 @@ CLIENT_PARTS = client/net_worker.c client/i18n.c client/ui_board.c client/ui_lob
 ifeq ($(OS),Windows_NT)
 EXE = .exe
 NETLIB = -lws2_32
+PTHREAD_LIB =
+else
+PTHREAD_LIB = -pthread
 endif
 ifeq ($(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && echo ok),ok)
 SQL_FLAGS := $(shell $(PKG_CONFIG) --cflags sqlite3)
@@ -27,14 +30,18 @@ GTK_FLAGS =
 GTK_LIBS = -lgtk-4
 endif
 XVFB := $(shell command -v xvfb-run 2>/dev/null)
-.PHONY: all core gui test integration gui-test clean
-all: core gui
+.PHONY: all core gui python-ui test integration gui-test clean
+all: core gui python-ui
+python-ui: build/chess-bridge$(EXE)
+
+build/chess-bridge$(EXE): client/bridge.c client/bridge.h client/net_worker.c $(COMMON) common/*.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags glib-2.0) client/bridge.c $(COMMON) -o $@ $(shell $(PKG_CONFIG) --libs glib-2.0) $(NETLIB)
 core: build/chess-server$(EXE) build/test-core$(EXE)
 gui: build/chess-client$(EXE)
 build:
 	mkdir -p build
 build/chess-server$(EXE): $(SERVER_SRCS) $(COMMON) common/*.h server/*.h vendor/cJSON.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) $(CRYPTO_FLAGS) $(SERVER_SRCS) $(COMMON) -o $@ $(SQL_LIBS) $(CRYPTO_LIBS) $(NETLIB) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) $(CRYPTO_FLAGS) $(SERVER_SRCS) $(COMMON) -o $@ $(SQL_LIBS) $(CRYPTO_LIBS) $(NETLIB) $(PTHREAD_LIB) -lm
 build/chess-client$(EXE): client/main.c $(CLIENT_PARTS) $(COMMON) common/*.h client/*.h vendor/cJSON.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_FLAGS) client/main.c $(CLIENT_PARTS) $(COMMON) -o $@ $(GTK_LIBS) $(NETLIB)
 build/test-core$(EXE): tests/test_core.c server/chess.c server/storage.c server/ai.c server/rating.c server/clock.c server/crypto.c $(COMMON) common/*.h server/*.h vendor/cJSON.h | build
@@ -50,4 +57,4 @@ gui-test: core build/test-gui$(EXE)
 stress-test: core
 	$(PYTHON) tests/stress_test.py
 clean:
-	rm -rf build/chess-server* build/chess-client* build/test-core* build/test-gui*
+	rm -rf build/chess-server* build/chess-client* build/chess-bridge* build/test-core* build/test-gui*

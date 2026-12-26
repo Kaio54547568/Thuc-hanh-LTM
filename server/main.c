@@ -48,6 +48,11 @@ void reply(int i, const char *type, const cJSON *req, const char *code) {
 }
 
 void error(int i, const char *code, const cJSON *req) {
+    const char *id = req ? json_string(req, "request_id") : "";
+    const char *type = req ? json_string(req, "type") : "";
+    log_write(LOG_WARN, "ERROR slot=%d user=%s type=%s code=%s req_id=%s",
+              i, clients[i].name[0] ? clients[i].name : "<anon>",
+              *type ? type : "-", code ? code : "-", *id ? id : "-");
     reply(i, "ERROR", req, code);
 }
 
@@ -189,6 +194,13 @@ static void handle_request(int i, cJSON *req) {
     Client *c = &clients[i];
     const char *type = json_string(req, "type");
     const char *id = json_string(req, "request_id");
+
+    /* Ghi log moi ban tin mang den (khong bao gio ghi password/session_token). */
+    if (strcmp(type, "PING") != 0) {
+        log_write(LOG_NET, "RECV slot=%d user=%s type=%s req_id=%s",
+                  i, c->name[0] ? c->name : "<anon>",
+                  *type ? type : "-", *id ? id : "-");
+    }
 
     if (!*id || strlen(id) > 64) {
         error(i, "BAD_REQUEST_ID", req);
@@ -471,15 +483,16 @@ static void handle_request(int i, cJSON *req) {
 int main(int argc, char **argv) {
     const char *host = (argc > 1) ? argv[1] : "127.0.0.1";
     const char *db_path = (argc > 3) ? argv[3] : "chess.db";
+    const char *log_path = (argc > 4) ? argv[4] : getenv("CHESS_LOG_FILE");
     char *end = NULL;
     long port = (argc > 2) ? strtol(argv[2], &end, 10) : 5555;
 
     if (port < 1 || port > 65535 || (end && *end)) {
-        fprintf(stderr, "Usage: server [IPv4] [port] [database]\n");
+        fprintf(stderr, "Usage: server [IPv4] [port] [database] [log_file]\n");
         return 1;
     }
 
-    log_init(NULL);
+    log_init(log_path);
     if (net_init() != 0 || !storage_open(&db, db_path)) {
         log_write(LOG_ERROR, "Network or database initialization failed");
         log_close();
@@ -534,7 +547,7 @@ int main(int argc, char **argv) {
             nfds++;
         }
 
-        if (net_poll(fds, nfds, 100) < 0) {
+        if (net_poll(fds, nfds, 30) < 0) {
             if (net_would_block()) continue;
             break;
         }
@@ -609,6 +622,8 @@ int main(int argc, char **argv) {
         udp_hub_prune_stale(&udp_hub, now);
     }
 
+    /* Cho cac luong AI nen (neu co) ket thuc truoc khi dong DB va tai nguyen. */
+    match_wait_ai_jobs();
     /* Tat server an toan: danh dau cac van dang do la 'aborted' thay vi tinh thua. */
     for (int r = 0; r < MAX_ROOMS; r++) {
         if (rooms[r].active) {

@@ -1,6 +1,22 @@
 # Kiểm thử và nghiệm thu
 
-## Bổ sung SV04/UI03 — 26/10/2026
+## Kết quả nghiệm thu v1.0 (Bản bảo vệ BTL — 25/12/2026)
+
+Môi trường kiểm thử thực tế: **Ubuntu 22.04 (WSL2)** với GCC (`-std=c11 -O2 -Wall -Wextra -Wpedantic`), GLib 2.72.4, GTK 4.6.9, SQLite 3.37.2, OpenSSL 3.0.2, Xvfb.
+
+| Bộ kiểm thử | Lệnh chạy | Kết quả thực tế |
+|---|---|---|
+| Biên dịch sạch toàn bộ (`server`, `test-core`, `chess-client`, `chess-bridge`) | `make clean && make all` | **0 warning / 0 error** |
+| Unit test lõi (luật FIDE, perft, FEN, framing, UDP/DNS, SQLite 6 bảng, AI, Elo, clock, PBKDF2) | `make test` | **PASS 254/254 checks** |
+| Kiểm thử tích hợp TCP + UDP toàn trình (Auth/PBKDF2, Multi-invite, Reconnect 15s, UDP Spectator `≤1400B`, AI, Tournament, Replay/PGN) | `make integration` | **PASS toàn bộ 3 giai đoạn (Core + Stage 5 + Stage 6)** |
+| Kiểm thử chịu tải & độ trễ đồng thời | `make stress-test` | **PASS: 24 client đồng thời · avg RTT = 26.8 ms · p95 = 29.4 ms · 8 phòng + 4 UDP spectator + giải đấu 4 người** |
+| Kiểm thử chứng minh tầng mạng cho bảo vệ (split/coalesced frame, PBKDF2 hash, frame `>65536B`, idempotency, UDP `seq`, `RESUME`, AI `pthread`) | `python3 scripts/demo_network_proof.py` | **PASS 6/6 kịch bản** (`MOVE` xác nhận 2.1 ms, `AI_THREAD` pthread trả lời 42.7 ms, `UDP_STATE` 289–303B) |
+| Kiểm thử giao diện GTK 4 thật với server thật (2 cửa sổ, Fool's Mate, khóa bàn, chụp ảnh) | `make gui-test` | **PASS** (`build/gui-Loc.png`, `build/gui-Viet.png`) |
+| Kiểm tra cú pháp Python giao diện PySide6 & launcher | `python -m py_compile desktop/... scripts/...` | **PASS** (`desktop/` dùng chung C bridge `build/chess-bridge`) |
+
+---
+
+## Bổ sung SV04/UI03 — 26/10/2026 (Lịch sử mốc cũ)
 
 Chạy trên Ubuntu 22.04 trong WSL, GTK 4.6.9. `make all test integration` và `make gui-test`.
 
