@@ -84,6 +84,7 @@ typedef struct {
     char pos_history[MAX_POS_HISTORY][96];  /* Khoa vi tri de phat hien hoa lap lai 3 lan */
     int ai_difficulty;                      /* Do sau AI (1=easy, 2=medium, 3=hard), 0 neu PvP */
     int ai_side;                            /* Phe cua AI (-1 neu khong co AI, 0=Trang, 1=Den) */
+    int ai_thinking;                        /* 1 neu worker pthread AI dang tinh nuoc di cho phong */
     int last_eval_cp;                       /* Diem danh gia the co moi nhat (centipawn cho Trang) */
 } Room;
 
@@ -156,9 +157,14 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
                       const char *time_control, const char *custom_fen);
 
 /**
- * @brief Kiem tra dong ho cua tat ca phong dang chay va tu xu thua neu het gio (timeout).
+ * @brief Kiem tra dong ho cua tat ca phong dang chay, thu ket qua AI pthread va xu timeout.
  */
 void match_tick(void);
+
+/**
+ * @brief Cho cac luong nen AI (neu co) ket thuc an toan truoc khi tat server.
+ */
+void match_wait_ai_jobs(void);
 
 /**
  * @brief Kiem tra ten lenh JSON co thuoc nhom tran dau / AI / ho so / lich su (Viet phu trach) khong.

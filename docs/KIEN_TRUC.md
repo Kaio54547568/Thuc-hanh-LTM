@@ -1,46 +1,92 @@
-# Kiến trúc và ranh giới module
+# Kiến trúc Hệ thống Chess Network Lab — v1.0
 
-```text
-GTK main thread                   Client network worker
-  widgets, clicks  --outgoing-->    TCP socket + Stream
-  render board     <--incoming--   JSON server events
-                                         |
-                                    TCP framing
-                                         |
-server/main.c: poll → Stream → dispatcher / lobby / invitation
-                                         |
-server/match.c: MOVE → chess_move(copy) → storage_move(transaction)
-                                         |
-                       commit OK → replace room state → STATE to both clients
+Tài liệu mô tả kiến trúc tổng thể, ranh giới module, thiết kế **Quản lý phòng đấu 1–1** và cơ chế **Xử lý song song** (`poll()` + `pthread`) cho buổi bảo vệ BTL môn **Lập trình mạng**.
+
+---
+
+## 1. Sơ đồ Kiến trúc Tổng thể
+
+```mermaid
+flowchart LR
+    subgraph ClientA["Client Desktop (PySide6 / GTK 4)"]
+        UI["GUI Thread\n(Auth / Lobby / Match / Replay / Tourney)"]
+        Q["GAsyncQueue / QProcess IPC\n(incoming / outgoing)"]
+        NW["client/net_worker.c (C)\npoll() 2 sockets: TCP + UDP"]
+        UI <--> Q <--> NW
+    end
+
+    subgraph Server["Server C (build/chess-server)"]
+        EV["server/main.c\nSingle-threaded poll() Event Loop\n(TCP :5555 + UDP :5556)"]
+        AUTH["server/auth.c + crypto.c\nOpenSSL PBKDF2 + Session 15s"]
+        MATCH["server/match.c + chess.c\nRoom Lifecycle, Clock, Elo, Rules"]
+        AI["server/ai.c (pthread Worker)\nAlpha-Beta Depth 1-3 + HINT"]
+        UDP["server/udp.c\nSpectator Hub (<=1400B, seq)"]
+        MOD["matchmake.c + tournament.c\nElo Queue & Knockout Bracket"]
+        LOG["server/log.c\nRealtime stderr + server.log"]
+        EV --> AUTH
+        EV --> MATCH
+        EV --> UDP
+        EV --> MOD
+        MATCH -.->|copy board / mutex queue| AI
+        EV --> LOG
+    end
+
+    DB[("SQLite 3 (chess.db)\n6 bảng + Prepared Statements\n+ Atomic Transactions")]
+
+    NW <==>|"TCP :5555\n[4B Len BE][JSON]"| EV
+    NW <-.->|"UDP :5556\nCHESSUDP <=1400B"| UDP
+    AUTH --> DB
+    MATCH --> DB
+    MOD --> DB
 ```
 
-## Lý do tách lớp
+---
 
-- `common/net.*`: khác biệt POSIX/Windows nằm ở đây. Ubuntu dùng poll(), Windows dùng WSAPoll().
-- `common/protocol.*`: chỉ làm framing/JSON và hàng đợi gửi; không biết luật cờ.
-- `server/main.c`: một luồng sở hữu clients/rooms, không cần khóa liên luồng cho trạng thái server.
-- `server/match.c`: lớp tích hợp mạng với luật và lưu trữ; kiểm tra người chơi/lượt/room_id.
-- `server/chess.*`: không phụ thuộc socket, GTK, database; có thể kiểm thử thuần C.
-- `server/storage.*`: SQLite truy vấn tham số; transaction đảm bảo nước đi và kết quả cập nhật cùng nhau.
-- `client/main.c`: worker không gọi GTK; JSON đi qua GAsyncQueue, GTK lấy tối đa 32 sự kiện mỗi tick 30ms.
+## 2. Ranh giới Module & Lý do Thiết kế
 
-## Trạng thái
+| Tầng | File nguồn | Trách nhiệm chính |
+|---|---|---|
+| **Tầng Socket đa nền tảng** | `common/net.c/.h` | Đóng gói khác biệt POSIX (`poll()`, `O_NONBLOCK`, `TCP_NODELAY`) và Winsock (`WSAPoll()`), cộng socket UDP `net_udp_bind/sendto/recvfrom`. |
+| **Tầng Framing & Giao thức** | `common/protocol.c/.h` | Đóng/mở khung TCP `[4-byte uint32 big-endian][JSON UTF-8]`, `Stream` 256 KB xử lý chia/gộp dòng byte (`partial send/recv`), không chứa logic cờ. |
+| **Event Loop & Điều phối** | `server/main.c` | Sở hữu duy nhất mảng `clients[32]` và `rooms[16]` trong 1 vòng lặp `poll(30ms)`. Xử lý Lobby, Invite Queue (tối đa 8 lời mời/người), `PING`/`PONG` RTT, `SERVER_STATS`, timeout handshake 15s & invite 30s. |
+| **Bảo mật & Phiên** | `server/auth.c/.h`, `server/crypto.c/.h` | Đăng ký/đăng nhập dùng **OpenSSL `PKCS5_PBKDF2_HMAC` (SHA-256) + salt ngẫu nhiên**, sinh `session_token` 64-hex (`RAND_bytes`), hỗ trợ **`RESUME` khôi phục ván trong grace period 15 giây**. |
+| **Luật cờ & Trận đấu** | `server/match.c`, `server/chess.c/.h`, `server/clock.c/.h` | Luật FIDE đầy đủ (nhập thành, bắt tốt qua đường, phong cấp, chiếu hết, stalemate, hòa 3 lần lặp, hòa 50 nước, thiếu lực lượng), đồng hồ cờ vua, idempotency theo `request_id`, copy-then-commit DB trước khi broadcast `STATE`. |
+| **Xử lý song song AI** | `server/ai.c/.h`, `server/match.c` | Thuật toán Alpha-Beta + quiescence/eval centipawn chạy trên **luồng nền `pthread`** (copy trạng thái bàn cờ thuần túy → trả kết quả qua mutex queue → event loop commit), **không bao giờ chặn vòng lặp `poll()`**. |
+| **Kênh UDP Spectator** | `server/udp.c/.h` | Quản lý danh sách khán giả `LIST_ROOMS` / `WATCH_JOIN` / `WATCH_LEAVE` qua TCP, phát luồng `UDP_STATE` (`≤ 1400B`, kèm `seq` tăng dần, keep-alive `UDP_HELLO` 5s / timeout 15s) qua UDP `:port+1`. |
+| **Elo, Matchmaking & Giải đấu** | `server/rating.c/.h`, `server/matchmake.c/.h`, `server/tournament.c/.h` | Tính Elo chuẩn ($K=32$), hàng đợi ghép cặp mở rộng ngưỡng Elo theo thời gian chờ, giải đấu Knockout 4/8 người (hỗ trợ `fill_ai`). |
+| **Cơ sở dữ liệu** | `server/storage.c/.h` | SQLite 3 với 6 bảng (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`), 100% prepared statement (`sqlite3_prepare_v2`), transaction đảm bảo tính nguyên tử. |
+| **Ghi nhật ký mạng** | `server/log.c/.h` | Ghi đồng bộ ra `stderr` (flush tức thì) và file log (`CHESS_LOG_FILE` / tham số CLI 4) theo chuẩn `[YYYY-MM-DD HH:MM:SS] [NET|INFO|WARN|ERROR]`, tuyệt đối không ghi mật khẩu hay token. |
+| **Client & Giao diện** | `client/*`, `desktop/*` | Cả GTK 4 (`client/main.c`) và PySide6 (`desktop/main.py` qua `client/bridge.c`) đều dùng chung `client/net_worker.c` (C socket TCP+UDP + `GAsyncQueue`). GUI không bao giờ tự phán quyết luật cờ. |
 
-Client: chưa kết nối → đang kết nối → guest/lobby → có lời mời → trong trận → lobby.
-Mất kết nối quay về trạng thái chưa kết nối; không tự nối lại hoặc tự gửi lại nước đi.
+---
 
-Server không lấy bàn, lượt hay kết quả do client khai báo làm dữ liệu chính thức.
-Nước đi được thử trên bản sao; sai luật không thay đổi phòng. Ghi SQLite thất bại không broadcast nước đi đó.
+## 3. Thiết kế Quản lý Phòng đấu 1–1 (Room Lifecycle)
 
-`games` lưu tên guest và FEN ban đầu/hiện tại, kết quả/lý do/thời gian.
-`moves` có khóa `(game_id, ply)` và lưu UCI + FEN sau từng nước.
-Khi bổ sung tài khoản sẽ thêm users/ratings và liên kết ID tài khoản; tên guest hiện chưa phải danh tính xác thực.
+Đây là thiết kế chi tiết cho vòng đời mỗi phòng trong `Room rooms[MAX_ROOMS]` (`MAX_ROOMS = 16`):
 
-## Những giới hạn cần nhớ
+```mermaid
+stateDiagram-v2
+    [*] --> FREE: Khởi động server (active=0)
+    FREE --> ACTIVE: match_create_room()\n(ACCEPT / MATCHMAKE / REMATCH / AI_START / TOURNAMENT)\nGhi games vào SQLite -> gán room_id
+    ACTIVE --> PAUSED: PAUSE_REQ + PAUSE_RES(accept=true)\nĐóng băng time_left_ms
+    PAUSED --> ACTIVE: RESUME_GAME\nĐặt lại last_turn_ms
+    ACTIVE --> GRACE_DISCONNECT: 1 bên rớt TCP\nGiữ phòng 15s, lưu session_token
+    GRACE_DISCONNECT --> ACTIVE: RESUME(session_token)\nGán lại socket + gửi lại STATE mới nhất
+    GRACE_DISCONNECT --> ENDING: Quá 15s (match_tick)\nXử thua disconnect
+    ACTIVE --> ENDING: Checkmate / Draw / Resign / Timeout\nGhi SQLite + cập nhật Elo
+    ENDING --> FREE: end_room()\nPhát GAME_OVER (TCP + UDP), xóa session phòng,\nactive=0, phát LOBBY mới
+```
 
-- Luật hòa chưa đầy đủ; không tuyên bố đã hoàn thiện toàn bộ luật thi đấu FIDE.
-- Chưa có đồng hồ, pause/draw/rematch, tài khoản, TLS, Elo, API lịch sử, replay GUI.
-- SQLite và xử lý luật chạy trong event loop, phù hợp quy mô lớp học nhỏ; chưa phải thiết kế chịu tải lớn.
-- Không giữ trạng thái RAM qua restart; đánh dấu ván dang dở là aborted để tránh treo dữ liệu.
-- GUI đã qua smoke test hai cửa sổ trên Ubuntu/WSL; workflow CI có cùng test và xuất ảnh,
-  vẫn cần nghiệm thu thao tác thủ công và thử hai máy LAN.
+### Nguyên tắc an toàn phòng đấu
+1. **Copy-then-Commit:** Mọi nước đi được thử trên bản sao `Chess next = room->chess`. Chỉ khi hợp lệ **và** `storage_move_ex()` commit SQLite thành công thì mới cập nhật `rooms[r]` và phát `STATE` (TCP) + `UDP_STATE` (UDP).
+2. **Idempotency chống gửi đúp:** Mỗi `Client` lưu `last_game_req_id`; nếu client gửi lại cùng `request_id` của lệnh `MOVE`/`RESIGN` đã commit, server trả ngay `OK` mà không thực thi lại.
+3. **Đồng hồ phía Server (Authoritative Clock):** `match_tick()` kiểm tra mỗi ≤ 30ms; khi hết giờ tự động ghi DB `timeout` và đóng phòng.
+4. **Dọn tài nguyên sạch:** Khi server nhận `SIGINT`/`SIGTERM`, chờ worker `pthread` AI kết thúc (`match_wait_ai_jobs()`), đánh dấu các ván dang dở là `aborted` (`server_shutdown`) và đóng toàn bộ socket/DB sạch sẽ.
+
+---
+
+## 4. Thiết kế Xử lý Song song & Chịu tải
+
+- **Tầng I/O mạng (Concurrent I/O):** Dùng **I/O Multiplexing `poll()` / `WSAPoll()` non-blocking** quản lý đồng thời `listener + 32 TCP clients + 1 UDP socket` trong 1 tiến trình duy nhất, loại bỏ chi phí context-switch và race condition trên trạng thái phòng/lobby.
+- **Tầng tính toán nặng (Parallel Compute):** Khi đấu với AI (`AI_START` / giải đấu `fill_ai`), `server/match.c` sao chép thế cờ và tạo **luồng nền `pthread` (`pthread_create` + `pthread_detach`)** để chạy Alpha-Beta, sau đó đẩy nước đi tốt nhất về event loop qua `pthread_mutex_t`. Nhờ đó các trận PvP khác và kênh UDP không bị khựng ngay cả khi AI chạy độ sâu `hard`.
+- **Bảo vệ Slow Client:** Mỗi client có bộ đệm `Stream` giới hạn 256 KB; nếu client không đọc dữ liệu làm tràn hàng đợi gửi (`stream_queue`), server đánh dấu `closing = 1` và ngắt riêng client đó để bảo vệ toàn hệ thống.

@@ -54,17 +54,17 @@ python scripts/run_desktop.py --server
 python scripts/run_desktop.py
 ```
 
-`--server` build core/bridge trong Ubuntu2, mở server nếu chưa có tiến trình,
+`--server` build core/bridge trong WSL mặc định (hoặc distro chỉ định qua `CHESS_WSL_DISTRO`), mở server nếu chưa có tiến trình,
 rồi chạy Qt native. Có thể chạy từng bước:
 
 ```powershell
-wsl -d Ubuntu2 -- make core python-ui
-wsl -d Ubuntu2 -- ./build/chess-server 127.0.0.1 5555 chess.db
+wsl -- make core python-ui
+wsl -- ./build/chess-server 127.0.0.1 5555 chess.db server.log
 # Terminal khác
 python -m desktop.main
 ```
 
-`CHESS_WSL_DISTRO` đổi distro mặc định Ubuntu2. Nếu có `build/chess-bridge.exe`,
+`CHESS_WSL_DISTRO` cho phép chỉ định distro WSL cụ thể nếu máy có nhiều distro (mặc định dùng WSL distro mặc định). Nếu có `build/chess-bridge.exe`,
 Qt ưu tiên bridge native. Build native cần GLib cùng toolchain:
 `python scripts/build.py python-ui`. Nếu không có GLib native thì dùng bridge WSL.
 Python/PySide6 cần cài trên Windows để tránh WSLg. Đường dẫn Unicode được truyền
@@ -108,7 +108,7 @@ File hỏng dùng mặc định, lỗi ghi hiển thị trong Settings. Âm than
 
 ```powershell
 python -m unittest discover -s tests -p test_desktop.py -v
-wsl -d Ubuntu2 -- make all test integration gui-test
+wsl -- make all test integration stress-test gui-test
 ```
 
 Test Qt chạy server cổng riêng/database tạm, không dùng chess.db chính. Bao gồm:

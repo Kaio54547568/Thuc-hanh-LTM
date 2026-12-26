@@ -41,8 +41,10 @@ class Transport(QObject):
             self.process.start(str(native), [])
         elif os.name == "nt":
             # wsl.exe translates the current Windows directory, including Unicode paths.
-            distro = os.environ.get("CHESS_WSL_DISTRO", "Ubuntu2")
-            self.process.start("wsl.exe", ["-d", distro, "--", "./build/chess-bridge"])
+            distro = os.environ.get("CHESS_WSL_DISTRO", "").strip()
+            args = (["-d", distro, "--", "./build/chess-bridge"] if distro
+                    else ["--", "./build/chess-bridge"])
+            self.process.start("wsl.exe", args)
         else:
             self.failed.emit("Build C transport first: make python-ui")
             return False

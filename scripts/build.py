@@ -17,7 +17,7 @@ os.environ['PATH'] = str(Path(CC).parent) + os.pathsep + os.environ.get('PATH', 
 PKG = shutil.which('pkg-config')
 FLAGS = ['-std=c11', '-O2', '-g', '-Wall', '-Wextra', '-Wpedantic', '-D_POSIX_C_SOURCE=200809L', '-Icommon', '-Iserver', '-Ivendor']
 COMMON = ['common/net.c', 'common/protocol.c', 'vendor/cJSON.c']
-NET = ['-lws2_32', '-lm'] if os.name == 'nt' else ['-lm']
+NET = ['-lws2_32', '-lm'] if os.name == 'nt' else ['-pthread', '-lm']
 
 
 def package(name, option):

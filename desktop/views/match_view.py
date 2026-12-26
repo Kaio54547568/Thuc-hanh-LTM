@@ -163,11 +163,17 @@ class MatchView(QWidget):
     def tick(self):
         for side, clock in [("white", self.top_clock if self.board.flipped else self.bottom_clock),
                             ("black", self.bottom_clock if self.board.flipped else self.top_clock)]:
+            active = self.c.playing and not self.state.get("paused") and self.state.get("turn") == side
+            want_role = "clockActive" if active else "badge"
+            if clock.objectName() != want_role:
+                clock.setObjectName(want_role)
+                clock.style().unpolish(clock)
+                clock.style().polish(clock)
             ms = self.state.get(side + "_time_ms", 0)
             if self.state.get("time_control", "untimed") == "untimed":
                 clock.setText("∞")
                 continue
-            if self.c.playing and not self.state.get("paused") and self.state.get("turn") == side:
+            if active:
                 ms -= (time.monotonic() - self.synced) * 1000
             seconds = max(0, ceil(ms / 1000))
             clock.setText(f"{seconds // 60:02}:{seconds % 60:02}")

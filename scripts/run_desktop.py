@@ -14,7 +14,8 @@ def main():
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.server:
-        prefix = ["wsl", "-d", os.environ.get("CHESS_WSL_DISTRO", "Ubuntu2"), "--"] if os.name == "nt" else []
+        distro = os.environ.get("CHESS_WSL_DISTRO", "").strip()
+        prefix = (["wsl", "-d", distro, "--"] if distro else ["wsl", "--"]) if os.name == "nt" else []
         subprocess.run(prefix + ["make", "core", "python-ui"], check=True)
         running = subprocess.run(prefix + ["pgrep", "-x", "chess-server"], stdout=subprocess.DEVNULL, check=False)
         if running.returncode != 0:

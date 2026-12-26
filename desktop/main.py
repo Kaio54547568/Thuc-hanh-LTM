@@ -56,6 +56,8 @@ class ChessWindow(QMainWindow):
         self.replay = []
         self.rtt = 0
         self.ping_sent = 0
+        self.udp_seq = 0
+        self.udp_viewers = 0
         self.legal_request = ""
         self.auth_failed = False
         self.pending_close = False
@@ -142,7 +144,16 @@ class ChessWindow(QMainWindow):
         self.lobby.identity.setText(f"{self.username} · Elo {self.elo}")
         ping = f"RTT TCP · {self.rtt} ms" if self.connected else "Offline"
         self.lobby.ping.setText(ping)
-        self.match.connection.setText(("UDP Live · " if self.watching else "● ") + ping)
+        if self.watching:
+            seq_txt = f"seq #{self.udp_seq} · " if self.udp_seq > 0 else ""
+            view_txt = f"{self.udp_viewers} " + self.settings.tr("khán giả", "viewers") + " · "
+            self.match.connection.setObjectName("udpBadge")
+            self.match.connection.setText(f"UDP Live · {seq_txt}{view_txt}{ping}")
+        else:
+            self.match.connection.setObjectName("badge")
+            self.match.connection.setText("● " + ping)
+        self.match.connection.style().unpolish(self.match.connection)
+        self.match.connection.style().polish(self.match.connection)
 
     def ping(self):
         if self.connected:
@@ -248,10 +259,13 @@ class ChessWindow(QMainWindow):
             self.match.board.update()
             self.match.resign.setEnabled(False)
             self.match.draw.setEnabled(False)
-            self.match.result.setText(f"{event.get('result')} · {event.get('reason')}")
-            self.match.result.show()
             side = "white" if self.state.get("white") == self.username else "black"
-            self.elo = event.get(side + "_elo_after", self.elo)
+            before = event.get(side + "_elo_before", self.elo)
+            after = event.get(side + "_elo_after", self.elo)
+            self.elo = after
+            elo_txt = f" · Elo {before} → {after} ({after - before:+d})" if after != before else ""
+            self.match.result.setText(f"{event.get('result')} · {event.get('reason')}{elo_txt}")
+            self.match.result.show()
             self.update_identity()
         elif kind in ("DRAW_OFFERED", "PAUSE_OFFERED", "REMATCH_OFFERED"):
             self.offer(event)
@@ -282,14 +296,19 @@ class ChessWindow(QMainWindow):
             self.watching = True
             self.replaying = False
             self.playing = False
+            self.udp_seq = 0
+            self.udp_viewers = event.get("state", {}).get("spectators_count", 1)
             self.room = event["room_id"]
             self.match.reset()
             self.accept_state(dict(event.get("state", {}), room_id=self.room), spectator=True)
             self.update_identity()
         elif kind == "UDP_STATE" and self.watching:
+            self.udp_seq = event.get("seq", self.udp_seq)
+            self.udp_viewers = event.get("spectators_count", self.udp_viewers)
             merged = dict(self.state)
             merged.update(event)
             self.accept_state(merged, spectator=True)
+            self.update_identity()
             if event.get("result"):
                 self.match.result.setText(f"{event.get('result')} · {event.get('reason')}")
                 self.match.result.show()

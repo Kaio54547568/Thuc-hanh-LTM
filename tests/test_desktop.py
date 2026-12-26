@@ -33,7 +33,8 @@ class DesktopFlow(unittest.TestCase):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             cls.port = probe.getsockname()[1]
-        cls.prefix = ["wsl", "-d", os.environ.get("CHESS_WSL_DISTRO", "Ubuntu2"), "--"] if os.name == "nt" else []
+        distro = os.environ.get("CHESS_WSL_DISTRO", "").strip()
+        cls.prefix = (["wsl", "-d", distro, "--"] if distro else ["wsl", "--"]) if os.name == "nt" else []
         cls.db = f"/tmp/chess-desktop-{uuid.uuid4().hex}.db" if os.name == "nt" else str(Path(cls.temp.name) / "test.db")
         cls.log = open(ROOT / "build" / "desktop-test-server.log", "w", encoding="utf-8")
         cls.server = subprocess.Popen(cls.prefix + ["./build/chess-server", "127.0.0.1", str(cls.port), cls.db], cwd=ROOT, stdout=cls.log, stderr=cls.log)

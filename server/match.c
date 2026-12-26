@@ -14,8 +14,115 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#include <unistd.h>
+#endif
 
 #define STD_INITIAL_FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+static int commit_room_move(int r, int side, int actor_idx, const char *uci,
+                            const char *req_id, const cJSON *req_for_err, int *out_ended);
+static void perform_ai_turn(int r);
+
+#ifndef _WIN32
+/* Tac vu tinh nuoc di AI chay song song tren luong nen pthread (khong chan event loop poll). */
+typedef struct {
+    int room_idx;
+    int game_id;
+    int expected_ply;
+    int ai_side;
+    int depth;
+    Chess board;
+} AiJob;
+
+typedef struct {
+    int valid;
+    int room_idx;
+    int game_id;
+    int expected_ply;
+    int ai_side;
+    int ok;
+    int eval_cp;
+    char uci[6];
+} AiResult;
+
+static pthread_mutex_t g_ai_mutex = PTHREAD_MUTEX_INITIALIZER;
+static AiResult g_ai_results[MAX_ROOMS];
+static int g_ai_active_jobs = 0;
+
+static void *ai_worker_main(void *arg) {
+    AiJob *job = (AiJob *)arg;
+    char best_uci[6] = "";
+    int eval_cp = 0;
+    int ok = ai_best_move(&job->board, job->depth, best_uci, &eval_cp);
+
+    pthread_mutex_lock(&g_ai_mutex);
+    for (int k = 0; k < MAX_ROOMS; k++) {
+        if (!g_ai_results[k].valid) {
+            g_ai_results[k].valid = 1;
+            g_ai_results[k].room_idx = job->room_idx;
+            g_ai_results[k].game_id = job->game_id;
+            g_ai_results[k].expected_ply = job->expected_ply;
+            g_ai_results[k].ai_side = job->ai_side;
+            g_ai_results[k].ok = ok;
+            g_ai_results[k].eval_cp = eval_cp;
+            snprintf(g_ai_results[k].uci, sizeof(g_ai_results[k].uci), "%s", best_uci);
+            break;
+        }
+    }
+    if (g_ai_active_jobs > 0) g_ai_active_jobs--;
+    pthread_mutex_unlock(&g_ai_mutex);
+
+    free(job);
+    return NULL;
+}
+
+static void poll_ai_results(void) {
+    AiResult ready[MAX_ROOMS];
+    int count = 0;
+
+    pthread_mutex_lock(&g_ai_mutex);
+    for (int k = 0; k < MAX_ROOMS; k++) {
+        if (g_ai_results[k].valid) {
+            ready[count++] = g_ai_results[k];
+            g_ai_results[k].valid = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_ai_mutex);
+
+    for (int k = 0; k < count; k++) {
+        int r = ready[k].room_idx;
+        if (r < 0 || r >= MAX_ROOMS) continue;
+        Room *room = &rooms[r];
+        if (!room->active || room->game != ready[k].game_id) continue;
+        room->ai_thinking = 0;
+        if (!ready[k].ok || room->paused ||
+            room->ply != ready[k].expected_ply ||
+            room->chess.turn != ready[k].ai_side) {
+            continue;
+        }
+        log_write(LOG_INFO, "AI_THREAD done room=%d game=%d uci=%s eval_cp=%d",
+                  r, room->game, ready[k].uci, ready[k].eval_cp);
+        int ended = 0;
+        commit_room_move(r, ready[k].ai_side, -1, ready[k].uci, "", NULL, &ended);
+    }
+}
+
+void match_wait_ai_jobs(void) {
+    struct timespec ts = {0, 10000000L};
+    for (int step = 0; step < 200; step++) {
+        pthread_mutex_lock(&g_ai_mutex);
+        int pending = g_ai_active_jobs;
+        pthread_mutex_unlock(&g_ai_mutex);
+        if (pending == 0) break;
+        nanosleep(&ts, NULL);
+    }
+}
+#else
+static void poll_ai_results(void) {}
+void match_wait_ai_jobs(void) {}
+#endif
 
 /* Dem so lan vi tri 'key' da xuat hien truoc do trong lich su phong. */
 static int count_position_repeats(const Room *room, const char *key) {
@@ -295,6 +402,7 @@ int match_reconnect_grace_sec(void) {
 }
 
 void match_tick(void) {
+    poll_ai_results();
     int64_t now_ms = clock_now_ms();
     time_t now_t = time(NULL);
     int grace = match_reconnect_grace_sec();
@@ -492,6 +600,9 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
     room->last_turn_ms = clock_now_ms();
     reply(i, "OK", req, NULL);
     state(r, "", id);
+    if (room->active && room->ai_side >= 0 && room->chess.turn == room->ai_side) {
+        perform_ai_turn(r);
+    }
 }
 
 static void handle_rematch(int i, const char *type, const cJSON *req) {
@@ -918,6 +1029,8 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     Chess next = room->chess;
     char why[100];
     if (!chess_move(&next, uci, why, sizeof(why))) {
+        log_write(LOG_WARN, "MOVE_REJECT room=%d game=%d side=%s uci=%s reason=%s",
+                  r, room->game, side ? "black" : "white", uci ? uci : "", why);
         if (req_for_err && actor_idx >= 0) {
             cJSON *j = message("ERROR");
             cJSON_AddStringToObject(j, "code", "ILLEGAL_MOVE");
@@ -989,6 +1102,9 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
         snprintf(room->pos_history[room->pos_count++], 96, "%s", pos_key);
     }
 
+    log_write(LOG_INFO, "MOVE room=%d game=%d ply=%d side=%s uci=%s san=%s eval_cp=%d",
+              r, room->game, room->ply, side ? "black" : "white", uci, san, eval_cp);
+
     state(r, uci, req_id);
     if (res) {
         end_room(r, res, reason);
@@ -997,15 +1113,44 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     return 1;
 }
 
-/* Cho AI tinh va thuc hien nuoc di ngay neu dang toi luot AI trong phong vs_ai hoac tournament fill_ai. */
+/* Cho AI tinh va thuc hien nuoc di (song song tren pthread POSIX de khong chan poll). */
 static void perform_ai_turn(int r) {
     Room *room = &rooms[r];
     if (!room->active || room->ai_side < 0) return;
-    if (room->chess.turn != room->ai_side || room->paused) return;
+    if (room->chess.turn != room->ai_side || room->paused || room->ai_thinking) return;
+
+    int depth = (room->ai_difficulty > 0) ? room->ai_difficulty : 2;
+#ifndef _WIN32
+    AiJob *job = (AiJob *)malloc(sizeof(AiJob));
+    if (job) {
+        job->room_idx = r;
+        job->game_id = room->game;
+        job->expected_ply = room->ply;
+        job->ai_side = room->ai_side;
+        job->depth = depth;
+        job->board = room->chess;
+
+        pthread_t tid;
+        pthread_mutex_lock(&g_ai_mutex);
+        g_ai_active_jobs++;
+        pthread_mutex_unlock(&g_ai_mutex);
+
+        if (pthread_create(&tid, NULL, ai_worker_main, job) == 0) {
+            pthread_detach(tid);
+            room->ai_thinking = 1;
+            log_write(LOG_INFO, "AI_THREAD start room=%d game=%d depth=%d ply=%d",
+                      r, room->game, depth, room->ply);
+            return;
+        }
+        pthread_mutex_lock(&g_ai_mutex);
+        if (g_ai_active_jobs > 0) g_ai_active_jobs--;
+        pthread_mutex_unlock(&g_ai_mutex);
+        free(job);
+    }
+#endif
 
     char ai_uci[6] = "";
     int eval_cp = 0;
-    int depth = (room->ai_difficulty > 0) ? room->ai_difficulty : 2;
     if (!ai_best_move(&room->chess, depth, ai_uci, &eval_cp)) return;
 
     int ended = 0;

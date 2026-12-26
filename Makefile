@@ -10,6 +10,9 @@ CLIENT_PARTS = client/net_worker.c client/i18n.c client/ui_board.c client/ui_lob
 ifeq ($(OS),Windows_NT)
 EXE = .exe
 NETLIB = -lws2_32
+PTHREAD_LIB =
+else
+PTHREAD_LIB = -pthread
 endif
 ifeq ($(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && echo ok),ok)
 SQL_FLAGS := $(shell $(PKG_CONFIG) --cflags sqlite3)
@@ -38,7 +41,7 @@ gui: build/chess-client$(EXE)
 build:
 	mkdir -p build
 build/chess-server$(EXE): $(SERVER_SRCS) $(COMMON) common/*.h server/*.h vendor/cJSON.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) $(CRYPTO_FLAGS) $(SERVER_SRCS) $(COMMON) -o $@ $(SQL_LIBS) $(CRYPTO_LIBS) $(NETLIB) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SQL_FLAGS) $(CRYPTO_FLAGS) $(SERVER_SRCS) $(COMMON) -o $@ $(SQL_LIBS) $(CRYPTO_LIBS) $(NETLIB) $(PTHREAD_LIB) -lm
 build/chess-client$(EXE): client/main.c $(CLIENT_PARTS) $(COMMON) common/*.h client/*.h vendor/cJSON.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_FLAGS) client/main.c $(CLIENT_PARTS) $(COMMON) -o $@ $(GTK_LIBS) $(NETLIB)
 build/test-core$(EXE): tests/test_core.c server/chess.c server/storage.c server/ai.c server/rating.c server/clock.c server/crypto.c $(COMMON) common/*.h server/*.h vendor/cJSON.h | build
@@ -54,4 +57,4 @@ gui-test: core build/test-gui$(EXE)
 stress-test: core
 	$(PYTHON) tests/stress_test.py
 clean:
-	rm -rf build/chess-server* build/chess-client* build/test-core* build/test-gui*
+	rm -rf build/chess-server* build/chess-client* build/chess-bridge* build/test-core* build/test-gui*

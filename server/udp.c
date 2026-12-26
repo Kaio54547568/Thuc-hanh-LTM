@@ -127,11 +127,16 @@ void udp_hub_poll_recv(UdpHub *hub) {
 
                         /* Gui ngay trang thai ban co hien tai khi khan gia bat tay UDP lan dau. */
                         if (first_bind) {
+                            log_write(LOG_NET, "UDP_HELLO bound room=%d spectators=%d",
+                                      room_id, udp_hub_count_room(hub, room_id));
                             cJSON *pkt = build_room_snapshot(r, "UDP_STATE", 1, ++hub->seq,
                                                              rooms[r].last_move, "", "");
                             char *txt = cJSON_PrintUnformatted(pkt);
                             if (txt) {
-                                send_udp_packet_to(hub, sp, txt, strlen(txt));
+                                size_t plen = strlen(txt);
+                                send_udp_packet_to(hub, sp, txt, plen);
+                                log_write(LOG_NET, "UDP_STATE init room=%d seq=%u bytes=%zu",
+                                          room_id, hub->seq, plen);
                                 cJSON_free(txt);
                             }
                             cJSON_Delete(pkt);
@@ -193,12 +198,16 @@ void udp_hub_broadcast_room(UdpHub *hub, int r, const char *last_move,
 
     size_t len = strlen(txt);
     if (len <= UDP_PACKET_LIMIT) {
+        int sent_cnt = 0;
         for (int i = 0; i < UDP_MAX_SPECTATORS; i++) {
             if (hub->spectators[i].active && hub->spectators[i].bound &&
                 hub->spectators[i].room_id == room_id) {
                 send_udp_packet_to(hub, &hub->spectators[i], txt, len);
+                sent_cnt++;
             }
         }
+        log_write(LOG_NET, "UDP_STATE broadcast room=%d seq=%u bytes=%zu spectators=%d",
+                  room_id, hub->seq, len, sent_cnt);
     }
     cJSON_free(txt);
 }
@@ -300,6 +309,8 @@ void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
     sp->last_seen = time(NULL);
 
     clients[i].watching_room = room_id;
+    log_write(LOG_INFO, "WATCH_JOIN slot=%d user=%s room=%d udp_port=%u",
+              i, clients[i].name, room_id, (unsigned)((hub->fd != NET_INVALID) ? hub->port : 0));
 
     cJSON *resp = message("WATCH_OK");
     if (*id) cJSON_AddStringToObject(resp, "request_id", id);
