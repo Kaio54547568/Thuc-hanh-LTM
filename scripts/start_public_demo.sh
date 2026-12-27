@@ -24,7 +24,7 @@ cd "$ROOT"
 
 TCP_PORT=5555
 WEB_PORT=8765
-DB_PATH="chess_demo.db"
+DB_PATH="chess.db"
 LOG_PATH="server.log"
 NO_TUNNEL=0
 WITH_DESKTOP=0
