@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 #
-# start_public_demo.sh - Khoi dong nhanh toan bo stack demo tren macOS/Linux
+# start_public_demo.sh - Khởi động nhanh toàn bộ stack demo trên macOS/Linux
 #
-# Luong hoat dong:
-#   1. Kiem tra binary build/chess-server (tu build neu thieu).
-#   2. Tai su dung chess-server neu cong TCP da mo, neu chua thi bat moi.
-#   3. Chon cong HTTP trong va bat web_gateway/server.py (raw TCP/UDP adapter).
-#   4. Kiem tra /health cua gateway.
-#   5. Mo Cloudflare Quick Tunnel (IPv4 + HTTP/2 cho on dinh tren 4G/hotspot)
-#      va in link HTTPS cong khai de ca lop vao choi / xem Live ngay.
-#   6. Nhan Ctrl+C de tat sach cac tien trinh do script nay khoi tao.
+# Luồng hoạt động chính:
+#   1. Kiểm tra binary build/chess-server (tự biên dịch nếu thiếu).
+#   2. Tái sử dụng chess-server nếu cổng TCP đã mở, ngược lại khởi chạy mới.
+#   3. Chọn cổng HTTP trống và bật web_gateway/server.py (adapter raw TCP/UDP).
+#   4. Kiểm tra /health của gateway trước khi công khai.
+#   5. Mở Cloudflare Quick Tunnel (IPv4 + HTTP/2 ổn định trên 4G/hotspot)
+#      và in đường dẫn HTTPS công khai để cả lớp vào chơi / xem trực tiếp.
+#   6. Nhấn Ctrl+C để tắt sạch toàn bộ cây tiến trình do script khởi tạo.
 #
-# Cach dung:
+# Cách dùng:
 #   ./scripts/start_public_demo.sh
 #   ./scripts/start_public_demo.sh --db chess_demo.db --log server.log
 #   ./scripts/start_public_demo.sh --no-tunnel
 #   ./scripts/start_public_demo.sh --with-desktop
+#
+# Người phụ trách: Đinh Ngọc Khánh (STT 17f Demo công khai Cloudflare & kịch bản chứng minh gói tin mạng).
 
+# Bật chế độ dừng sớm khi có lỗi (-e), biến chưa khai báo (-u) hoặc lỗi giữa pipeline (pipefail)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,6 +32,7 @@ LOG_PATH="server.log"
 NO_TUNNEL=0
 WITH_DESKTOP=0
 
+# Phân tích các tham số dòng lệnh tùy chọn ghi đè cổng, đường dẫn DB/log và chế độ demo
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --tcp-port)
@@ -75,6 +79,7 @@ DESKTOP_PID=""
 GW_LOG="$ROOT/build/gateway-demo.log"
 CF_LOG="$ROOT/build/cloudflared-demo.log"
 
+# Hàm đệ quy dừng cả tiến trình con (vd: uvicorn/python con khi chạy qua uv) để tránh tiến trình mồ côi
 CLEANED=0
 kill_tree() {
     local pid="$1"
@@ -90,6 +95,7 @@ kill_tree() {
     fi
 }
 
+# Hàm dọn dẹp idempotent gắn vào EXIT/INT/TERM để đảm bảo mọi tiến trình con luôn được thu hồi
 cleanup() {
     if [[ "$CLEANED" -eq 1 ]]; then
         return
@@ -110,6 +116,7 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
+# Dò xem một cổng TCP trên loopback đang có tiến trình lắng nghe hay chưa
 port_is_open() {
     python3 - "$1" <<'PY'
 import socket, sys
@@ -126,6 +133,7 @@ finally:
 PY
 }
 
+# Tìm cổng TCP rảnh để bind Web Gateway (ưu tiên danh sách cổng cố định rồi mới dùng cổng 0 của HĐH)
 find_free_port() {
     python3 - "$1" <<'PY'
 import socket, sys
@@ -148,6 +156,7 @@ sys.exit(1)
 PY
 }
 
+# Dò địa chỉ IP LAN (macOS dùng ipconfig, Linux dùng hostname -I) để in gợi ý kết nối nội bộ
 detect_lan_ip() {
     if command -v ipconfig >/dev/null 2>&1; then
         ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true
@@ -156,13 +165,13 @@ detect_lan_ip() {
     fi
 }
 
-# Buoc 1: Dam bao binary C da duoc bien dich.
+# Bước 1: Đảm bảo binary server C và cầu nối đã được biên dịch sẵn.
 if [[ ! -x "$ROOT/build/chess-server" ]]; then
     echo "[1/5] Chua thay build/chess-server, dang chay make core python-ui..."
     make core python-ui
 fi
 
-# Buoc 2: Khoi dong hoac tai su dung chess-server.
+# Bước 2: Khởi động mới hoặc tái sử dụng tiến trình chess-server đang lắng nghe cổng TCP.
 if port_is_open "$TCP_PORT"; then
     echo "[1/5] Cong TCP $TCP_PORT da co server dang chay -> tai su dung."
 else
@@ -185,7 +194,7 @@ else
     fi
 fi
 
-# Buoc 3: Chon cong HTTP trong va bat Web Gateway.
+# Bước 3: Chọn cổng HTTP còn trống, chọn runtime aiohttp/uv và khởi chạy Web Gateway.
 CHOSEN_WEB_PORT="$(find_free_port "$WEB_PORT")"
 if [[ "$CHOSEN_WEB_PORT" != "$WEB_PORT" ]]; then
     echo "[CANH BAO] Cong $WEB_PORT dang ban, chuyen sang cong $CHOSEN_WEB_PORT."
@@ -226,7 +235,7 @@ if [[ "$HEALTH_OK" -ne 1 ]]; then
 fi
 echo "[3/5] Web Gateway san sang: $(curl -4 -fsS "http://127.0.0.1:$WEB_PORT/health")"
 
-# Buoc 4: Mo Cloudflare Quick Tunnel (neu khong tat bang --no-tunnel).
+# Bước 4: Mở Cloudflare Quick Tunnel (ép IPv4 + HTTP/2 để giảm lỗi rớt kết nối trên mạng 4G/hotspot).
 TUNNEL_URL=""
 if [[ "$NO_TUNNEL" -eq 0 ]]; then
     if command -v cloudflared >/dev/null 2>&1; then
@@ -262,7 +271,7 @@ else
     echo "[4/5] Bo qua Cloudflare Tunnel (--no-tunnel)."
 fi
 
-# Buoc 5: Mo them Desktop PySide6 neu nguoi dung chon --with-desktop.
+# Bước 5: Tùy chọn mở thêm giao diện Desktop PySide6 nếu có cờ --with-desktop.
 if [[ "$WITH_DESKTOP" -eq 1 ]]; then
     echo "[5/5] Dang mo cua so Desktop PySide6..."
     if python3 -c "import PySide6" >/dev/null 2>&1; then
@@ -302,7 +311,7 @@ echo "  Nhan Ctrl+C de tat sach cac tien trinh da mo."
 echo "=================================================================="
 echo ""
 
-# Giu script song cho den khi nguoi dung nhan Ctrl+C.
+# Vòng lặp giám sát giữ script hoạt động và phát hiện sớm nếu server hoặc Gateway thoát bất thường.
 while true; do
     if [[ -n "$SERVER_PID" ]] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
         echo "[LOI] chess-server da dung dot ngot." >&2
