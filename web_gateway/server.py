@@ -22,6 +22,7 @@ from aiohttp import web, WSMsgType
 ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = Path(__file__).resolve().parent
 FONTS_DIR = ROOT / "desktop" / "assets" / "fonts"
+AUDIO_DIR = ROOT / "desktop" / "assets" / "audio"
 FRAME_MAX = 65536
 
 logging.basicConfig(
@@ -269,6 +270,8 @@ def create_app(tcp_host, tcp_port):
     app.router.add_get("/health", handle_health)
     if FONTS_DIR.is_dir():
         app.router.add_static("/fonts", FONTS_DIR)
+    if AUDIO_DIR.is_dir():
+        app.router.add_static("/audio", AUDIO_DIR)
     return app
 
 

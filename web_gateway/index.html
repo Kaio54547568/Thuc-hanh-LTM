@@ -235,6 +235,14 @@
       background: var(--surface-lowest); border: 1px solid var(--outline);
       border-radius: 24px; padding: 22px; max-width: 440px; width: 100%; box-shadow: var(--shadow);
     }
+    .lb-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    .lb-table th, .lb-table td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--outline); }
+    .lb-table th { font-size: 12px; color: var(--ink); font-weight: 700; background: var(--surface-container); }
+    .lb-table tr:hover td { background: var(--surface-high); cursor: pointer; }
+    .elo-chart-box {
+      background: var(--surface-lowest); border: 1px solid var(--outline);
+      border-radius: 16px; padding: 8px; margin: 10px 0;
+    }
   </style>
 </head>
 <body>
@@ -247,6 +255,7 @@
       <div class="row">
         <span id="topIdentity" class="pill elo hidden"></span>
         <span id="topRtt" class="pill good">Offline</span>
+        <button id="btnMusic" type="button">Nhạc: Tắt</button>
         <button id="btnTheme" type="button">Sáng / Tối</button>
         <button id="btnStats" type="button" class="hidden">Thống kê server</button>
         <button id="btnSignOut" type="button" class="danger hidden">Ngắt kết nối</button>
@@ -392,16 +401,34 @@
         </div>
       </div>
 
-      <div id="tabProfile" class="card hidden">
-        <div class="row" style="margin-bottom:12px;">
-          <input id="profUser" placeholder="Username" style="max-width:260px;" />
-          <button id="btnLoadProfile" class="primary" type="button">Xem hồ sơ</button>
-          <button id="btnLeaderboard" class="tonal" type="button">Bảng xếp hạng</button>
+      <div id="tabProfile" class="lobby-grid hidden">
+        <div class="card">
+          <div class="row" style="margin-bottom:10px;">
+            <input id="profUser" placeholder="Username" style="max-width:220px;" />
+            <button id="btnLoadProfile" class="primary" type="button">Xem hồ sơ</button>
+          </div>
+          <div id="profSummary" class="pill elo" style="margin-bottom:6px;"></div>
+          <div id="eloChartBox" class="elo-chart-box"></div>
+          <p id="profEloTrail" class="sub" style="margin-bottom:10px;"></p>
+          <span class="eyebrow">LỊCH SỬ VÁN ĐẤU (CHẠM ĐỂ XEM LẠI REPLAY)</span>
+          <div id="historyList" class="list" style="margin-top:8px;"></div>
         </div>
-        <div id="profSummary" class="pill elo" style="margin-bottom:8px;"></div>
-        <p id="profEloTrail" class="sub" style="margin-bottom:12px;"></p>
-        <span class="eyebrow">LỊCH SỬ VÁN ĐẤU (CHẠM ĐỂ XEM LẠI REPLAY)</span>
-        <div id="historyList" class="list" style="margin-top:8px;"></div>
+        <div class="float-card">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+            <div>
+              <span class="eyebrow">XẾP HẠNG ELO · K-FACTOR ĐỘNG</span>
+              <h2 style="margin-top:2px;">Bảng xếp hạng</h2>
+            </div>
+            <button id="btnLeaderboard" class="tonal" type="button">Làm mới</button>
+          </div>
+          <p class="sub">Chạm một kỳ thủ để thách đấu nhanh.</p>
+          <div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
+            <table class="lb-table">
+              <thead><tr><th>#</th><th>Kỳ thủ</th><th>Huy hiệu</th><th>Elo</th><th>W/L/D</th><th>Thắng%</th></tr></thead>
+              <tbody id="lbBody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -527,8 +554,69 @@
       token: sessionStorage.getItem("chess_token") || "",
       rtt: 0, pingSent: 0, room: -1, state: null, playing: false, watching: false, replaying: false,
       flipped: false, selected: -1, legal: [], hint: "", udpSeq: 0, udpViewers: 0,
-      invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null
+      invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null,
+      musicOn: false
     };
+
+    const bgmAudio = new Audio("/audio/bgm_kaio_chess.mp3");
+    bgmAudio.loop = true;
+    bgmAudio.volume = 0.28;
+    const sfxMap = {
+      move: "/audio/sfx_move.mp3",
+      capture: "/audio/sfx_capture.mp3",
+      check: "/audio/sfx_check.mp3",
+      gameover: "/audio/sfx_gameover.mp3",
+      invite: "/audio/sfx_invite.mp3",
+    };
+    function playSfx(name) {
+      const src = sfxMap[name];
+      if (!src) return;
+      try {
+        const a = new Audio(src);
+        a.volume = 0.78;
+        a.play().catch(() => {});
+      } catch {}
+    }
+    function tierLabel(elo) {
+      if (elo >= 1700) return "Đại Kiện Tướng";
+      if (elo >= 1500) return "Bạch Kim";
+      if (elo >= 1300) return "Vàng";
+      if (elo >= 1100) return "Bạc";
+      return "Đồng";
+    }
+    function renderEloChart(elo, hist) {
+      const pts = hist && hist.length
+        ? [{ l: "Start", v: Number(hist[0].old_elo || elo) }, ...hist.slice(-14).map(h => ({ l: "#" + h.game_id, v: Number(h.new_elo || elo) }))]
+        : [{ l: "Start", v: Number(elo || 1200) }];
+      const vals = pts.map(p => p.v);
+      let lo = Math.min(...vals) - 20, hi = Math.max(...vals) + 20;
+      if (hi - lo < 60) { const m = (hi + lo) / 2; lo = m - 30; hi = m + 30; }
+      const W = 420, H = 128, pl = 42, pr = 16, pt = 18, pb = 22;
+      const pw = W - pl - pr, ph = H - pt - pb;
+      const coords = pts.map((p, i) => ({
+        x: pts.length > 1 ? pl + (pw * i) / (pts.length - 1) : pl + pw / 2,
+        y: pt + ph - ((p.v - lo) / (hi - lo)) * ph,
+        v: p.v
+      }));
+      const up = vals[vals.length - 1] >= vals[0];
+      const stroke = up ? "var(--secondary)" : "var(--primary)";
+      const lineD = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+      const areaD = coords.length > 1 ? `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${(pt + ph).toFixed(1)} L${coords[0].x.toFixed(1)},${(pt + ph).toFixed(1)} Z` : "";
+      const dots = coords.map((c, i) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${i === coords.length - 1 ? 4.5 : 3}" fill="${i === coords.length - 1 ? stroke : 'var(--surface-lowest)'}" stroke="${stroke}" stroke-width="2"/>`).join("");
+      const delta = vals[vals.length - 1] - vals[0];
+      const dTxt = vals.length > 1 ? ` (${delta >= 0 ? "+" : ""}${delta})` : "";
+      $("eloChartBox").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:128px;display:block;">
+        <line x1="${pl}" y1="${pt}" x2="${W - pr}" y2="${pt}" stroke="var(--outline)" stroke-dasharray="3 3"/>
+        <line x1="${pl}" y1="${pt + ph / 2}" x2="${W - pr}" y2="${pt + ph / 2}" stroke="var(--outline)" stroke-dasharray="3 3"/>
+        <line x1="${pl}" y1="${pt + ph}" x2="${W - pr}" y2="${pt + ph}" stroke="var(--outline)"/>
+        <text x="${pl - 6}" y="${pt + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${Math.round(hi)}</text>
+        <text x="${pl - 6}" y="${pt + ph + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${Math.round(lo)}</text>
+        <text x="${W - pr}" y="12" text-anchor="end" font-size="11" font-weight="700" fill="${stroke}">Elo ${vals[vals.length - 1]}${dTxt}</text>
+        ${areaD ? `<path d="${areaD}" fill="${stroke}" opacity="0.14"/>` : ""}
+        ${coords.length > 1 ? `<path d="${lineD}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+        ${dots}
+      </svg>`;
+    }
 
     let toastTimer = null;
     function toast(msg) {
@@ -564,7 +652,7 @@
       $("topIdentity").classList.toggle("hidden", !S.connected);
       $("btnStats").classList.toggle("hidden", !S.connected);
       $("btnSignOut").classList.toggle("hidden", !S.connected);
-      if (S.connected) $("topIdentity").textContent = `${S.username} · Elo ${S.elo}`;
+      if (S.connected) $("topIdentity").textContent = `${S.username} · ${S.elo} · ${tierLabel(S.elo)}`;
       const mb = $("matchBadge");
       if (S.watching) {
         mb.className = "pill udp";
@@ -668,6 +756,7 @@
       if (t === "INVITE") {
         S.invites.push(ev);
         renderInvites();
+        playSfx("invite");
         toast(`Lời mời #${ev.queue_pos || S.invites.length} từ ${ev.from}`);
         return;
       }
@@ -700,6 +789,7 @@
         const delta = a !== b ? ` · Elo ${b} → ${a} (${a - b >= 0 ? "+" : ""}${a - b})` : "";
         $("matchResult").textContent = `${ev.result} · ${ev.reason}${delta}`;
         $("matchResult").classList.remove("hidden");
+        playSfx("gameover");
         updateHeader();
         renderBoard($("matchBoard"), S.state, S.flipped);
         return;
@@ -775,8 +865,13 @@
         return;
       }
       if (t === "PROFILE_DATA") {
-        $("profSummary").textContent = `${ev.username} · ${ev.elo} Elo · W ${ev.wins} / L ${ev.losses} / D ${ev.draws}`;
+        const elo = Number(ev.elo || 1200);
+        const w = Number(ev.wins || 0), l = Number(ev.losses || 0), d = Number(ev.draws || 0);
+        const tot = w + l + d;
+        const wr = ev.win_rate ?? (tot ? Math.floor((w * 100) / tot) : 0);
+        $("profSummary").textContent = `${ev.username} · ${elo} Elo (${tierLabel(elo)}) · W ${w} / L ${l} / D ${d} · ${wr}%`;
         const hist = ev.elo_history || [];
+        renderEloChart(elo, hist);
         $("profEloTrail").textContent = hist.length
           ? "Biến động Elo: " + hist.slice(-6).map(h => `#${h.game_id}: ${h.old_elo}→${h.new_elo} (${h.delta >= 0 ? "+" : ""}${h.delta})`).join(" · ")
           : "Chưa có biến động Elo.";
@@ -828,8 +923,24 @@
         return;
       }
       if (t === "LEADERBOARD_DATA") {
-        const txt = (ev.players || []).map(p => `${p.rank}. ${p.username} · ${p.elo} Elo (W${p.wins}/L${p.losses}/D${p.draws})`).join("\n");
-        showInfo("Bảng xếp hạng Elo", txt || "Chưa có dữ liệu.");
+        const body = $("lbBody");
+        body.innerHTML = "";
+        const medals = { 1: "🥇 1", 2: "🥈 2", 3: "🥉 3" };
+        for (const p of ev.players || []) {
+          const elo = Number(p.elo || 1200);
+          const w = Number(p.wins || 0), l = Number(p.losses || 0), d = Number(p.draws || 0);
+          const tot = w + l + d;
+          const wr = p.win_rate ?? (tot ? Math.floor((w * 100) / tot) : 0);
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td><b>${medals[p.rank] || p.rank}</b></td><td><b>${p.username}</b></td><td><span class="pill elo" style="padding:2px 8px;">${tierLabel(elo)}</span></td><td><b>${elo}</b></td><td>${w}/${l}/${d}</td><td>${wr}%</td>`;
+          tr.onclick = () => {
+            $("chalTarget").value = p.username;
+            document.querySelector('[data-tab="arena"]').click();
+            toast(`Đã chọn ${p.username} để thách đấu!`);
+          };
+          body.appendChild(tr);
+        }
+        if (!body.children.length) body.innerHTML = '<tr><td colspan="6" class="sub">Chưa có kỳ thủ xếp hạng.</td></tr>';
         return;
       }
       if (t === "STATS_DATA") {
@@ -872,6 +983,11 @@
         $("matchResult").classList.add("hidden");
         S.flipped = !spectator && ev.black === S.username;
       }
+      let captured = false;
+      if (!isNew && ev.last_move && ev.last_move.length >= 4 && (ev.ply || 0) > prevPly && S.state && S.state.board) {
+        const dst = sqIndex(ev.last_move.slice(2, 4));
+        if (S.state.board[dst] && S.state.board[dst] !== ".") captured = true;
+      }
       S.room = ev.room_id;
       S.state = { ...ev };
       S.syncedAt = performance.now();
@@ -884,6 +1000,7 @@
         const ply = ev.ply || 0;
         $("movesLog").textContent += `${Math.ceil(ply / 2)}${ply % 2 ? "." : "…"} ${ev.last_move}\n`;
         $("movesLog").scrollTop = $("movesLog").scrollHeight;
+        playSfx(ev.check ? "check" : (captured ? "capture" : "move"));
       }
       showSection("match");
       updateMatchMeta();
@@ -1005,6 +1122,12 @@
     }
 
     // Bind UI actions
+    $("btnMusic").onclick = () => {
+      S.musicOn = !S.musicOn;
+      $("btnMusic").textContent = S.musicOn ? "Nhạc: Bật" : "Nhạc: Tắt";
+      if (S.musicOn) bgmAudio.play().catch(() => {});
+      else bgmAudio.pause();
+    };
     $("btnTheme").onclick = () => {
       const cur = document.documentElement.dataset.theme;
       document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
@@ -1088,7 +1211,7 @@
         $("tabLive").classList.toggle("hidden", t !== "live");
         $("tabProfile").classList.toggle("hidden", t !== "profile");
         if (t === "live") { send("LIST_ROOMS"); send("TOURNAMENT_LIST"); }
-        if (t === "profile") $("btnLoadProfile").click();
+        if (t === "profile") { $("btnLoadProfile").click(); send("LEADERBOARD", { limit: 50 }); }
       };
     });
 

@@ -2,9 +2,10 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QListWidget, QLineEdit,
-    QStackedWidget, QCheckBox, QPlainTextEdit,
+    QStackedWidget, QCheckBox, QPlainTextEdit, QTableWidget, QHeaderView, QAbstractItemView,
 )
 from desktop.widgets.common import AmbientBackdrop, card, combo, avatar_circle
+from desktop.widgets.elo_chart import EloChart
 
 TIME_CONTROLS = (
     ("10+0", 10, 0),
@@ -56,12 +57,15 @@ class LobbyView(AmbientBackdrop):
             ("Đấu AI", "Play AI"),
             ("Hồ sơ && Xem lại", "Profile && Replay"),
             ("Xem Live && Giải đấu", "Live && Tournaments"),
+            ("Bảng xếp hạng", "Leaderboard"),
         ]):
             btn = c.btn(vi, en, lambda checked=False, i=index: self.navigate(i), role="navItem")
             self.nav_buttons.append(btn)
             rail.addWidget(btn)
 
         rail.addStretch()
+        self.music_btn = c.btn("Nhạc nền: Bật", "Music: On", c.toggle_music)
+        rail.addWidget(self.music_btn)
         rail.addWidget(c.btn("Thống kê server", "Server stats", lambda: c.send("SERVER_STATS")))
         quick_row = QHBoxLayout()
         quick_row.setSpacing(8)
@@ -77,6 +81,7 @@ class LobbyView(AmbientBackdrop):
         self.build_ai()
         self.build_profile()
         self.build_live()
+        self.build_leaderboard()
         self._set_active_nav(0)
         c.settings.changed.connect(self.retranslate_time_controls)
 
@@ -221,11 +226,13 @@ class LobbyView(AmbientBackdrop):
         self.profile_name.setPlaceholderText("Username")
         row.addWidget(self.profile_name, 1)
         row.addWidget(c.btn("Xem hồ sơ", "Load profile", self.load_profile, primary=True))
-        row.addWidget(c.btn("Bảng xếp hạng", "Leaderboard", lambda: c.send("LEADERBOARD", limit=20), role="tonal"))
+        row.addWidget(c.btn("Bảng xếp hạng", "Leaderboard", lambda: self.navigate(4), role="tonal"))
         box.addLayout(row)
 
         self.profile = c.lab("", "", "badge")
         box.addWidget(self.profile)
+        self.elo_chart = EloChart(c.settings)
+        box.addWidget(self.elo_chart)
         self.elo_trail = c.lab("", "", "subtitle")
         box.addWidget(self.elo_trail)
         self.history = QListWidget()
@@ -294,6 +301,66 @@ class LobbyView(AmbientBackdrop):
 
         layout.addLayout(cols, 1)
 
+    def build_leaderboard(self):
+        c = self.c
+        layout = self.page(
+            "XẾP HẠNG ELO · K-FACTOR ĐỘNG", "ELO RANKINGS · DYNAMIC K-FACTOR",
+            "Bảng xếp hạng", "Leaderboard",
+            "Xếp hạng kỳ thủ theo Elo thực tế (K=32 <1600, K=24 <2000, K=16 ≥2000). Chọn một kỳ thủ để xem hồ sơ hoặc thách đấu.",
+            "Live player rankings by Elo rating. Select any player to inspect profile or send a quick challenge.",
+        )
+        panel, box = card(floating=True, padding=22, spacing=12)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+        top_row.addWidget(c.btn("Làm mới bảng xếp hạng", "Refresh rankings",
+                                lambda: c.send("LEADERBOARD", limit=50), primary=True))
+        top_row.addWidget(c.btn("Xem hồ sơ đã chọn", "Inspect profile", self.inspect_lb_player, role="tonal"))
+        top_row.addWidget(c.btn("Thách đấu ngay", "Quick challenge", self.challenge_lb_player))
+        top_row.addStretch()
+        box.addLayout(top_row)
+
+        self.leaderboard_table = QTableWidget(0, 6)
+        self.leaderboard_table.setAlternatingRowColors(True)
+        self.leaderboard_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.leaderboard_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.leaderboard_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.leaderboard_table.verticalHeader().setVisible(False)
+        self.leaderboard_table.horizontalHeader().setStretchLastSection(True)
+        self.leaderboard_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.leaderboard_table.setShowGrid(False)
+        self.leaderboard_table.itemDoubleClicked.connect(lambda _: self.inspect_lb_player())
+        box.addWidget(self.leaderboard_table, 1)
+        layout.addWidget(panel, 1)
+        self.update_leaderboard_headers()
+        c.settings.changed.connect(self.update_leaderboard_headers)
+
+    def update_leaderboard_headers(self):
+        headers = (
+            ["Hạng", "Kỳ thủ", "Huy hiệu", "Elo", "Thắng / Thua / Hòa", "Tỷ lệ thắng"]
+            if self.c.settings.data["language"] == "vi"
+            else ["Rank", "Player", "Tier", "Elo", "W / L / D", "Win Rate"]
+        )
+        self.leaderboard_table.setHorizontalHeaderLabels(headers)
+
+    def selected_lb_username(self):
+        row = self.leaderboard_table.currentRow()
+        if row < 0:
+            return ""
+        item = self.leaderboard_table.item(row, 1)
+        return item.text().strip() if item else ""
+
+    def inspect_lb_player(self):
+        name = self.selected_lb_username()
+        if name:
+            self.profile_name.setText(name)
+            self.navigate(2)
+
+    def challenge_lb_player(self):
+        name = self.selected_lb_username()
+        if name:
+            self.target.setText(name)
+            self.navigate(0)
+
     def navigate(self, index):
         self.pages.setCurrentIndex(index)
         self._set_active_nav(index)
@@ -302,6 +369,8 @@ class LobbyView(AmbientBackdrop):
         if index == 3:
             self.c.send("LIST_ROOMS")
             self.c.send("TOURNAMENT_LIST")
+        if index == 4:
+            self.c.send("LEADERBOARD", limit=50)
 
     def load_profile(self):
         name = self.profile_name.text().strip() or self.c.username

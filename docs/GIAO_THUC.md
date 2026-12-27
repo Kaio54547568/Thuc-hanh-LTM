@@ -238,9 +238,9 @@ Server phát sự kiện thông báo tương ứng (`DRAW_OFFERED`, `DRAW_DECLIN
 
 // Hồ sơ, BXH, Lịch sử, Replay
 {"type":"PROFILE","request_id":"pr1","username":"Viet"}
-// Phản hồi: {"type":"PROFILE_DATA","request_id":"pr1","user_id":2,"username":"Viet","elo":1216,"wins":1,"losses":0,"draws":0,"elo_history":[...]}
+// Phản hồi: {"type":"PROFILE_DATA","request_id":"pr1","user_id":2,"username":"Viet","elo":1216,"tier":"silver","wins":1,"losses":0,"draws":0,"win_rate":100,"elo_history":[...]}
 {"type":"LEADERBOARD","request_id":"lb1","limit":20}
-// Phản hồi: {"type":"LEADERBOARD_DATA","request_id":"lb1","players":[{"rank":1,"user_id":2,"username":"Viet","elo":1216,"wins":1,"losses":0,"draws":0}]}
+// Phản hồi: {"type":"LEADERBOARD_DATA","request_id":"lb1","players":[{"rank":1,"user_id":2,"username":"Viet","elo":1216,"tier":"silver","wins":1,"losses":0,"draws":0,"win_rate":100}]}
 {"type":"HISTORY","request_id":"hs1","username":"Viet","page":1,"limit":20}
 // Phản hồi: {"type":"HISTORY_DATA","request_id":"hs1","username":"Viet","page":1,"limit":20,"games":[...]}
 {"type":"REPLAY","request_id":"rp1","game_id":1}

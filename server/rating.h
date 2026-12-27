@@ -29,6 +29,26 @@ void rating_calc_elo(int elo_white, int elo_black, double white_score, int k_fac
                      int *new_white, int *new_black);
 
 /**
+ * @brief Tinh he so K dong theo trinh do Elo (K=32 <1600, K=24 1600..1999, K=16 >=2000).
+ * @param elo Diem Elo hien tai cua nguoi choi.
+ * @return He so K tuong ung.
+ */
+int rating_k_factor(int elo);
+
+/**
+ * @brief Tinh diem Elo moi cua hai nguoi choi theo he so K dong cho tung ben.
+ */
+void rating_calc_elo_dynamic(int elo_white, int elo_black, double white_score,
+                             int *new_white, int *new_black);
+
+/**
+ * @brief Quy doi diem Elo sang bac hang (bronze, silver, gold, platinum, master).
+ * @param elo Diem Elo hien tai.
+ * @return Chuoi ten bac hang ASCII khong bao gio NULL.
+ */
+const char *rating_tier_name(int elo);
+
+/**
  * @brief Tinh bien do chenh lech Elo toi da cho phep khi ghep tran theo thoi gian cho.
  * @param wait_sec So giay da cho trong hang doi (>= 0).
  * @return Nguong chenh lech Elo toi da: min(400, 100 + 50 * (wait_sec / 5)).

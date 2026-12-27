@@ -336,7 +336,7 @@ static void apply_match_rating(int r, const char *result,
     if (storage_find_user(&db, room->player_names[1], &bu)) b_elo = bu.elo;
 
     int next_w = w_elo, next_b = b_elo;
-    rating_calc_elo(w_elo, b_elo, w_score, 32, &next_w, &next_b);
+    rating_calc_elo_dynamic(w_elo, b_elo, w_score, &next_w, &next_b);
 
     if (storage_record_elo(&db, room->game, room->player_user_ids[0], next_w, w_win, w_loss, w_draw) &&
         storage_record_elo(&db, room->game, room->player_user_ids[1], next_b, b_win, b_loss, b_draw)) {
@@ -828,14 +828,19 @@ static void handle_profile(int i, const cJSON *req) {
         return;
     }
 
+    int total_games = user.wins + user.losses + user.draws;
+    int win_rate = total_games > 0 ? (user.wins * 100) / total_games : 0;
+
     cJSON *resp = message("PROFILE_DATA");
     cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
     cJSON_AddNumberToObject(resp, "user_id", user.id);
     cJSON_AddStringToObject(resp, "username", user.username);
     cJSON_AddNumberToObject(resp, "elo", user.elo);
+    cJSON_AddStringToObject(resp, "tier", rating_tier_name(user.elo));
     cJSON_AddNumberToObject(resp, "wins", user.wins);
     cJSON_AddNumberToObject(resp, "losses", user.losses);
     cJSON_AddNumberToObject(resp, "draws", user.draws);
+    cJSON_AddNumberToObject(resp, "win_rate", win_rate);
 
     cJSON *hist = cJSON_AddArrayToObject(resp, "elo_history");
     for (int k = 0; k < n; k++) {
@@ -874,14 +879,18 @@ static void handle_leaderboard(int i, const cJSON *req) {
     cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
     cJSON *arr = cJSON_AddArrayToObject(resp, "players");
     for (int k = 0; k < n; k++) {
+        int tot = users[k].wins + users[k].losses + users[k].draws;
+        int wr = tot > 0 ? (users[k].wins * 100) / tot : 0;
         cJSON *p = cJSON_CreateObject();
         cJSON_AddNumberToObject(p, "rank", k + 1);
         cJSON_AddNumberToObject(p, "user_id", users[k].id);
         cJSON_AddStringToObject(p, "username", users[k].username);
         cJSON_AddNumberToObject(p, "elo", users[k].elo);
+        cJSON_AddStringToObject(p, "tier", rating_tier_name(users[k].elo));
         cJSON_AddNumberToObject(p, "wins", users[k].wins);
         cJSON_AddNumberToObject(p, "losses", users[k].losses);
         cJSON_AddNumberToObject(p, "draws", users[k].draws);
+        cJSON_AddNumberToObject(p, "win_rate", wr);
         cJSON_AddItemToArray(arr, p);
     }
     emit(i, resp);
