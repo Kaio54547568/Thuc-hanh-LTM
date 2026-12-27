@@ -1,169 +1,262 @@
 """
-auth_view.py - Màn hình đăng nhập & xác thực PySide6 (phong cách Kaio Material 3)
+auth_view.py - Màn hình đăng nhập tối giản, căn giữa có chủ đích cho CheckNet.
 
-Mục đích module:
-    Hiển thị màn hình chào mừng và biểu mẫu xác thực tách biệt trước khi vào sảnh,
-    đồng thời cho phép người dùng cấu hình máy chủ TCP (địa chỉ IPv4/host và cổng).
+Mục đích:
+  - Tạo bố cục hai cột thống nhất (bàn cờ minh họa + form đăng nhập) giới hạn chiều rộng tối đa
+    và căn giữa hoàn toàn trong cửa sổ, loại bỏ khoảng trắng rời rạc và các badge quảng cáo kỹ thuật.
+  - Tự động ẩn cột bàn cờ minh họa trên cửa sổ hẹp (< 820px) để ưu tiên form đăng nhập khi mở nhiều client.
+  - Gom các nút tiện ích (Nhạc nền, Tiếng, Sáng/Tối, VI/EN) lên thanh công cụ mảnh góc trên phải.
 
-Luồng xử lý chính:
-    1. Dựng bố cục 2 cột: cột trái trình bày bàn cờ xem trước + nhãn giao thức;
-       cột phải là thẻ xác thực nổi duy nhất trên màn hình.
-    2. Người dùng nhập tên/mật khẩu rồi chọn đăng nhập (1), đăng ký (2),
-       vào khách (0) hoặc khôi phục phiên gần nhất (3).
-    3. Có thể mở rộng mục cấu hình máy chủ để chỉnh IPv4/port TCP trước khi kết nối.
-    4. Controller bật trạng thái `busy(True)` khi đang gửi/chờ phản hồi xác thực
-       để khóa các nút thao tác, tránh gửi trùng yêu cầu qua socket.
-
-Người phụ trách:
-    Nguyễn Sĩ Lộc (STT 18 Giao diện người dùng PySide6: Đăng nhập, Sảnh, Trận đấu & Replay)
+Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện PySide6) / Đinh Ngọc Khánh (luồng xác thực).
 """
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QLineEdit, QSpinBox, QFormLayout, QWidget
-from desktop.widgets.common import AmbientBackdrop, card, chip
+from PySide6.QtWidgets import (
+    QHBoxLayout, QVBoxLayout, QLineEdit, QSpinBox, QFormLayout, QWidget, QFrame,
+)
+from desktop.widgets.common import AmbientBackdrop, card, divider
 from desktop.widgets.board_2d import Board2D
+from desktop.widgets.icons import make_logo_label, logo_pixmap, apply_icon
+
+# Thế cờ Khai cuộc Ý (Italian Game) hợp lệ dùng làm minh họa tĩnh sắc nét trên màn hình đăng nhập.
+_SHOWCASE_BOARD = (
+    "r.bqk.nr"
+    "pppp.ppp"
+    "..n....."
+    "..b.p..."
+    "..B.P..."
+    ".....N.."
+    "PPPP.PPP"
+    "RNBQK..R"
+)
 
 
 class AuthView(AmbientBackdrop):
-    """Màn hình xác thực người dùng kèm xem trước bàn cờ và cấu hình kết nối TCP."""
+    """Màn hình đăng nhập / đăng ký / vào khách với bố cục responsive hai cột."""
 
     def __init__(self, c):
-        """Khởi tạo giao diện đăng nhập và gắn các sự kiện điều khiển tới controller.
-
-        Args:
-            c: Controller chính của ứng dụng, cung cấp `settings`, các helper dựng
-                widget (`lab`, `btn`) và hàm xử lý (`authenticate`, `toggle_*`).
-        """
         super().__init__(c.settings)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(48, 36, 48, 36)
-        layout.setSpacing(48)
+        self.c = c
+        self._pw_visible = False
 
-        # Bước 1: Dựng cột trái giới thiệu dự án, bàn cờ mẫu và các chip giao thức.
-        hero = QVBoxLayout()
-        hero.setSpacing(12)
-        hero.addWidget(c.lab("CHESS NETWORK LAB · C11 TCP + UDP", "CHESS NETWORK LAB · C11 TCP + UDP", "eyebrow"))
-        hero.addWidget(c.lab("Cờ Vua Mạng", "Network Chess", "hero"))
-        hero.addWidget(c.lab(
-            "Một bàn cờ ấm áp, phản hồi tức thì qua socket C thuần — thách đấu 1–1, luyện tập AI song song và xem trực tiếp qua UDP.",
-            "Warm, focused online chess powered by native C sockets — play 1v1, train with threaded AI, and spectate live over UDP.",
-            "subtitle",
-        ))
-        hero.addSpacing(6)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 14, 24, 20)
+        outer.setSpacing(0)
 
-        board_wrap, board_box = card(floating=False, role="boardFrame", padding=14, spacing=0)
-        board_wrap.setMaximumSize(520, 520)
-        demo = Board2D(c.settings)
-        demo.setMinimumSize(360, 360)
-        board_box.addWidget(demo, 1)
-        hero.addWidget(board_wrap, 1, Qt.AlignCenter)
+        # Thanh tiện ích mảnh phía trên: giữ form đăng nhập sạch, không nhồi nút phụ vào thẻ form.
+        topbar = QHBoxLayout()
+        topbar.setSpacing(6)
+        topbar.addStretch()
+        self.music_btn = c.btn("Nhạc nền: Bật", "BGM: On", c.toggle_music, role="ghost")
+        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound, role="ghost")
+        self.theme_btn = c.btn("Sáng / Tối", "Theme", c.toggle_appearance, role="ghost")
+        self.lang_btn = c.btn("VI / EN", "VI / EN", c.toggle_language, role="ghost")
+        for btn in (self.music_btn, self.sound_btn, self.theme_btn, self.lang_btn):
+            topbar.addWidget(btn)
+        outer.addLayout(topbar)
 
-        chips = QHBoxLayout()
-        chips.setSpacing(10)
-        chips.addWidget(chip("TCP 4B Framing", "chipPrimary"))
-        chips.addWidget(chip("UDP Live :5556", "chipSecondary"))
-        chips.addWidget(chip("AI pthread · PBKDF2", "chipTertiary"))
-        chips.addStretch()
-        hero.addLayout(chips)
-        layout.addLayout(hero, 6)
+        outer.addStretch(1)
 
-        # Bước 2: Dựng thẻ xác thực nổi duy nhất ở cột phải.
+        # Cụm nội dung trung tâm giới hạn chiều rộng tối đa để bàn cờ và form luôn liên kết chặt chẽ.
+        center_row = QHBoxLayout()
+        center_row.addStretch(1)
+
+        self.content_wrap = QWidget()
+        self.content_wrap.setMaximumWidth(920)
+        self.content_layout = QHBoxLayout(self.content_wrap)
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout.setSpacing(56)
+
+        # Cột trái: Thương hiệu CheckNet + bàn cờ minh họa hợp lệ.
+        self.showcase_wrap = QWidget()
+        hero = QVBoxLayout(self.showcase_wrap)
+        hero.setContentsMargins(0, 0, 0, 0)
+        hero.setSpacing(16)
+
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(12)
+        self.logo_icon = make_logo_label(36)
+        brand_row.addWidget(self.logo_icon)
+        brand_title = c.lab("CheckNet", "CheckNet", "hero")
+        brand_title.setWordWrap(False)
+        brand_row.addWidget(brand_title)
+        brand_row.addStretch()
+        hero.addLayout(brand_row)
+
+        board_wrap, board_box = card(floating=False, role="boardFrame", padding=10, spacing=0)
+        board_wrap.setFixedSize(412, 412)
+        self.demo_board = Board2D(c.settings)
+        self.demo_board.setMinimumSize(280, 280)
+        self.demo_board.set_state(
+            {"board": _SHOWCASE_BOARD, "turn": "black", "last_move": "f1c4", "ply": 5, "room_id": -1},
+            interactive=False,
+        )
+        board_box.addWidget(self.demo_board, 1)
+        hero.addWidget(board_wrap, 0, Qt.AlignLeft)
+        hero.addStretch(1)
+
+        self.content_layout.addWidget(self.showcase_wrap, 0, Qt.AlignVCenter)
+
+        # Cột phải: Thẻ đăng nhập chính gọn gàng, phân cấp rõ primary / secondary / link.
         panel, form = card(floating=True, padding=28, spacing=12)
-        panel.setMaximumWidth(450)
-        panel.setMinimumWidth(380)
-        form.addWidget(c.lab("ĐĂNG NHẬP", "SIGN IN", "eyebrow"))
-        form.addWidget(c.lab("Chào mừng trở lại", "Welcome back", "title"))
+        panel.setMinimumWidth(340)
+        panel.setMaximumWidth(408)
+
+        # Thương hiệu thu gọn chỉ hiện khi ẩn bàn cờ minh họa trên cửa sổ nhỏ.
+        self.compact_brand = QWidget()
+        cb_row = QHBoxLayout(self.compact_brand)
+        cb_row.setContentsMargins(0, 0, 0, 4)
+        cb_row.setSpacing(10)
+        self.compact_logo = make_logo_label(28)
+        cb_row.addWidget(self.compact_logo)
+        cb_row.addWidget(c.lab("CheckNet", "CheckNet", "brandTitle"))
+        cb_row.addStretch()
+        self.compact_brand.hide()
+        form.addWidget(self.compact_brand)
+
+        form.addWidget(c.lab("Đăng nhập", "Sign in", "title"))
         form.addWidget(c.lab(
-            "Đăng nhập tài khoản để tính điểm Elo và lưu lịch sử ván đấu.",
-            "Sign in to track your Elo rating and full match history.",
+            "Đăng nhập để lưu lịch sử và điểm Elo.",
+            "Sign in to save match history and Elo rating.",
             "subtitle",
         ))
         form.addSpacing(4)
 
         self.name = QLineEdit()
-        self.name.setPlaceholderText("Username")
         self.name.setMaxLength(24)
         self.name.setText("Loc")
+        self.name.setMinimumHeight(38)
+
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.Password)
         self.password.setMaxLength(128)
-        self.password.setPlaceholderText("Password")
+        self.password.setMinimumHeight(38)
 
-        form.addWidget(c.lab("Tên người chơi", "Username"))
+        # Nút hiện/ẩn mật khẩu gắn gọn cạnh trường mật khẩu.
+        pw_row = QHBoxLayout()
+        pw_row.setSpacing(6)
+        pw_row.addWidget(self.password, 1)
+        self.pw_toggle_btn = c.btn("", "", self.toggle_password_visibility, role="ghost")
+        self.pw_toggle_btn.setFixedSize(38, 38)
+        self.pw_toggle_btn.setFocusPolicy(Qt.NoFocus)
+        pw_row.addWidget(self.pw_toggle_btn)
+
+        form.addWidget(c.lab("Tên người chơi", "Username", "fieldLabel"))
         form.addWidget(self.name)
-        form.addWidget(c.lab("Mật khẩu", "Password"))
-        form.addWidget(self.password)
-        form.addSpacing(4)
+        form.addWidget(c.lab("Mật khẩu", "Password", "fieldLabel"))
+        form.addLayout(pw_row)
 
-        # Bước 3: Gắn các hành động xác thực theo mã chế độ của controller
-        # (1: đăng nhập, 2: đăng ký, 0: vào khách, 3: khôi phục phiên gần nhất).
-        # Chỉ giữ một nút CTA chính dạng filled để phân cấp thị giác rõ ràng.
+        # Vùng giữ chỗ thông báo lỗi cố định chiều cao tối thiểu để giao diện không nhảy layout.
+        self.error_wrap = QWidget()
+        self.error_wrap.setMinimumHeight(36)
+        err_layout = QVBoxLayout(self.error_wrap)
+        err_layout.setContentsMargins(0, 2, 0, 2)
+        err_layout.setSpacing(0)
+        self.error = c.lab("", "", "errorText")
+        self.error.hide()
+        err_layout.addWidget(self.error)
+        form.addWidget(self.error_wrap)
+
+        # Primary CTA xanh ô-liu (không dùng màu đỏ), theo sau là nút Khách trung tính.
         self.login = c.btn("Đăng nhập", "Sign in", lambda: c.authenticate(1), primary=True)
+        self.login.setMinimumHeight(40)
         form.addWidget(self.login)
 
-        alt_row = QHBoxLayout()
-        alt_row.setSpacing(10)
-        self.register = c.btn("Tạo tài khoản", "Create account", lambda: c.authenticate(2), role="tonal")
-        self.guest = c.btn("Vào Khách", "Play as guest", lambda: c.authenticate(0))
-        alt_row.addWidget(self.register, 1)
-        alt_row.addWidget(self.guest, 1)
-        form.addLayout(alt_row)
+        self.guest = c.btn("Chơi với tư cách khách", "Play as guest", lambda: c.authenticate(0))
+        self.guest.setMinimumHeight(38)
+        form.addWidget(self.guest)
 
-        # Nút khôi phục phiên chỉ hiện khi controller phát hiện token/phiên cũ hợp lệ.
         self.resume = c.btn("Khôi phục phiên gần nhất", "Resume last session", lambda: c.authenticate(3), role="tonal")
+        self.resume.setMinimumHeight(36)
         self.resume.setVisible(False)
         form.addWidget(self.resume)
 
-        self.error = c.lab("", "", "errorText")
-        self.error.hide()
-        form.addWidget(self.error)
+        form.addSpacing(2)
+        form.addWidget(divider())
 
-        # Bước 4: Tạo khung cấu hình máy chủ (IPv4/port TCP) ẩn mặc định để màn hình gọn gàng.
-        self.advanced_toggle = c.btn("Cấu hình máy chủ", "Server settings")
+        # Liên kết phụ: Tạo tài khoản & Cấu hình máy chủ (mở rộng khi cần).
+        footer_row = QHBoxLayout()
+        footer_row.setSpacing(8)
+        self.register = c.btn("Tạo tài khoản", "Create account", lambda: c.authenticate(2), role="linkBtn")
+        self.advanced_toggle = c.btn("Cấu hình máy chủ", "Server settings", role="linkBtn")
         self.advanced_toggle.setCheckable(True)
-        form.addWidget(self.advanced_toggle)
+        footer_row.addWidget(self.register)
+        footer_row.addStretch()
+        footer_row.addWidget(self.advanced_toggle)
+        form.addLayout(footer_row)
 
-        self.advanced = QWidget()
+        self.advanced = QFrame()
+        self.advanced.setObjectName("subPanel")
         fields = QFormLayout(self.advanced)
-        fields.setContentsMargins(4, 6, 4, 6)
-        fields.setSpacing(10)
+        fields.setContentsMargins(12, 10, 12, 10)
+        fields.setSpacing(8)
         self.host = QLineEdit(c.settings.data["host"])
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(c.settings.data["port"])
-        fields.addRow("IPv4 / Host", self.host)
-        fields.addRow("Port TCP", self.port)
+        self.host_lbl = c.lab("Máy chủ (IP/Host)", "Server (IP/Host)", "fieldLabel")
+        self.port_lbl = c.lab("Cổng TCP", "TCP Port", "fieldLabel")
+        fields.addRow(self.host_lbl, self.host)
+        fields.addRow(self.port_lbl, self.port)
         form.addWidget(self.advanced)
         self.advanced.hide()
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
 
-        # Thanh bật/tắt nhanh Nhạc nền và hiệu ứng âm thanh (SFX) ngay trên màn đăng nhập.
-        audio_row = QHBoxLayout()
-        audio_row.setSpacing(10)
-        self.music_btn = c.btn("Nhạc nền: Bật", "BGM: On", c.toggle_music)
-        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound)
-        audio_row.addWidget(self.music_btn, 1)
-        audio_row.addWidget(self.sound_btn, 1)
-        form.addLayout(audio_row)
+        self.content_layout.addWidget(panel, 0, Qt.AlignVCenter)
+        center_row.addWidget(self.content_wrap)
+        center_row.addStretch(1)
+        outer.addLayout(center_row)
+        outer.addStretch(2)
 
-        # Bước 5: Thanh tiện ích chuyển giao diện Sáng/Tối và ngôn ngữ VI/EN.
-        util_row = QHBoxLayout()
-        util_row.setSpacing(10)
-        util_row.addWidget(c.btn("Sáng / Tối", "Light / Dark", c.toggle_appearance), 1)
-        util_row.addWidget(c.btn("VI / EN", "VI / EN", c.toggle_language), 1)
-        form.addLayout(util_row)
-
-        layout.addWidget(panel, 4, Qt.AlignVCenter)
-        # Cho phép nhấn Enter ở ô mật khẩu để gửi yêu cầu đăng nhập ngay.
+        # Thứ tự Tab và phím Enter tự nhiên cho bàn phím.
+        QWidget.setTabOrder(self.name, self.password)
+        QWidget.setTabOrder(self.password, self.login)
+        QWidget.setTabOrder(self.login, self.guest)
+        QWidget.setTabOrder(self.guest, self.register)
+        self.name.returnPressed.connect(self.password.setFocus)
         self.password.returnPressed.connect(lambda: c.authenticate(1))
 
+        self.sync_theme_visuals()
+        c.settings.changed.connect(self.sync_theme_visuals)
+
+    def toggle_password_visibility(self):
+        """Bật/tắt hiển thị ký tự mật khẩu và cập nhật biểu tượng con mắt."""
+        self._pw_visible = not self._pw_visible
+        self.password.setEchoMode(QLineEdit.Normal if self._pw_visible else QLineEdit.Password)
+        self.sync_theme_visuals()
+
+    def sync_theme_visuals(self):
+        """Đồng bộ logo, icon vector và placeholder song ngữ theo theme và ngôn ngữ hiện hành."""
+        pal = self.c.settings.palette()
+        is_dark = self.c.settings.data.get("appearance", "dark") == "dark"
+        self.logo_icon.setPixmap(logo_pixmap(36, pal["primary"], pal["on_primary"], pal["primary_pressed"]))
+        self.compact_logo.setPixmap(logo_pixmap(28, pal["primary"], pal["on_primary"], pal["primary_pressed"]))
+
+        icon_col = pal["text_secondary"]
+        apply_icon(self.pw_toggle_btn, "eye_off" if self._pw_visible else "eye", icon_col, 16)
+        self.pw_toggle_btn.setToolTip(self.c.settings.tr(
+            "Ẩn mật khẩu" if self._pw_visible else "Hiện mật khẩu",
+            "Hide password" if self._pw_visible else "Show password",
+        ))
+        apply_icon(self.theme_btn, "sun" if is_dark else "moon", icon_col, 15)
+        apply_icon(self.lang_btn, "globe", icon_col, 15)
+
+        self.name.setPlaceholderText(self.c.settings.tr("Nhập tên người chơi", "Enter username"))
+        self.password.setPlaceholderText(self.c.settings.tr("Nhập mật khẩu", "Enter password"))
+
+    def resizeEvent(self, event):
+        """Thu gọn cột bàn cờ minh họa trên cửa sổ nhỏ (< 840px) để ưu tiên form đăng nhập."""
+        super().resizeEvent(event)
+        w = self.width()
+        show_showcase = w >= 840
+        self.showcase_wrap.setVisible(show_showcase)
+        self.compact_brand.setVisible(not show_showcase)
+        self.content_layout.setSpacing(56 if w >= 1080 else 32)
+
     def busy(self, busy):
-        """Khóa hoặc mở khóa toàn bộ nút xác thực theo trạng thái chờ phản hồi mạng.
-
-        Lý do: ngăn người dùng nhấn liên tiếp gây gửi trùng gói đăng nhập/đăng ký
-        hoặc mở nhiều kết nối song song khi phiên xác thực trước chưa hoàn tất.
-
-        Args:
-            busy: True khi đang kết nối/chờ server phản hồi, False khi sẵn sàng nhận thao tác.
-        """
+        """Khóa các nút xác thực khi đang kết nối server để tránh gửi trùng yêu cầu."""
         for widget in (self.login, self.register, self.guest, self.resume):
             widget.setEnabled(not busy)
+        if busy:
+            self.login.setText(self.c.settings.tr("Đang kết nối…", "Connecting…"))
+        else:
+            self.login.setText(self.c.settings.tr("Đăng nhập", "Sign in"))

@@ -29,17 +29,12 @@ class CapturedPieces(QWidget):
         super().__init__()
         self.pieces = []
         self.settings = settings
-        self.setFixedHeight(26)
+        self.setFixedHeight(20)
         settings.changed.connect(self.update)
 
     def paintEvent(self, _):
-        """Vẽ lần lượt từng quân cờ SVG trong `self.pieces` xếp lệch nhau 17px.
-
-        Args:
-            _: Sự kiện vẽ Qt (không sử dụng trực tiếp).
-        """
+        """Vẽ lần lượt từng quân cờ SVG trong `self.pieces` xếp lệch nhau 14px."""
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        # Bước ngang 17px nhỏ hơn chiều rộng quân 26px để tạo hiệu ứng xếp chồng gọn gàng.
         for i, piece in enumerate(self.pieces):
-            piece_renderer(piece, self.settings.data["pieces"]).render(p, QRectF(i * 17, 0, 26, 26))
+            piece_renderer(piece, self.settings.data["pieces"]).render(p, QRectF(i * 14, 0, 20, 20))

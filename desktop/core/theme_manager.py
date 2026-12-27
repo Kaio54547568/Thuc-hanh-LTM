@@ -1,17 +1,11 @@
-"""theme_manager.py - Hệ thống giao diện Kaio Material 3, nạp font chữ và lưu cấu hình JSON an toàn.
+"""
+theme_manager.py - Hệ thống thiết kế CheckNet (Dark/Light tokens, typography, QSS và lưu cấu hình).
 
-Mục đích module:
-    Định nghĩa bảng màu sáng/tối (`KAIO_PALETTES`), bộ màu bàn cờ (`THEMES`),
-    sinh stylesheet Qt (`build_stylesheet`), nạp bộ font chữ đi kèm ứng dụng
-    và quản lý đọc/ghi cấu hình người dùng một cách nguyên tử (atomic).
-
-Luồng xử lý chính:
-    1. Nạp font chữ Be Vietnam Pro / Bricolage Grotesque một lần khi khởi động.
-    2. Áp dụng bảng màu sáng hoặc tối thông qua hàm `build_stylesheet()`.
-    3. Đọc, kiểm tra tính hợp lệ (`validate`) và ghi nguyên tử tệp cấu hình JSON bằng `QSaveFile`.
-       Tuyệt đối không lưu mật khẩu hay session token xuống ổ đĩa.
-
-Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện Kaio PySide6 & chess-bridge).
+Mục đích:
+  - Quy định tập trung toàn bộ bảng màu Dark Mode & Light Mode tối giản theo bản sắc cờ vua
+    (nền lì ấm, nhấn xanh ô-liu, phân tách tầng bằng bề mặt và viền mảnh 1px).
+  - Nạp font hỗ trợ tiếng Việt đầy đủ (ưu tiên Segoe UI Variable / Segoe UI / Be Vietnam Pro).
+  - Quản lý cấu hình người dùng bằng ghi nguyên tử `QSaveFile` (tuyệt đối không lưu mật khẩu/token).
 """
 import json
 import os
@@ -23,11 +17,11 @@ from PySide6.QtWidgets import QApplication
 THEMES = {
     "green": ("#EEEED2", "#769656"),
     "wood": ("#F0D9B5", "#B58863"),
-    "kaio": ("#FBF1E3", "#B5835A"),
-    "slate": ("#4B5563", "#1F2937"),
+    "kaio": ("#EAE4D7", "#9C7B5C"),
+    "slate": ("#94A3B8", "#475569"),
 }
 DEFAULTS = dict(
-    appearance="light",
+    appearance="dark",
     theme="green",
     pieces="classic",
     renderer="2d",
@@ -46,344 +40,380 @@ _FONTS_LOADED = False
 
 
 def load_kaio_fonts():
-    """Nạp một lần các font TTF đi kèm (Be Vietnam Pro & Bricolage Grotesque) cho ứng dụng.
-
-    Sử dụng cờ `_FONTS_LOADED` để tránh đăng ký lặp lại font khi tạo nhiều cửa sổ.
-    Trên Windows, nếu không tìm thấy font nào đã đăng ký thì fallback sang Segoe UI
-    để đảm bảo giao diện luôn hiển thị được tiếng Việt có dấu.
-    """
+    """Nạp font hệ thống và bộ font dự phòng hỗ trợ tiếng Việt đầy đủ một lần duy nhất."""
     global _FONTS_LOADED
     if _FONTS_LOADED:
         return
-    # Bước 1: Quét và nạp toàn bộ tệp TTF nằm trong thư mục assets/fonts.
     fonts_dir = Path(__file__).resolve().parents[1] / "assets" / "fonts"
     if fonts_dir.is_dir():
         for ttf in sorted(fonts_dir.glob("*.ttf")):
             QFontDatabase.addApplicationFont(str(ttf))
-    # Bước 2: Thiết lập font mặc định cho QApplication nếu đã được khởi tạo.
     app = QApplication.instance()
     if app is not None:
         families = set(QFontDatabase.families())
-        if "Be Vietnam Pro" in families:
-            app.setFont(QFont("Be Vietnam Pro", 10))
-        elif not families and os.name == "nt":
-            QFontDatabase.addApplicationFont(
-                str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf")
-            )
-            app.setFont(QFont("Segoe UI", 10))
+        for preferred in ("Segoe UI Variable", "Segoe UI", "Inter", "Be Vietnam Pro"):
+            if preferred in families:
+                app.setFont(QFont(preferred, 10))
+                break
+        else:
+            if os.name == "nt":
+                QFontDatabase.addApplicationFont(
+                    str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf")
+                )
+                app.setFont(QFont("Segoe UI", 10))
     _FONTS_LOADED = True
 
 
 KAIO_PALETTES = {
-    "light": {
-        "bg": "#fff8f1",
-        "surface_lowest": "#ffffff",
-        "surface_low": "#fcf2e5",
-        "surface_container": "#f6eddf",
-        "surface_high": "#f0e7d9",
-        "surface_highest": "#eae1d4",
-        "glass_rail": "rgba(255, 252, 247, 228)",
-        "glass_card": "rgba(255, 255, 255, 238)",
-        "ink": "#0b3c5d",
-        "on_surface": "#1f1b13",
-        "on_surface_variant": "#4f4635",
-        "outline": "#817663",
-        "outline_variant": "#d2c5af",
-        "primary": "#d41511",
-        "primary_hover": "#b8110e",
-        "primary_pressed": "#990d0a",
-        "on_primary": "#ffffff",
-        "primary_container": "#ffdad5",
-        "on_primary_container": "#410000",
-        "secondary": "#0f79ad",
-        "secondary_hover": "#0c6591",
-        "secondary_container": "#c9e6ff",
-        "on_secondary_container": "#001e2f",
-        "tertiary_container": "#cee5ff",
-        "on_tertiary_container": "#001d32",
-        "danger_bg": "#ffdad6",
-        "danger_fg": "#8c1414",
-        "danger_border": "#e8a59e",
-        "danger_hover": "#ffcac4",
-        "rtt_good_bg": "#dcf5e7",
-        "rtt_good_fg": "#0b5a34",
-        "rtt_good_border": "#96d4b3",
-        "rtt_mid_bg": "#fef0d1",
-        "rtt_mid_fg": "#7a4c00",
-        "rtt_mid_border": "#e5be70",
-        "rtt_bad_bg": "#ffdad6",
-        "rtt_bad_fg": "#8c1414",
-        "rtt_bad_border": "#e89f97",
-        "elo_bg": "#fff0cc",
-        "elo_fg": "#6b4500",
-        "elo_border": "#e6c373",
-        "udp_bg": "#c9e6ff",
-        "udp_fg": "#003f5e",
-        "udp_border": "#7dc1eb",
-        "clock_idle_bg": "#f0e7d9",
-        "clock_idle_fg": "#1f1b13",
-        "avatar_bg": "#0b3c5d",
-        "avatar_fg": "#fff8f1",
-        "scroll_handle": "#c7baa3",
-        "scroll_hover": "#a6977f",
-        "ambient_a": (212, 21, 17, 24),
-        "ambient_b": (15, 121, 173, 24),
-    },
     "dark": {
-        "bg": "#16130b",
-        "surface_lowest": "#110e07",
-        "surface_low": "#1f1b13",
-        "surface_container": "#231f17",
-        "surface_high": "#2e2a21",
-        "surface_highest": "#39342b",
-        "glass_rail": "rgba(35, 31, 23, 232)",
-        "glass_card": "rgba(38, 33, 25, 242)",
-        "ink": "#f5ede0",
-        "on_surface": "#eae1d4",
-        "on_surface_variant": "#d2c5af",
-        "outline": "#9b8f7b",
-        "outline_variant": "#4f4635",
-        "primary": "#d9382e",
-        "primary_hover": "#ea493f",
-        "primary_pressed": "#b82920",
-        "on_primary": "#ffffff",
-        "primary_container": "#5e1a16",
-        "on_primary_container": "#ffdad5",
-        "secondary": "#8bceff",
-        "secondary_hover": "#a9dcff",
-        "secondary_container": "#004b6f",
-        "on_secondary_container": "#c9e6ff",
-        "tertiary_container": "#1f4a6c",
-        "on_tertiary_container": "#cee5ff",
-        "danger_bg": "#4d1a19",
-        "danger_fg": "#ffb4ab",
-        "danger_border": "#7a2c29",
-        "danger_hover": "#632220",
-        "rtt_good_bg": "#153826",
-        "rtt_good_fg": "#8ce6b3",
-        "rtt_good_border": "#265c40",
-        "rtt_mid_bg": "#3f2e0f",
-        "rtt_mid_fg": "#ffd27d",
-        "rtt_mid_border": "#6b4f1b",
-        "rtt_bad_bg": "#4d1a19",
-        "rtt_bad_fg": "#ffb4ab",
-        "rtt_bad_border": "#7a2c29",
-        "elo_bg": "#3c2c10",
-        "elo_fg": "#f7d07a",
-        "elo_border": "#694d1c",
-        "udp_bg": "#0b344d",
-        "udp_fg": "#8bceff",
-        "udp_border": "#1d5d82",
-        "clock_idle_bg": "#2e2a21",
-        "clock_idle_fg": "#eae1d4",
-        "avatar_bg": "#8bceff",
-        "avatar_fg": "#00344e",
-        "scroll_handle": "#584f3e",
-        "scroll_hover": "#7a6e59",
-        "ambient_a": (217, 56, 46, 30),
-        "ambient_b": (139, 206, 255, 22),
+        "bg": "#242320",
+        "sidebar": "#1D1C1A",
+        "surface": "#302E2B",
+        "surface_hover": "#3B3935",
+        "surface_active": "#45423D",
+        "input_bg": "#262522",
+        "border": "#45423D",
+        "border_subtle": "#363430",
+        "primary": "#81A64B",
+        "primary_hover": "#95B85C",
+        "primary_pressed": "#6D913B",
+        "on_primary": "#FFFFFF",
+        "primary_soft": "rgba(129, 166, 75, 0.16)",
+        "primary_soft_hover": "rgba(129, 166, 75, 0.24)",
+        "primary_soft_border": "rgba(129, 166, 75, 0.45)",
+        "primary_soft_fg": "#C5E09B",
+        "text_primary": "#F5F5F4",
+        "text_secondary": "#B5B2AC",
+        "text_muted": "#96938D",
+        "success": "#81B765",
+        "danger": "#D65A52",
+        "danger_hover": "#E26C64",
+        "danger_soft": "rgba(214, 90, 82, 0.16)",
+        "danger_border": "rgba(214, 90, 82, 0.45)",
+        "danger_fg": "#F29C96",
+        "warning": "#D6A34A",
+        "warning_soft": "rgba(214, 163, 74, 0.16)",
+        "info": "#6AAED6",
+        "info_soft": "rgba(106, 174, 214, 0.16)",
+        "info_border": "rgba(106, 174, 214, 0.42)",
+        "clock_idle_bg": "#2A2825",
+        "clock_idle_fg": "#9E9B95",
+        "clock_active_bg": "#F5F5F4",
+        "clock_active_fg": "#1D1C1A",
+        "clock_low_bg": "#B83E37",
+        "clock_low_fg": "#FFFFFF",
+        "avatar_bg": "#3F3D38",
+        "avatar_fg": "#F5F5F4",
+        "scroll_handle": "#524F49",
+        "scroll_hover": "#6B6760",
+        "row_alt": "#2B2926",
+        # Khóa tương thích ngược cho các widget dùng chung (EloChart, v.v.)
+        "surface_lowest": "#262522",
+        "outline_variant": "#45423D",
+        "on_surface": "#F5F5F4",
+        "on_surface_variant": "#B5B2AC",
+        "secondary": "#81A64B",
+    },
+    "light": {
+        "bg": "#F2F1ED",
+        "sidebar": "#E8E7E2",
+        "surface": "#FFFFFF",
+        "surface_hover": "#F5F4F0",
+        "surface_active": "#EAE8E2",
+        "input_bg": "#FAFAF8",
+        "border": "#DAD8D2",
+        "border_subtle": "#EAE8E2",
+        "primary": "#587D37",
+        "primary_hover": "#496B2E",
+        "primary_pressed": "#3C5925",
+        "on_primary": "#FFFFFF",
+        "primary_soft": "rgba(88, 125, 55, 0.12)",
+        "primary_soft_hover": "rgba(88, 125, 55, 0.19)",
+        "primary_soft_border": "rgba(88, 125, 55, 0.36)",
+        "primary_soft_fg": "#3E5B24",
+        "text_primary": "#292824",
+        "text_secondary": "#615F59",
+        "text_muted": "#86837C",
+        "success": "#4B8236",
+        "danger": "#C4473F",
+        "danger_hover": "#B03B34",
+        "danger_soft": "rgba(196, 71, 63, 0.10)",
+        "danger_border": "rgba(196, 71, 63, 0.35)",
+        "danger_fg": "#A8352E",
+        "warning": "#B58024",
+        "warning_soft": "rgba(181, 128, 36, 0.12)",
+        "info": "#2C739E",
+        "info_soft": "rgba(44, 115, 158, 0.11)",
+        "info_border": "rgba(44, 115, 158, 0.34)",
+        "clock_idle_bg": "#E6E4DD",
+        "clock_idle_fg": "#615F59",
+        "clock_active_bg": "#292824",
+        "clock_active_fg": "#FFFFFF",
+        "clock_low_bg": "#C4473F",
+        "clock_low_fg": "#FFFFFF",
+        "avatar_bg": "#D9D6CE",
+        "avatar_fg": "#292824",
+        "scroll_handle": "#C4C1B8",
+        "scroll_hover": "#A7A399",
+        "row_alt": "#F8F7F4",
+        # Khóa tương thích ngược
+        "surface_lowest": "#FFFFFF",
+        "outline_variant": "#DAD8D2",
+        "on_surface": "#292824",
+        "on_surface_variant": "#615F59",
+        "secondary": "#587D37",
     },
 }
 
 
-def build_stylesheet(appearance="light"):
-    """Sinh chuỗi QSS (Qt Style Sheet) theo bảng màu sáng hoặc tối của Kaio Material 3.
+def build_stylesheet(appearance="dark"):
+    """Sinh chuỗi QSS thống nhất theo bảng màu Dark/Light tối giản của CheckNet.
 
     Tham số:
-        appearance (str): Chế độ giao diện ("light" hoặc "dark"). Giá trị lạ sẽ
-            fallback an toàn về bảng màu "light".
+        appearance (str): `"dark"` hoặc `"light"`. Giá trị lạ fallback về `"dark"`.
 
     Trả về:
         str: Toàn bộ stylesheet QSS dùng cho `QMainWindow.setStyleSheet()`.
     """
-    p = KAIO_PALETTES.get(appearance, KAIO_PALETTES["light"])
+    p = KAIO_PALETTES.get(appearance, KAIO_PALETTES["dark"])
     return f"""
-QMainWindow, QDialog {{
+QMainWindow, QDialog, QMessageBox {{
     background: {p['bg']};
-    color: {p['on_surface']};
+    color: {p['text_primary']};
 }}
 QWidget {{
-    color: {p['on_surface']};
-    font-family: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+    color: {p['text_primary']};
+    font-family: 'Segoe UI Variable', 'Segoe UI', 'Be Vietnam Pro', sans-serif;
     font-size: 14px;
 }}
 QWidget#page {{
-    background: transparent;
+    background: {p['bg']};
 }}
-QFrame#card {{
-    background: {p['surface_low']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 20px;
+QFrame#card, QFrame#floatCard {{
+    background: {p['surface']};
+    border: 1px solid {p['border']};
+    border-radius: 10px;
 }}
-QFrame#floatCard {{
-    background: {p['glass_card']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 24px;
+QFrame#subPanel {{
+    background: {p['input_bg']};
+    border: 1px solid {p['border_subtle']};
+    border-radius: 8px;
 }}
 QFrame#navRail {{
-    background: {p['glass_rail']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 24px;
+    background: {p['sidebar']};
+    border: 0;
+    border-right: 1px solid {p['border']};
+    border-radius: 0px;
 }}
 QFrame#boardFrame {{
-    background: {p['surface_lowest']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 20px;
+    background: {p['surface']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+}}
+QFrame#topHeader {{
+    background: {p['sidebar']};
+    border: 0;
+    border-bottom: 1px solid {p['border']};
+    border-radius: 0px;
+}}
+QFrame#divider {{
+    background: {p['border_subtle']};
+    max-height: 1px;
+    min-height: 1px;
+    border: 0;
 }}
 QLabel#hero {{
-    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', 'Segoe UI', sans-serif;
-    font-size: 40px;
-    font-weight: 800;
-    color: {p['ink']};
-    letter-spacing: -0.6px;
-}}
-QLabel#title {{
-    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', 'Segoe UI', sans-serif;
-    font-size: 25px;
+    font-size: 28px;
     font-weight: 700;
-    color: {p['ink']};
+    color: {p['text_primary']};
+    letter-spacing: -0.4px;
 }}
-QLabel#section {{
-    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+QLabel#brandTitle {{
     font-size: 17px;
     font-weight: 700;
-    color: {p['ink']};
+    color: {p['text_primary']};
+    letter-spacing: -0.2px;
+}}
+QLabel#title {{
+    font-size: 22px;
+    font-weight: 700;
+    color: {p['text_primary']};
+    letter-spacing: -0.3px;
+}}
+QLabel#section {{
+    font-size: 15px;
+    font-weight: 600;
+    color: {p['text_primary']};
 }}
 QLabel#eyebrow {{
-    font-size: 11px;
-    font-weight: 700;
-    color: {p['secondary']};
-    letter-spacing: 1px;
+    font-size: 12px;
+    font-weight: 600;
+    color: {p['text_muted']};
+    letter-spacing: 0.3px;
 }}
 QLabel#subtitle {{
-    color: {p['on_surface_variant']};
+    color: {p['text_secondary']};
     font-size: 13px;
+}}
+QLabel#caption {{
+    color: {p['text_muted']};
+    font-size: 12px;
+}}
+QLabel#fieldLabel {{
+    color: {p['text_secondary']};
+    font-size: 13px;
+    font-weight: 500;
 }}
 QLabel#errorText {{
     color: {p['danger_fg']};
+    background: {p['danger_soft']};
+    border: 1px solid {p['danger_border']};
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QLabel#statusInline {{
+    color: {p['primary_soft_fg']};
+    background: {p['primary_soft']};
+    border: 1px solid {p['primary_soft_border']};
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QLabel#badge {{
+    background: {p['input_bg']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    padding: 6px 12px;
+    border-radius: 6px;
     font-size: 13px;
     font-weight: 600;
 }}
-QLabel#badge {{
-    background: {p['elo_bg']};
-    color: {p['elo_fg']};
-    border: 1px solid {p['elo_border']};
-    padding: 7px 14px;
-    border-radius: 14px;
+QLabel#resultBanner {{
+    background: {p['primary_soft']};
+    color: {p['text_primary']};
+    border: 1px solid {p['primary_soft_border']};
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
     font-weight: 600;
 }}
 QLabel#rttGood {{
-    background: {p['rtt_good_bg']};
-    color: {p['rtt_good_fg']};
-    border: 1px solid {p['rtt_good_border']};
-    padding: 6px 12px;
-    border-radius: 14px;
+    color: {p['success']};
+    background: transparent;
+    padding: 2px 4px;
     font-size: 12px;
     font-weight: 600;
 }}
 QLabel#rttMid {{
-    background: {p['rtt_mid_bg']};
-    color: {p['rtt_mid_fg']};
-    border: 1px solid {p['rtt_mid_border']};
-    padding: 6px 12px;
-    border-radius: 14px;
+    color: {p['warning']};
+    background: transparent;
+    padding: 2px 4px;
     font-size: 12px;
     font-weight: 600;
 }}
 QLabel#rttBad {{
-    background: {p['rtt_bad_bg']};
-    color: {p['rtt_bad_fg']};
-    border: 1px solid {p['rtt_bad_border']};
-    padding: 6px 12px;
-    border-radius: 14px;
+    color: {p['danger']};
+    background: transparent;
+    padding: 2px 4px;
     font-size: 12px;
     font-weight: 600;
 }}
 QLabel#udpBadge {{
-    background: {p['udp_bg']};
-    color: {p['udp_fg']};
-    border: 1px solid {p['udp_border']};
-    padding: 7px 14px;
-    border-radius: 14px;
+    background: {p['info_soft']};
+    color: {p['info']};
+    border: 1px solid {p['info_border']};
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#playerName {{
+    font-size: 14px;
+    font-weight: 600;
+    color: {p['text_primary']};
+}}
+QLabel#playerNameActive {{
+    font-size: 14px;
     font-weight: 700;
-}}
-QLabel#chipPrimary {{
-    background: {p['primary_container']};
-    color: {p['on_primary_container']};
-    border-radius: 12px;
-    padding: 5px 12px;
-    font-size: 12px;
-    font-weight: 600;
-}}
-QLabel#chipSecondary {{
-    background: {p['secondary_container']};
-    color: {p['on_secondary_container']};
-    border-radius: 12px;
-    padding: 5px 12px;
-    font-size: 12px;
-    font-weight: 600;
-}}
-QLabel#chipTertiary {{
-    background: {p['tertiary_container']};
-    color: {p['on_tertiary_container']};
-    border-radius: 12px;
-    padding: 5px 12px;
-    font-size: 12px;
-    font-weight: 600;
+    color: {p['text_primary']};
 }}
 QLabel#clockActive {{
-    background: {p['primary']};
-    color: {p['on_primary']};
-    border: 1px solid {p['primary_hover']};
-    padding: 8px 18px;
-    border-radius: 16px;
-    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', monospace;
-    font-size: 18px;
-    font-weight: 800;
+    background: {p['clock_active_bg']};
+    color: {p['clock_active_fg']};
+    border: 1.5px solid {p['primary']};
+    padding: 5px 14px;
+    border-radius: 6px;
+    font-family: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', monospace;
+    font-size: 20px;
+    font-weight: 700;
 }}
 QLabel#clockIdle {{
     background: {p['clock_idle_bg']};
     color: {p['clock_idle_fg']};
-    border: 1px solid {p['outline_variant']};
-    padding: 8px 18px;
-    border-radius: 16px;
-    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', monospace;
-    font-size: 17px;
+    border: 1px solid {p['border']};
+    padding: 5px 14px;
+    border-radius: 6px;
+    font-family: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', monospace;
+    font-size: 20px;
+    font-weight: 700;
+}}
+QLabel#clockLow {{
+    background: {p['clock_low_bg']};
+    color: {p['clock_low_fg']};
+    border: 1px solid {p['danger']};
+    padding: 5px 14px;
+    border-radius: 6px;
+    font-family: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', monospace;
+    font-size: 20px;
     font-weight: 700;
 }}
 QLabel#avatar {{
     background: {p['avatar_bg']};
     color: {p['avatar_fg']};
-    border-radius: 19px;
-    font-family: 'Bricolage Grotesque', 'Be Vietnam Pro', sans-serif;
-    font-size: 16px;
-    font-weight: 800;
+    border: 1px solid {p['border']};
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#tableHeader {{
+    color: {p['text_muted']};
+    font-size: 12px;
+    font-weight: 600;
 }}
 QPushButton, QToolButton {{
-    background: {p['surface_container']};
-    color: {p['on_surface']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 18px;
-    padding: 10px 18px;
+    background: {p['surface']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    border-radius: 6px;
+    padding: 7px 14px;
+    min-height: 22px;
+    font-size: 13px;
     font-weight: 600;
 }}
 QPushButton:hover, QToolButton:hover {{
-    background: {p['surface_high']};
-    border-color: {p['secondary']};
+    background: {p['surface_hover']};
+    border-color: {p['text_muted']};
 }}
-QPushButton:pressed {{
-    background: {p['surface_highest']};
+QPushButton:pressed, QToolButton:pressed {{
+    background: {p['surface_active']};
 }}
-QPushButton:disabled {{
-    color: {p['outline']};
-    background: {p['surface_container']};
-    border-color: {p['outline_variant']};
+QPushButton:focus, QToolButton:focus {{
+    border-color: {p['primary']};
+}}
+QPushButton:disabled, QToolButton:disabled {{
+    color: {p['text_muted']};
+    background: {p['input_bg']};
+    border-color: {p['border_subtle']};
 }}
 QPushButton#primary {{
     background: {p['primary']};
     color: {p['on_primary']};
     border: 1px solid {p['primary']};
-    font-weight: 700;
+    font-weight: 600;
+    padding: 8px 16px;
 }}
 QPushButton#primary:hover {{
     background: {p['primary_hover']};
@@ -391,140 +421,301 @@ QPushButton#primary:hover {{
 }}
 QPushButton#primary:pressed {{
     background: {p['primary_pressed']};
+    border-color: {p['primary_pressed']};
+}}
+QPushButton#primary:disabled {{
+    background: {p['border']};
+    border-color: {p['border']};
+    color: {p['text_muted']};
 }}
 QPushButton#tonal {{
-    background: {p['secondary_container']};
-    color: {p['on_secondary_container']};
-    border: 1px solid {p['udp_border']};
+    background: {p['primary_soft']};
+    color: {p['primary_soft_fg']};
+    border: 1px solid {p['primary_soft_border']};
 }}
 QPushButton#tonal:hover {{
-    border-color: {p['secondary']};
+    background: {p['primary_soft_hover']};
+    border-color: {p['primary']};
+}}
+QPushButton#tonal:disabled {{
+    background: {p['input_bg']};
+    color: {p['text_muted']};
+    border-color: {p['border_subtle']};
 }}
 QPushButton#danger {{
-    background: {p['danger_bg']};
+    background: {p['danger_soft']};
     color: {p['danger_fg']};
     border: 1px solid {p['danger_border']};
 }}
 QPushButton#danger:hover {{
-    background: {p['danger_hover']};
-    border-color: {p['primary']};
+    background: {p['danger']};
+    color: #FFFFFF;
+    border-color: {p['danger']};
+}}
+QPushButton#ghost, QToolButton#ghost {{
+    background: transparent;
+    color: {p['text_secondary']};
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 5px 10px;
+    min-height: 20px;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QPushButton#ghost:hover, QToolButton#ghost:hover {{
+    background: {p['surface_hover']};
+    color: {p['text_primary']};
+    border-color: {p['border_subtle']};
+}}
+QPushButton#ghost:pressed, QToolButton#ghost:pressed {{
+    background: {p['surface_active']};
+}}
+QPushButton#ghostDanger {{
+    background: transparent;
+    color: {p['danger_fg']};
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 6px 10px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QPushButton#ghostDanger:hover {{
+    background: {p['danger_soft']};
+    border-color: {p['danger_border']};
+}}
+QPushButton#linkBtn {{
+    background: transparent;
+    color: {p['text_secondary']};
+    border: 0;
+    padding: 4px 6px;
+    min-height: 18px;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QPushButton#linkBtn:hover {{
+    color: {p['text_primary']};
+    text-decoration: underline;
+}}
+QPushButton#iconBtn {{
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    padding: 4px;
+    min-height: 18px;
+}}
+QPushButton#iconBtn:hover {{
+    background: {p['surface_hover']};
 }}
 QPushButton#navItem {{
     background: transparent;
-    color: {p['on_surface_variant']};
-    border: 1px solid transparent;
-    border-radius: 18px;
-    padding: 11px 16px;
+    color: {p['text_secondary']};
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 6px;
+    padding: 8px 12px;
     text-align: left;
-    font-weight: 600;
+    font-size: 13.5px;
+    font-weight: 500;
 }}
 QPushButton#navItem:hover {{
-    background: {p['surface_container']};
-    color: {p['on_surface']};
+    background: {p['surface']};
+    color: {p['text_primary']};
 }}
 QPushButton#navItem[active="true"] {{
-    background: {p['secondary_container']};
-    color: {p['on_secondary_container']};
-    border: 1px solid {p['udp_border']};
-    font-weight: 700;
+    background: {p['primary_soft']};
+    color: {p['text_primary']};
+    border-left: 3px solid {p['primary']};
+    font-weight: 600;
+}}
+QPushButton#sideAction {{
+    background: transparent;
+    color: {p['text_secondary']};
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 6px 10px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 500;
+}}
+QPushButton#sideAction:hover {{
+    background: {p['surface']};
+    color: {p['text_primary']};
 }}
 QLineEdit, QSpinBox, QComboBox {{
-    background: {p['surface_lowest']};
-    color: {p['on_surface']};
-    border: 1.5px solid {p['outline_variant']};
-    border-radius: 14px;
-    padding: 10px 14px;
-    selection-background-color: {p['secondary_container']};
-    selection-color: {p['on_secondary_container']};
-    min-height: 20px;
+    background: {p['input_bg']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    border-radius: 6px;
+    padding: 7px 11px;
+    selection-background-color: {p['primary']};
+    selection-color: #FFFFFF;
+    min-height: 22px;
+    font-size: 13.5px;
 }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
-    border: 1.5px solid {p['secondary']};
+    border: 1.5px solid {p['primary']};
+}}
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{
+    color: {p['text_muted']};
+    border-color: {p['border_subtle']};
 }}
 QComboBox::drop-down {{
     border: 0;
-    width: 28px;
+    width: 24px;
 }}
 QComboBox QAbstractItemView {{
-    background: {p['surface_lowest']};
-    color: {p['on_surface']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 12px;
+    background: {p['surface']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    border-radius: 6px;
     padding: 4px;
-    selection-background-color: {p['secondary_container']};
-    selection-color: {p['on_secondary_container']};
+    selection-background-color: {p['primary_soft']};
+    selection-color: {p['text_primary']};
+    outline: 0;
 }}
 QListWidget, QTextBrowser, QPlainTextEdit, QTableWidget {{
-    background: {p['surface_lowest']};
-    color: {p['on_surface']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 16px;
-    padding: 8px;
-    selection-background-color: {p['secondary_container']};
-    selection-color: {p['on_secondary_container']};
+    background: {p['input_bg']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+    padding: 4px;
+    selection-background-color: {p['primary_soft']};
+    selection-color: {p['text_primary']};
+    outline: 0;
+}}
+QPlainTextEdit#moveLog {{
+    font-family: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', monospace;
+    font-size: 13px;
+    padding: 6px 8px;
+}}
+QPlainTextEdit#chatLog {{
+    font-size: 13px;
+    padding: 6px 8px;
 }}
 QListWidget::item {{
-    padding: 11px 14px;
-    border-bottom: 1px solid {p['surface_container']};
-    border-radius: 10px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 0;
 }}
 QListWidget::item:hover {{
-    background: {p['surface_low']};
+    background: {p['surface_hover']};
 }}
 QListWidget::item:selected {{
-    background: {p['secondary_container']};
-    color: {p['on_secondary_container']};
-    font-weight: 600;
+    background: {p['primary_soft']};
+    color: {p['text_primary']};
 }}
 QTableWidget {{
-    gridline-color: {p['surface_container']};
-    alternate-background-color: {p['surface_low']};
+    gridline-color: {p['border_subtle']};
+    alternate-background-color: {p['row_alt']};
 }}
 QTableWidget::item {{
-    padding: 8px 10px;
+    padding: 7px 10px;
+}}
+QTableWidget::item:selected {{
+    background: {p['primary_soft']};
+    color: {p['text_primary']};
+}}
+QHeaderView {{
+    background: {p['surface']};
+    border: 0;
+}}
+QTableCornerButton::section {{
+    background: {p['surface']};
+    border: 0;
 }}
 QHeaderView::section {{
-    background: {p['surface_container']};
-    color: {p['ink']};
+    background: {p['surface']};
+    color: {p['text_secondary']};
     border: 0;
-    border-bottom: 1px solid {p['outline_variant']};
-    padding: 9px 10px;
-    font-weight: 700;
+    border-bottom: 1px solid {p['border']};
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QTabWidget::pane {{
+    border: 0;
+    background: transparent;
+}}
+QTabBar::tab {{
+    background: transparent;
+    color: {p['text_secondary']};
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 8px 16px;
+    font-size: 13.5px;
+    font-weight: 600;
+}}
+QTabBar::tab:hover {{
+    color: {p['text_primary']};
+}}
+QTabBar::tab:selected {{
+    color: {p['text_primary']};
+    border-bottom: 2px solid {p['primary']};
 }}
 QMenu {{
-    background: {p['surface_lowest']};
-    color: {p['on_surface']};
-    border: 1px solid {p['outline_variant']};
-    border-radius: 16px;
-    padding: 6px;
+    background: {p['surface']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    border-radius: 8px;
+    padding: 4px;
 }}
 QMenu::item {{
-    padding: 9px 22px;
-    border-radius: 10px;
+    padding: 7px 18px;
+    border-radius: 5px;
 }}
 QMenu::item:selected {{
-    background: {p['secondary_container']};
-    color: {p['on_secondary_container']};
+    background: {p['primary_soft']};
+    color: {p['text_primary']};
 }}
 QCheckBox {{
-    spacing: 10px;
-    padding: 5px;
+    spacing: 8px;
+    padding: 4px 2px;
+    color: {p['text_primary']};
+}}
+QCheckBox::indicator {{
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid {p['border']};
+    background: {p['input_bg']};
+}}
+QCheckBox::indicator:checked {{
+    background: {p['primary']};
+    border-color: {p['primary']};
+}}
+QSlider::groove:horizontal {{
+    height: 5px;
+    background: {p['border']};
+    border-radius: 2px;
+}}
+QSlider::sub-page:horizontal {{
+    background: {p['primary']};
+    border-radius: 2px;
+}}
+QSlider::handle:horizontal {{
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    background: {p['text_primary']};
+    border: 2px solid {p['primary']};
+    border-radius: 7px;
 }}
 QSplitter::handle {{
     background: transparent;
     width: 8px;
 }}
 QStatusBar {{
-    background: {p['surface_low']};
-    color: {p['on_surface_variant']};
-    border-top: 1px solid {p['outline_variant']};
-    padding: 4px 14px;
+    background: {p['sidebar']};
+    color: {p['text_secondary']};
+    border-top: 1px solid {p['border']};
+    padding: 3px 12px;
     font-size: 12px;
 }}
 QScrollBar:vertical {{
     background: transparent;
     width: 8px;
-    margin: 4px 2px;
+    margin: 4px 1px;
 }}
 QScrollBar::handle:vertical {{
     background: {p['scroll_handle']};
@@ -534,21 +725,26 @@ QScrollBar::handle:vertical {{
 QScrollBar::handle:vertical:hover {{
     background: {p['scroll_hover']};
 }}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    height: 0px;
+    background: transparent;
+}}
+QScrollBar:horizontal {{
     height: 0px;
 }}
 QToolTip {{
-    background: {p['ink']};
-    color: {p['surface_lowest']};
-    border: 0;
-    padding: 7px 12px;
-    border-radius: 10px;
+    background: {p['sidebar']};
+    color: {p['text_primary']};
+    border: 1px solid {p['border']};
+    padding: 6px 10px;
+    border-radius: 6px;
     font-size: 12px;
 }}
 """
 
 
-STYLE = build_stylesheet("light")
+STYLE = build_stylesheet("dark")
 
 
 class ThemeManager(QObject):
@@ -567,12 +763,10 @@ class ThemeManager(QObject):
                 biến môi trường `CHESS_CONFIG`, sau đó đến `AppConfigLocation/config.json`.
         """
         super().__init__()
-        # Bước 1: Xác định đường dẫn tệp cấu hình và nạp giá trị mặc định.
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
         self.path = Path(path or os.environ.get("CHESS_CONFIG", base / "config.json"))
         self.data = DEFAULTS.copy()
         self.last_error = ""
-        # Bước 2: Đọc cấu hình JSON hiện có, chỉ giữ lại các khóa hợp lệ nằm trong DEFAULTS.
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
@@ -581,15 +775,10 @@ class ThemeManager(QObject):
             pass
         except (OSError, ValueError) as exc:
             self.last_error = str(exc)
-        # Bước 3: Kiểm tra và sửa về mặc định mọi trường bị hỏng kiểu hoặc ngoài phạm vi.
         self.validate()
 
     def validate(self):
-        """Kiểm tra kiểu dữ liệu và miền giá trị hợp lệ cho toàn bộ khóa cấu hình.
-
-        Mọi trường không hợp lệ đều được khôi phục về giá trị mặc định trong `DEFAULTS`
-        để tránh lỗi runtime khi người dùng chỉnh tay tệp JSON.
-        """
+        """Kiểm tra kiểu dữ liệu và miền giá trị hợp lệ cho toàn bộ khóa cấu hình."""
         for key, options in {
             "appearance": ("light", "dark"),
             "theme": THEMES,
@@ -599,7 +788,6 @@ class ThemeManager(QObject):
         }.items():
             if not isinstance(self.data[key], str) or self.data[key] not in options:
                 self.data[key] = DEFAULTS[key]
-        # Dùng `type(...) is not bool` vì trong Python `isinstance(True, int)` là True.
         for k in ("coordinates", "sound", "music", "highlights"):
             if type(self.data[k]) is not bool:
                 self.data[k] = DEFAULTS[k]
@@ -611,19 +799,14 @@ class ThemeManager(QObject):
         if type(self.data["port"]) is not int or not 1 <= self.data["port"] <= 65535:
             self.data["port"] = 5555
 
+    def palette(self):
+        """Trả về từ điển mã màu hiện hành theo chế độ sáng/tối."""
+        return KAIO_PALETTES.get(self.data.get("appearance", "dark"), KAIO_PALETTES["dark"])
+
     def set(self, **values):
-        """Cập nhật cấu hình, kiểm tra hợp lệ, ghi nguyên tử xuống JSON và phát tín hiệu `changed`.
-
-        Tham số:
-            **values: Các cặp khóa–giá trị cần thay đổi (chỉ nhận các khóa thuộc `DEFAULTS`).
-
-        Trả về:
-            bool: True nếu ghi tệp thành công không phát sinh lỗi I/O, False nếu ngược lại.
-        """
-        # Bước 1: Gộp khóa hợp lệ và chuẩn hóa dữ liệu trước khi ghi.
+        """Cập nhật cấu hình, kiểm tra hợp lệ, ghi nguyên tử xuống JSON và phát tín hiệu `changed`."""
         self.data.update({k: v for k, v in values.items() if k in DEFAULTS})
         self.validate()
-        # Bước 2: Dùng QSaveFile ghi ra tệp tạm rồi commit để tránh hỏng config nếu mất điện/crash.
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             f = QSaveFile(str(self.path))
@@ -635,18 +818,9 @@ class ThemeManager(QObject):
             self.last_error = ""
         except OSError as exc:
             self.last_error = str(exc)
-        # Bước 3: Luôn phát tín hiệu để UI cập nhật kể cả khi ghi ổ đĩa thất bại (vd thư mục chỉ đọc).
         self.changed.emit()
         return not self.last_error
 
     def tr(self, vi, en):
-        """Trả về chuỗi tiếng Việt hoặc tiếng Anh theo cài đặt ngôn ngữ hiện tại.
-
-        Tham số:
-            vi (str): Văn bản tiếng Việt.
-            en (str): Văn bản tiếng Anh.
-
-        Trả về:
-            str: Chuỗi phù hợp với `self.data["language"]`.
-        """
+        """Trả về chuỗi tiếng Việt hoặc tiếng Anh theo cài đặt ngôn ngữ hiện tại."""
         return en if self.data["language"] == "en" else vi

@@ -80,15 +80,28 @@ $psiWs.Arguments = "-k -i - -Y `"$displayFilter`""
 $psiWs.UseShellExecute = $false
 $psiWs.RedirectStandardInput = $true
 
-# Khởi chạy hai tiến trình song song và nối ống nhị phân BaseStream để không hỏng dữ liệu pcap
-$pTcp = [System.Diagnostics.Process]::Start($psiTcpdump)
-$pWs  = [System.Diagnostics.Process]::Start($psiWs)
+# Khởi chạy hai tiến trình song song và nối ống nhị phân BaseStream sạch (không UTF-8 BOM) để không hỏng header pcap.
+# Lưu ý: PowerShell 5.1 + Windows Terminal (UTF-8) sẽ ghi kèm BOM (EF BB BF) khi mở Process.StandardInput,
+# làm hỏng 4 byte magic pcap (D4 C3 B2 A1) nên phải đặt InputEncoding = UTF8(false) trước khi mở ống.
+$origInputEnc = [Console]::InputEncoding
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 
+$pTcp = $null
+$pWs  = $null
 try {
-    $pTcp.StandardOutput.BaseStream.CopyTo($pWs.StandardInput.BaseStream)
+    $pTcp = [System.Diagnostics.Process]::Start($psiTcpdump)
+    $pWs  = [System.Diagnostics.Process]::Start($psiWs)
+    $src  = $pTcp.StandardOutput.BaseStream
+    $dst  = $pWs.StandardInput.BaseStream
+    $buf  = New-Object byte[] 4096
+    while (($read = $src.Read($buf, 0, $buf.Length)) -gt 0) {
+        $dst.Write($buf, 0, $read)
+        $dst.Flush()
+    }
 } catch {
     # Wireshark đóng trước -> kết thúc việc sao chép luồng và dọn tiến trình tcpdump sạch sẽ.
 } finally {
-    try { if (-not $pTcp.HasExited) { $pTcp.Kill() } } catch {}
-    try { $pWs.StandardInput.Close() } catch {}
+    [Console]::InputEncoding = $origInputEnc
+    try { if ($pTcp -and -not $pTcp.HasExited) { $pTcp.Kill() } } catch {}
+    try { if ($pWs) { $pWs.StandardInput.Close() } } catch {}
 }

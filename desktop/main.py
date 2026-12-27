@@ -20,20 +20,22 @@ import sys
 import time
 import os
 from pathlib import Path
-from PySide6.QtGui import QFontDatabase, QFont, QColor
+from PySide6.QtGui import QFontDatabase, QFont, QColor, QIcon
 from shiboken6 import isValid
 from PySide6.QtCore import Qt, QTimer, QProcess, QPropertyAnimation, QEasingCurve
 from PySide6.QtWidgets import (QApplication, QMainWindow, QStackedWidget, QMessageBox,
-    QListWidgetItem, QTableWidgetItem, QDialog, QVBoxLayout, QPlainTextEdit, QFileDialog, QGraphicsOpacityEffect)
+    QListWidgetItem, QTableWidgetItem, QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QFrame, QPlainTextEdit, QFileDialog, QGraphicsOpacityEffect)
 from desktop.core.theme_manager import ThemeManager, load_kaio_fonts, build_stylesheet
 from desktop.core.audio_manager import AudioManager
 from desktop.core.transport import Transport
-from desktop.widgets.common import label, button
+from desktop.widgets.common import label, button, divider
+from desktop.widgets.icons import logo_pixmap, apply_icon
 from desktop.widgets.board_2d import INITIAL, square
 from desktop.widgets.elo_chart import elo_tier_label, elo_tier_color
 from desktop.widgets.settings_dialog import SettingsDialog
 from desktop.views.auth_view import AuthView
-from desktop.views.lobby_view import LobbyView
+from desktop.views.lobby_view import LobbyView, ITEM_META_ROLE
 from desktop.views.match_view import MatchView
 
 
@@ -72,9 +74,9 @@ class ChessWindow(QMainWindow):
         super().__init__()
         # Bước 1: Nạp font đi kèm, đặt tiêu đề/kích thước cửa sổ và khởi tạo cài đặt, âm thanh.
         load_kaio_fonts()
-        self.setWindowTitle("Cờ Vua Mạng · Kaio Desktop")
-        self.resize(1360, 860)
-        self.setMinimumSize(1024, 700)
+        self.setWindowTitle("CheckNet")
+        self.resize(1280, 820)
+        self.setMinimumSize(640, 560)
         self.settings = ThemeManager(config_path)
         self.audio = AudioManager(self.settings, self)
         self._last_appearance = ""
@@ -89,6 +91,7 @@ class ChessWindow(QMainWindow):
         self.state = {}
         self.initial_board = INITIAL
         self.captured = {"white": [], "black": []}
+        self.move_pairs = {}
         self.replay = []
         self.rtt = 0
         self.ping_sent = 0
@@ -127,14 +130,16 @@ class ChessWindow(QMainWindow):
 
     def apply_appearance(self):
         """Áp dụng lại stylesheet sáng/tối khi chế độ hiển thị thực sự thay đổi."""
-        mode = self.settings.data.get("appearance", "light")
+        mode = self.settings.data.get("appearance", "dark")
         if mode != self._last_appearance:
             self._last_appearance = mode
             self.setStyleSheet(build_stylesheet(mode))
+            pal = self.settings.palette()
+            self.setWindowIcon(QIcon(logo_pixmap(32, pal["primary"], pal["on_primary"], pal["primary_pressed"])))
 
     def toggle_appearance(self):
         """Đảo qua lại giữa chế độ giao diện sáng (light) và tối (dark)."""
-        cur = self.settings.data.get("appearance", "light")
+        cur = self.settings.data.get("appearance", "dark")
         self.settings.set(appearance="dark" if cur == "light" else "light")
 
     def toggle_music(self):
@@ -166,15 +171,23 @@ class ChessWindow(QMainWindow):
         music_tip = self.settings.tr("Bật / tắt nhạc nền", "Toggle background music")
         sound_tip = self.settings.tr("Bật / tắt hiệu ứng âm thanh (SFX)", "Toggle sound effects (SFX)")
 
+        pal = self.settings.palette()
+        m_icon = "music_on" if music_on else "music_off"
+        s_icon = "sound_on" if sound_on else "sound_off"
+        m_col = pal["primary"] if music_on else pal["text_muted"]
+        s_col = pal["primary"] if sound_on else pal["text_muted"]
+
         self.auth.music_btn.setText(auth_music)
         self.lobby.music_btn.setText(short_music)
         self.match.music_btn.setText(short_music)
         for btn in (self.auth.music_btn, self.lobby.music_btn, self.match.music_btn):
             btn.setToolTip(music_tip)
+            apply_icon(btn, m_icon, m_col, 14)
 
         for btn in (self.auth.sound_btn, self.lobby.sound_btn, self.match.sound_btn):
             btn.setText(sound_text)
             btn.setToolTip(sound_tip)
+            apply_icon(btn, s_icon, s_col, 14)
 
     update_music_labels = update_audio_labels
 
@@ -306,14 +319,11 @@ class ChessWindow(QMainWindow):
             self.notice(self.settings.tr("Chưa kết nối server.", "Connect to the server first."))
 
     def notice(self, text):
-        """Hiển thị thông báo trạng thái ngắn trên thanh trạng thái và màn hình đăng nhập.
-
-        Tham số:
-            text (str): Nội dung thông báo cần hiển thị.
-        """
+        """Hiển thị thông báo trạng thái ngắn trên thanh trạng thái và (khi chưa đăng nhập) trên form đăng nhập."""
         self.statusBar().showMessage(text)
-        self.auth.error.setText(text)
-        self.auth.error.setVisible(bool(text))
+        if not self.connected:
+            self.auth.error.setText(text)
+            self.auth.error.setVisible(bool(text))
 
     def _rtt_role(self):
         """Chọn tên QSS (`rttGood`/`rttMid`/`rttBad`) phản ánh chất lượng độ trễ TCP."""
@@ -342,7 +352,7 @@ class ChessWindow(QMainWindow):
             seq_txt = f"seq #{self.udp_seq} · " if self.udp_seq > 0 else ""
             view_txt = f"{self.udp_viewers} " + self.settings.tr("khán giả", "viewers") + " · "
             self.match.connection.setObjectName("udpBadge")
-            self.match.connection.setText(f"UDP Live · {seq_txt}{view_txt}{ping}")
+            self.match.connection.setText(f"UDP · {seq_txt}{view_txt}{self.rtt} ms")
         else:
             self.match.connection.setObjectName(rtt_role)
             self.match.connection.setText("• " + ping)
@@ -368,6 +378,8 @@ class ChessWindow(QMainWindow):
             if QMessageBox.question(self, "Disconnect", self.settings.tr("Ngắt kết nối sẽ rời ván đang chơi. Tiếp tục?", "Disconnect from your active game?")) != QMessageBox.Yes:
                 return
         self.token = ""
+        self.auth.error.clear()
+        self.auth.error.hide()
         self.transport.disconnect()
 
     def disconnected(self):
@@ -382,6 +394,8 @@ class ChessWindow(QMainWindow):
         self.update_identity()
         self.lobby.players.clear()
         self.lobby.invites.clear()
+        self.lobby.set_matchmaking(False)
+        self.lobby.update_arena_empty_states()
         # Nếu đang chờ bridge thoát để đóng cửa sổ thì hoàn tất lệnh close() tại đây.
         if self.pending_close:
             self.close()
@@ -400,6 +414,8 @@ class ChessWindow(QMainWindow):
             self.elo = event.get("elo", 1200)
             self.token = event.get("session_token", "")
             self.auth.busy(False)
+            self.auth.error.clear()
+            self.auth.error.hide()
             self.lobby.profile_name.setText(self.username)
             self.switch_view(self.lobby)
             self.update_identity()
@@ -428,26 +444,49 @@ class ChessWindow(QMainWindow):
             self.lobby.players.clear()
             for player in event.get("players", []):
                 name = player.get("name", "")
-                item = QListWidgetItem(f"{name}   ·   {player.get('elo', 1200)} Elo   ·   {player.get('status', '')}   ·   {player.get('latency_ms', 0)} ms")
+                elo = int(player.get("elo", 1200))
+                status = str(player.get("status", "ready"))
+                lat = int(player.get("latency_ms", 0))
+                item = QListWidgetItem(f"{name} · {elo} Elo · {status} · {lat} ms")
                 item.setData(Qt.UserRole, name)
+                item.setData(ITEM_META_ROLE, {
+                    "name": name,
+                    "elo": elo,
+                    "status": status,
+                    "latency_ms": lat,
+                    "is_self": name == self.username,
+                })
                 self.lobby.players.addItem(item)
-                if name == selected:
+                if name == selected and name != self.username:
                     item.setSelected(True)
+            self.lobby.update_arena_empty_states()
         elif kind == "INVITE":
             control = self.lobby.time_control_label(event.get("time_control", "untimed"))
             per_player = self.settings.tr("mỗi bên", "per player")
             if event.get("time_control") not in (None, "", "untimed"):
                 control = f"{control} {per_player}"
             pos = event.get("queue_pos", self.lobby.invites.count() + 1)
+            prev_sel = self.lobby.invites.currentItem().data(Qt.UserRole) if self.lobby.invites.currentItem() else None
             item = QListWidgetItem(f"#{pos} · {event.get('from')} · {event.get('from_elo', 1200)} Elo · {control}")
             item.setData(Qt.UserRole, event["invite_id"])
+            item.setData(ITEM_META_ROLE, {
+                "pos": pos,
+                "from": event.get("from", ""),
+                "from_elo": int(event.get("from_elo", 1200)),
+                "control_label": control,
+            })
             self.lobby.invites.addItem(item)
-            self.lobby.invites.setCurrentItem(item)
+            if prev_sel is None:
+                self.lobby.invites.setCurrentItem(item)
+            self.lobby.update_arena_empty_states()
             self.audio.play_sfx("invite")
         elif kind == "INVITE_CLOSED":
             for row in range(self.lobby.invites.count() - 1, -1, -1):
                 if self.lobby.invites.item(row).data(Qt.UserRole) == event.get("invite_id"):
                     self.lobby.invites.takeItem(row)
+            if self.lobby.invites.count() > 0 and self.lobby.invites.currentItem() is None:
+                self.lobby.invites.setCurrentRow(0)
+            self.lobby.update_arena_empty_states()
         # Bước 3: Nhóm sự kiện trạng thái ván đấu, nước đi, gợi ý, đề nghị và trò chuyện.
         elif kind == "STATE":
             self.accept_state(event)
@@ -517,17 +556,7 @@ class ChessWindow(QMainWindow):
             else:
                 self.lobby.elo_trail.setText(self.settings.tr("Chưa có biến động Elo.", "No Elo history yet."))
         elif kind == "STATS_DATA":
-            title = self.settings.tr("Thống kê tải Server", "Server Load Stats")
-            max_c = event.get('max_clients', 128)
-            max_r = event.get('max_rooms', 64)
-            body = "\n".join([
-                f"{self.settings.tr('Kết nối TCP hiện tại', 'Active TCP connections')}: {event.get('connections', 0)} / {max_c}",
-                f"{self.settings.tr('Phòng đang đấu', 'Active rooms')}: {event.get('active_rooms', 0)} / {max_r}",
-                f"{self.settings.tr('Khán giả UDP', 'UDP spectators')}: {event.get('spectators', 0)}",
-                f"{self.settings.tr('Độ trễ RTT trung bình', 'Average TCP RTT')}: {event.get('avg_rtt_ms', 0)} ms",
-                f"{self.settings.tr('Thời gian hoạt động', 'Server uptime')}: {event.get('uptime_sec', 0)} s",
-            ])
-            self.show_text(title, body)
+            self.show_stats_dialog(event)
         elif kind == "HISTORY_DATA":
             self.lobby.history.clear()
             for game in event.get("games", []):
@@ -539,7 +568,7 @@ class ChessWindow(QMainWindow):
             tbl = self.lobby.leaderboard_table
             tbl.setRowCount(len(players))
             lang = self.settings.data.get("language", "vi")
-            appearance = self.settings.data.get("appearance", "light")
+            appearance = self.settings.data.get("appearance", "dark")
             medals = {1: "#1", 2: "#2", 3: "#3"}
             for row_idx, p in enumerate(players):
                 rank = int(p.get("rank", row_idx + 1))
@@ -569,26 +598,25 @@ class ChessWindow(QMainWindow):
                         f.setBold(True)
                         item.setFont(f)
                     tbl.setItem(row_idx, col_idx, item)
-            tbl.resizeColumnsToContents()
         elif kind == "REPLAY_DATA":
             if (event.get("game_id") == self.pending_sync_moves_room
                     and (self.playing or self.watching)
                     and event.get("game_id") == self.room):
                 self.pending_sync_moves_room = -1
-                seen = {}
+                self.move_pairs = {}
                 for m in event.get("moves", []):
                     ply = int(m.get("ply", 0))
                     if ply > 0:
-                        seen[ply] = m.get("san") or m.get("uci") or ""
-                lines = [f"{(p + 1) // 2}{'.' if p % 2 else '…'}  {seen[p]}" for p in sorted(seen)]
-                self.match.moves.setPlainText("\n".join(lines))
+                        self.move_pairs[ply] = m.get("san") or m.get("uci") or ""
+                self.match.set_move_pairs(self.move_pairs)
                 return
             self.start_replay(event)
         # Bước 5: Nhóm sự kiện xem trực tiếp phòng đấu qua UDP và quản lý giải đấu.
         elif kind == "ROOMS_LIST":
             self.lobby.rooms.clear()
+            v_lbl = self.settings.tr("khán giả", "viewers")
             for room in event.get("rooms", []):
-                item = QListWidgetItem(f"#{room.get('room_id')}   {room.get('white')} — {room.get('black')}   ·   {room.get('spectators_count', 0)} viewers")
+                item = QListWidgetItem(f"#{room.get('room_id')}  ·  {room.get('white')} vs {room.get('black')}  ·  {room.get('spectators_count', 0)} {v_lbl}")
                 item.setData(Qt.UserRole, room.get("room_id"))
                 self.lobby.rooms.addItem(item)
         elif kind == "WATCH_OK":
@@ -629,8 +657,12 @@ class ChessWindow(QMainWindow):
             if event.get("winner"):
                 lines.append("Winner: " + event["winner"])
             self.lobby.bracket.setPlainText("\n".join(lines))
-        elif kind in ("CHALLENGE_SENT", "MATCHMAKE_STATUS", "REMATCH_CLOSED", "PAUSE_DECLINED", "DRAW_DECLINED"):
-            self.notice(self.settings.tr("Server: ", "Server: ") + kind + " " + str(event.get("status", event.get("reason", ""))))
+        elif kind == "MATCHMAKE_STATUS":
+            st = str(event.get("status", "")).lower()
+            self.lobby.set_matchmaking(st in ("queued", "waiting", "searching"))
+            self.notice(self.settings.tr("Ghép trận: ", "Matchmaking: ") + st)
+        elif kind in ("CHALLENGE_SENT", "REMATCH_CLOSED", "PAUSE_DECLINED", "DRAW_DECLINED"):
+            self.notice(self.settings.tr("Máy chủ: ", "Server: ") + kind + " " + str(event.get("status", event.get("reason", ""))))
 
     def accept_state(self, event, spectator=False):
         """Áp dụng ảnh chụp trạng thái ván đấu mới từ server (TCP `STATE` hoặc `UDP_STATE`).
@@ -645,8 +677,10 @@ class ChessWindow(QMainWindow):
         # Bước 1: Phát hiện ván mới để reset UI, quân bị ăn và hướng xoay bàn cờ.
         new_game = self.room != event.get("room_id") or not self.state
         if new_game:
+            self.lobby.set_matchmaking(False)
             self.match.reset()
             self.captured = {"white": [], "black": []}
+            self.move_pairs = {}
             self.initial_board = event["board"]
             self.match.board.set_orientation(event.get("black") == self.username)
         prior = self.state.get("ply", -1) if not new_game else -1
@@ -673,8 +707,11 @@ class ChessWindow(QMainWindow):
         interactive = self.playing and ours and not event.get("paused") and not event.get("game_over") and not spectator
         self.match.set_state(event, interactive)
         if event.get("last_move") and event.get("ply", 0) > prior:
-            ply = event.get("ply", 0)
-            self.match.moves.appendPlainText(f"{(ply + 1) // 2}{'.' if ply % 2 else '…'}  {event.get('last_move')}")
+            ply = int(event.get("ply", 0))
+            mv_txt = event.get("last_san") or event.get("last_move")
+            if ply > 0:
+                self.move_pairs[ply] = mv_txt
+                self.match.set_move_pairs(self.move_pairs)
             if event.get("check"):
                 self.audio.play_sfx("check")
             elif captured_now:
@@ -714,7 +751,11 @@ class ChessWindow(QMainWindow):
 
     def resign(self):
         """Hỏi xác nhận và gửi lệnh đầu hàng (`RESIGN`) cho ván đấu hiện tại."""
-        if self.playing and QMessageBox.question(self, "Resign", self.settings.tr("Bạn muốn đầu hàng ván này?", "Resign this game?")) == QMessageBox.Yes:
+        if self.playing and QMessageBox.question(
+            self,
+            self.settings.tr("Đầu hàng", "Resign"),
+            self.settings.tr("Bạn muốn đầu hàng ván này?", "Resign this game?"),
+        ) == QMessageBox.Yes:
             self.send("RESIGN", room_id=self.room)
 
     def leave_match(self):
@@ -722,7 +763,11 @@ class ChessWindow(QMainWindow):
         if self.watching:
             self.send("WATCH_LEAVE", room_id=self.room)
         elif self.playing:
-            if QMessageBox.question(self, "Leave match", self.settings.tr("Thoát trận sẽ tính đầu hàng. Tiếp tục?", "Leaving counts as resignation. Continue?")) != QMessageBox.Yes:
+            if QMessageBox.question(
+                self,
+                self.settings.tr("Thoát trận", "Leave match"),
+                self.settings.tr("Thoát trận sẽ tính đầu hàng. Tiếp tục?", "Leaving counts as resignation. Continue?"),
+            ) != QMessageBox.Yes:
                 return
             self.pending_exit_room = self.room
             self.pending_exit_side = "white" if self.state.get("white") == self.username else "black"
@@ -736,50 +781,101 @@ class ChessWindow(QMainWindow):
         self.send("LIST")
 
     def offer(self, event):
-        """Hiển thị hộp thoại xác nhận cho các lời đề nghị hòa, tạm dừng hoặc đấu lại.
-
-        Tham số:
-            event (dict): Bản tin `DRAW_OFFERED`, `PAUSE_OFFERED` hoặc `REMATCH_OFFERED`.
-        """
+        """Hiển thị hộp thoại xác nhận cho các lời đề nghị hòa, tạm dừng hoặc đấu lại."""
         kind = event["type"]
-        yes = QMessageBox.question(self, self.settings.tr("Đề nghị", "Offer"), f"{event.get('from', '')}: {kind}") == QMessageBox.Yes
+        sender = event.get("from", "")
+        labels = {
+            "DRAW_OFFERED": self.settings.tr(f"{sender} đề nghị hòa ván đấu. Đồng ý?", f"{sender} offered a draw. Accept?"),
+            "PAUSE_OFFERED": self.settings.tr(f"{sender} đề nghị tạm dừng ván đấu. Đồng ý?", f"{sender} requested a pause. Accept?"),
+            "REMATCH_OFFERED": self.settings.tr(f"{sender} mời đấu lại. Đồng ý?", f"{sender} wants a rematch. Accept?"),
+        }
+        yes = QMessageBox.question(
+            self,
+            self.settings.tr("Đề nghị trong trận", "Match offer"),
+            labels.get(kind, f"{sender}: {kind}"),
+        ) == QMessageBox.Yes
         if kind == "DRAW_OFFERED":
             self.send("DRAW_ACCEPT" if yes else "DRAW_DECLINE", room_id=event["room_id"])
         else:
             self.send("PAUSE_RES" if kind == "PAUSE_OFFERED" else "REMATCH_RES", room_id=event["room_id"], accept=yes)
 
-    def show_text(self, title, text):
-        """Hiển thị hộp thoại văn bản chỉ đọc (dùng cho thống kê tải server).
+    def show_stats_dialog(self, event):
+        """Hiển thị hộp thoại thống kê tải máy chủ có cấu trúc rõ ràng để theo dõi & demo mạng."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.settings.tr("Thống kê máy chủ · CheckNet", "Server Statistics · CheckNet"))
+        dialog.setMinimumWidth(440)
+        root = QVBoxLayout(dialog)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
 
-        Tham số:
-            title (str): Tiêu đề hộp thoại.
-            text (str): Nội dung văn bản cần trình bày.
-        """
+        root.addWidget(label(self.settings.tr("Trạng thái máy chủ thời gian thực", "Live server metrics"), "section"))
+        root.addWidget(label(
+            f"Chess Network Lab · C11 TCP :{self.settings.data.get('port', 5555)} / UDP :{int(self.settings.data.get('port', 5555)) + 1}",
+            "caption",
+        ))
+
+        grid_card = QFrame()
+        grid_card.setObjectName("subPanel")
+        grid = QGridLayout(grid_card)
+        grid.setContentsMargins(16, 14, 16, 14)
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(10)
+
+        max_c = event.get("max_clients", 128)
+        max_r = event.get("max_rooms", 64)
+        rows = [
+            (self.settings.tr("Kết nối TCP hiện tại", "Active TCP connections"), f"{event.get('connections', 0)} / {max_c}"),
+            (self.settings.tr("Phòng đang thi đấu", "Active rooms"), f"{event.get('active_rooms', 0)} / {max_r}"),
+            (self.settings.tr("Khán giả UDP", "UDP spectators"), str(event.get("spectators", 0))),
+            (self.settings.tr("Độ trễ TCP RTT trung bình", "Average TCP RTT"), f"{event.get('avg_rtt_ms', 0)} ms"),
+            (self.settings.tr("Thời gian hoạt động", "Server uptime"), f"{event.get('uptime_sec', 0)} s"),
+            (self.settings.tr("Máy chủ đang kết nối", "Connected endpoint"), f"{self.settings.data.get('host', '127.0.0.1')}:{self.settings.data.get('port', 5555)}"),
+        ]
+        for idx, (k, v) in enumerate(rows):
+            kl = label(k, "fieldLabel")
+            vl = label(v, "section")
+            vl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            grid.addWidget(kl, idx, 0)
+            grid.addWidget(vl, idx, 1)
+        root.addWidget(grid_card)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(button(self.settings.tr("Đóng", "Close"), dialog.accept, primary=True))
+        root.addLayout(btn_row)
+        dialog.exec()
+
+    def show_text(self, title, text):
+        """Hiển thị hộp thoại văn bản chỉ đọc gọn gàng."""
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
-        dialog.resize(700, 550)
+        dialog.resize(520, 400)
         box = QVBoxLayout(dialog)
+        box.setContentsMargins(20, 18, 20, 18)
+        box.setSpacing(12)
         editor = QPlainTextEdit(text)
+        editor.setObjectName("moveLog")
         editor.setReadOnly(True)
         box.addWidget(editor)
-        box.addWidget(self.btn("Đóng", "Close", dialog.accept))
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(button(self.settings.tr("Đóng", "Close"), dialog.accept, primary=True))
+        box.addLayout(row)
         dialog.exec()
 
     def show_pgn(self, pgn):
-        """Hiển thị biên bản PGN của ván đấu và cung cấp nút lưu xuống tệp `.pgn`.
-
-        Tham số:
-            pgn (str): Chuỗi PGN đầy đủ nhận được từ server.
-        """
+        """Hiển thị biên bản PGN của ván đấu và cung cấp nút lưu xuống tệp `.pgn`."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("PGN")
-        dialog.resize(700, 550)
+        dialog.setWindowTitle(self.settings.tr("Biên bản PGN", "PGN Export"))
+        dialog.resize(560, 440)
         box = QVBoxLayout(dialog)
+        box.setContentsMargins(20, 18, 20, 18)
+        box.setSpacing(12)
         editor = QPlainTextEdit(pgn)
+        editor.setObjectName("moveLog")
         editor.setReadOnly(True)
         box.addWidget(editor)
         def save():
-            """Mở hộp thoại chọn đường dẫn và ghi chuỗi PGN hiện tại ra đĩa bằng UTF-8."""
             path, _ = QFileDialog.getSaveFileName(dialog, "Save PGN", f"game-{self.room}.pgn", "PGN (*.pgn)")
             if path:
                 try:
@@ -787,26 +883,24 @@ class ChessWindow(QMainWindow):
                     Path(path).write_text(pgn, encoding="utf-8")
                 except OSError as exc:
                     QMessageBox.warning(dialog, "Save", str(exc))
-        box.addWidget(self.btn("Lưu PGN", "Save PGN", save))
-        box.addWidget(self.btn("Đóng", "Close", dialog.accept))
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(button(self.settings.tr("Lưu PGN", "Save PGN"), save, primary=True))
+        row.addWidget(button(self.settings.tr("Đóng", "Close"), dialog.accept))
+        box.addLayout(row)
         dialog.exec()
 
     def start_replay(self, event):
-        """Khởi tạo danh sách snapshot từng nước đi và chuyển giao diện sang chế độ xem lại.
-
-        Tham số:
-            event (dict): Dữ liệu `REPLAY_DATA` chứa `initial_fen` và mảng `moves`.
-        """
-        # Bước 1: Chuyển cờ trạng thái sang chế độ replay và dựng trạng thái bàn cờ ban đầu.
+        """Khởi tạo danh sách snapshot từng nước đi và chuyển giao diện sang chế độ xem lại."""
         self.playing = self.watching = False
         self.replaying = True
         self.room = event.get("game_id", -1)
         self.match.reset()
+        self.move_pairs = {}
         self.initial_board = fen_board(event.get("initial_fen", ""))
         base = dict(white=event.get("white"), black=event.get("black"), room_id=self.room,
                     board=self.initial_board, turn="black" if " b " in event.get("initial_fen", "") else "white", time_control="untimed")
         self.replay = [base]
-        # Bước 2: Giải mã lần lượt từng nước đi thành snapshot độc lập để tua ngẫu nhiên nhanh.
         for move in event.get("moves", []):
             s = dict(base, board=fen_board(move.get("fen_after", move.get("fen", ""))))
             fen = move.get("fen_after", move.get("fen", ""))
@@ -815,7 +909,10 @@ class ChessWindow(QMainWindow):
             s["eval_cp"] = move.get("eval_cp", 0)
             s["check"] = move.get("san", "").endswith(("+", "#"))
             self.replay.append(s)
-            self.match.moves.appendPlainText(f"{move.get('ply', '')}  {move.get('san', move.get('uci', ''))}")
+            ply = int(move.get("ply", len(self.replay) - 1))
+            if ply > 0:
+                self.move_pairs[ply] = move.get("san", move.get("uci", ""))
+        self.match.set_move_pairs(self.move_pairs)
         # Bước 3: Chặn tín hiệu khi thiết lập dải thanh trượt để tránh kích hoạt `replay_at` sớm.
         self.match.replay_slider.blockSignals(True)
         self.match.replay_slider.setRange(0, len(self.replay) - 1)
