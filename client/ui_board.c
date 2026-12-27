@@ -37,6 +37,7 @@ static struct {
 static gboolean board_check_active = FALSE;
 static GString *move_log_buf = NULL;
 static GtkWidget *lbl_promote = NULL, *lbl_moves = NULL, *lbl_chat = NULL;
+static GtkWidget *chat_scroll = NULL, *chat_row = NULL;
 
 const char *ui_piece_symbol(char p) {
     switch (p) {
@@ -132,32 +133,71 @@ void ui_board_update_clocks(void) {
     else gtk_widget_remove_css_class(app.clock_bottom, "clock-active");
 }
 
+/**
+ * @brief Cap nhat trang thai hien thi (visible) va tuong tac (sensitive) cua cac nut
+ *        va khu vuc chat theo che do choi (PvP / AI / sau van).
+ *
+ * Chi hien thi cac nut hop le voi ngu canh:
+ *   - Goi y (Hint): chi xuat hien khi dang choi che do vs_ai.
+ *   - Hoa / Chat: an trong che do vs_ai.
+ *   - Dau lai (Rematch): chi xuat hien sau khi van PvP ket thuc.
+ */
 void ui_board_update_controls(void) {
     gboolean in_game = app.connected && app.playing;
-    if (app.resign) gtk_widget_set_sensitive(app.resign, in_game);
-    if (app.draw_btn) {
-        gboolean pvp_like = in_game && strcmp(app.mode, "vs_ai") != 0;
-        gtk_widget_set_sensitive(app.draw_btn, pvp_like && !app.game_paused);
+    gboolean is_ai = (strcmp(app.mode, "vs_ai") == 0);
+    gboolean is_pvp_like = !is_ai;
+    gboolean finished_pvp = app.connected && !app.playing && app.rematch_room_id > 0 && is_pvp_like;
+    gboolean has_game = app.connected && (app.room > 0 || app.rematch_room_id > 0);
+    gboolean my_turn = !strcmp(app.turn, app.my_side ? "black" : "white");
+
+    if (lbl_promote) {
+        gtk_widget_set_visible(lbl_promote, in_game);
+        gtk_widget_set_sensitive(lbl_promote, in_game);
     }
-    if (app.pause_btn) gtk_widget_set_sensitive(app.pause_btn, in_game && !app.game_paused);
-    if (app.resume_game_btn) gtk_widget_set_sensitive(app.resume_game_btn, in_game && app.game_paused);
+    if (app.promotion) {
+        gtk_widget_set_visible(app.promotion, in_game);
+        gtk_widget_set_sensitive(app.promotion, in_game);
+    }
+    if (app.resign) {
+        gtk_widget_set_visible(app.resign, in_game);
+        gtk_widget_set_sensitive(app.resign, in_game);
+    }
+    if (app.draw_btn) {
+        gboolean show_draw = in_game && is_pvp_like;
+        gtk_widget_set_visible(app.draw_btn, show_draw);
+        gtk_widget_set_sensitive(app.draw_btn, show_draw && !app.game_paused);
+    }
+    if (app.pause_btn) {
+        gboolean show_pause = in_game && !app.game_paused;
+        gtk_widget_set_visible(app.pause_btn, show_pause);
+        gtk_widget_set_sensitive(app.pause_btn, show_pause);
+    }
+    if (app.resume_game_btn) {
+        gboolean show_resume = in_game && app.game_paused;
+        gtk_widget_set_visible(app.resume_game_btn, show_resume);
+        gtk_widget_set_sensitive(app.resume_game_btn, show_resume);
+    }
     if (app.hint_btn) {
-        gboolean allow_hint = in_game && !app.game_paused &&
-                              (!strcmp(app.mode, "vs_ai") || !strcmp(app.mode, "custom")) &&
-                              !strcmp(app.turn, app.my_side ? "black" : "white");
-        gtk_widget_set_sensitive(app.hint_btn, allow_hint);
+        gboolean show_hint = in_game && is_ai;
+        gtk_widget_set_visible(app.hint_btn, show_hint);
+        gtk_widget_set_sensitive(app.hint_btn, show_hint && !app.game_paused && my_turn);
     }
     if (app.rematch_btn) {
-        gtk_widget_set_sensitive(app.rematch_btn,
-                                 app.connected && !app.playing && app.rematch_room_id > 0 &&
-                                 strcmp(app.mode, "vs_ai") != 0);
+        gtk_widget_set_visible(app.rematch_btn, finished_pvp);
+        gtk_widget_set_sensitive(app.rematch_btn, finished_pvp);
     }
     if (app.pgn_btn) {
-        gtk_widget_set_sensitive(app.pgn_btn,
-                                 app.connected && (app.room > 0 || app.rematch_room_id > 0));
+        gtk_widget_set_visible(app.pgn_btn, has_game);
+        gtk_widget_set_sensitive(app.pgn_btn, has_game);
     }
-    if (app.chat_send) gtk_widget_set_sensitive(app.chat_send, in_game);
-    if (app.chat_entry) gtk_widget_set_sensitive(app.chat_entry, in_game);
+
+    gboolean show_chat_log = (in_game && is_pvp_like) || finished_pvp;
+    gboolean show_chat_input = in_game && is_pvp_like;
+    if (lbl_chat) gtk_widget_set_visible(lbl_chat, show_chat_log);
+    if (chat_scroll) gtk_widget_set_visible(chat_scroll, show_chat_log);
+    if (chat_row) gtk_widget_set_visible(chat_row, show_chat_input);
+    if (app.chat_send) gtk_widget_set_sensitive(app.chat_send, show_chat_input);
+    if (app.chat_entry) gtk_widget_set_sensitive(app.chat_entry, show_chat_input);
 
     if (app.eval_bar && app.eval_label) {
         double frac = 0.5 + (double)app.last_eval_cp / 1600.0;
@@ -737,11 +777,12 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_text_view_set_editable(GTK_TEXT_VIEW(app.chat_view), FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(app.chat_view), GTK_WRAP_WORD_CHAR);
     GtkWidget *cscroll = gtk_scrolled_window_new();
+    chat_scroll = cscroll;
     gtk_widget_set_vexpand(cscroll, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(cscroll), app.chat_view);
     gtk_box_append(GTK_BOX(mid), cscroll);
 
-    GtkWidget *chat_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    chat_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     app.chat_entry = ui_entry("", 120);
     gtk_entry_set_placeholder_text(GTK_ENTRY(app.chat_entry), tr(T_PH_CHAT));
     gtk_widget_set_hexpand(app.chat_entry, TRUE);

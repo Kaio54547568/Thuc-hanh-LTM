@@ -3,10 +3,10 @@ import time
 from math import ceil
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QPlainTextEdit,
-    QLineEdit, QMenu, QSplitter, QSlider,
+    QWidget, QHBoxLayout, QVBoxLayout, QPlainTextEdit,
+    QLineEdit, QSplitter, QSlider,
 )
-from desktop.widgets.common import AmbientBackdrop, card, avatar_circle
+from desktop.widgets.common import AmbientBackdrop, card, avatar_circle, label, button
 from desktop.widgets.board_2d import Board2D
 from desktop.widgets.eval_bar import EvalBar
 from desktop.widgets.captured_pieces import CapturedPieces
@@ -48,7 +48,8 @@ class MatchView(AmbientBackdrop):
         header.addWidget(self.music_btn)
         header.addWidget(c.btn("Sáng / Tối", "Theme", c.toggle_appearance))
         header.addWidget(c.btn("Cài đặt", "Settings", c.open_settings))
-        header.addWidget(c.btn("Thoát trận", "Leave match", c.leave_match, role="danger"))
+        self.leave_btn = button(c.settings.tr("Thoát trận", "Leave match"), c.leave_match, role="danger")
+        header.addWidget(self.leave_btn)
         root.addLayout(header)
 
         split = QSplitter(Qt.Horizontal)
@@ -85,43 +86,60 @@ class MatchView(AmbientBackdrop):
         self.replay_slider.valueChanged.connect(c.replay_at)
         side.addWidget(self.replay_slider)
 
-        side.addWidget(c.lab("CHAT TRẬN ĐẤU", "MATCH CHAT", "eyebrow"))
+        self.chat_section = QWidget()
+        chat_layout = QVBoxLayout(self.chat_section)
+        chat_layout.setContentsMargins(0, 0, 0, 0)
+        chat_layout.setSpacing(8)
+        self.chat_header = label(c.settings.tr("CHAT TRẬN ĐẤU", "MATCH CHAT"), "eyebrow")
+        chat_layout.addWidget(self.chat_header)
         self.chat = QPlainTextEdit()
         self.chat.setReadOnly(True)
-        side.addWidget(self.chat, 4)
-        chatrow = QHBoxLayout()
+        chat_layout.addWidget(self.chat, 1)
+        self.chat_input_row = QWidget()
+        chatrow = QHBoxLayout(self.chat_input_row)
+        chatrow.setContentsMargins(0, 0, 0, 0)
         chatrow.setSpacing(8)
         self.chat_input = QLineEdit()
         self.chat_input.setMaxLength(500)
         self.chat_input.setPlaceholderText("Aa")
         self.chat_input.returnPressed.connect(self.send_chat)
         chatrow.addWidget(self.chat_input, 1)
-        chatrow.addWidget(c.btn("Gửi", "Send", self.send_chat, role="tonal"))
-        side.addLayout(chatrow)
+        self.chat_send = c.btn("Gửi", "Send", self.send_chat, role="tonal")
+        chatrow.addWidget(self.chat_send)
+        chat_layout.addWidget(self.chat_input_row)
+        side.addWidget(self.chat_section, 4)
 
-        grid = QGridLayout()
-        grid.setSpacing(8)
+        self.primary_actions_row = QWidget()
+        primary_row = QHBoxLayout(self.primary_actions_row)
+        primary_row.setContentsMargins(0, 0, 0, 0)
+        primary_row.setSpacing(8)
         self.resign = c.btn("Đầu hàng", "Resign", c.resign, role="danger")
         self.draw = c.btn("Hòa", "Draw", lambda: c.send("DRAW_OFFER", room_id=c.room))
-        grid.addWidget(self.resign, 0, 0)
-        grid.addWidget(self.draw, 0, 1)
-        grid.addWidget(c.btn("Lật bàn", "Flip board", self.flip), 1, 0)
-        grid.addWidget(c.btn("PGN", "PGN", lambda: c.send("EXPORT_PGN", game_id=c.room)), 1, 1)
-        side.addLayout(grid)
+        self.hint_btn = c.btn("Gợi ý", "Hint", lambda: c.send("HINT", room_id=c.room), role="tonal")
+        self.rematch_btn = c.btn("Đấu lại", "Rematch", lambda: c.send("REMATCH_REQ", room_id=c.room), primary=True)
+        for btn in (self.resign, self.draw, self.hint_btn, self.rematch_btn):
+            primary_row.addWidget(btn, 1)
+        side.addWidget(self.primary_actions_row)
 
-        self.options = c.btn("Tùy chọn", "Options", role="tonal")
-        self.menu = QMenu(self.options)
-        for vi, en, cmd in [
-            ("Tạm dừng", "Pause", "PAUSE_REQ"),
-            ("Tiếp tục", "Resume", "RESUME_GAME"),
-            ("Đấu lại", "Rematch", "REMATCH_REQ"),
-            ("Gợi ý", "Hint", "HINT"),
-        ]:
-            action = self.menu.addAction(c.settings.tr(vi, en))
-            c.translations.append((action, vi, en))
-            action.triggered.connect(lambda checked=False, kind=cmd: c.send(kind, room_id=c.room))
-        self.options.setMenu(self.menu)
-        side.addWidget(self.options)
+        self.pause_row = QWidget()
+        pause_layout = QHBoxLayout(self.pause_row)
+        pause_layout.setContentsMargins(0, 0, 0, 0)
+        pause_layout.setSpacing(8)
+        self.pause_btn = c.btn("Tạm dừng", "Pause", lambda: c.send("PAUSE_REQ", room_id=c.room), role="tonal")
+        self.resume_btn = c.btn("Tiếp tục", "Resume", lambda: c.send("RESUME_GAME", room_id=c.room), primary=True)
+        pause_layout.addWidget(self.pause_btn, 1)
+        pause_layout.addWidget(self.resume_btn, 1)
+        side.addWidget(self.pause_row)
+
+        self.utility_row = QWidget()
+        utility_layout = QHBoxLayout(self.utility_row)
+        utility_layout.setContentsMargins(0, 0, 0, 0)
+        utility_layout.setSpacing(8)
+        self.flip_btn = c.btn("Lật bàn", "Flip board", self.flip)
+        self.pgn_btn = c.btn("PGN", "PGN", lambda: c.send("EXPORT_PGN", game_id=c.room))
+        utility_layout.addWidget(self.flip_btn, 1)
+        utility_layout.addWidget(self.pgn_btn, 1)
+        side.addWidget(self.utility_row)
 
         split.addWidget(sidebar)
         split.setSizes([850, 390])
@@ -130,6 +148,7 @@ class MatchView(AmbientBackdrop):
 
         self.state = {}
         self.synced = time.monotonic()
+        self.update_controls()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(100)
@@ -158,16 +177,84 @@ class MatchView(AmbientBackdrop):
         self.result.hide()
         self.board.hint = ""
 
+    def update_controls(self):
+        c = self.c
+        s = self.state
+        watching = bool(c.watching)
+        replaying = bool(c.replaying)
+        playing = bool(c.playing) and not watching and not replaying
+        mode = s.get("mode", "pvp")
+        is_ai = mode == "vs_ai"
+        paused = bool(s.get("paused", False))
+        my_side = "white" if s.get("white") == c.username else "black"
+        is_my_turn = s.get("turn") == my_side
+        post_game_pvp = (
+            not playing and not watching and not replaying
+            and not is_ai and c.room > 0 and bool(s)
+        )
+
+        show_resign = playing
+        show_draw = playing and not is_ai
+        show_hint = playing and is_ai
+        show_rematch = post_game_pvp
+
+        self.resign.setVisible(show_resign)
+        self.resign.setEnabled(show_resign)
+        self.draw.setVisible(show_draw)
+        self.draw.setEnabled(show_draw and not paused)
+        self.hint_btn.setVisible(show_hint)
+        self.hint_btn.setEnabled(show_hint and is_my_turn and not paused)
+        self.rematch_btn.setVisible(show_rematch)
+        self.rematch_btn.setEnabled(show_rematch)
+        self.primary_actions_row.setVisible(
+            show_resign or show_draw or show_hint or show_rematch
+        )
+
+        self.pause_btn.setVisible(playing and not paused)
+        self.pause_btn.setEnabled(playing and not paused)
+        self.resume_btn.setVisible(playing and paused)
+        self.resume_btn.setEnabled(playing and paused)
+        self.pause_row.setVisible(playing)
+
+        self.pgn_btn.setEnabled(c.room > 0)
+
+        live_spec_chat = watching and not s.get("result")
+        show_chat_section = watching or (not replaying and not is_ai)
+        show_chat_input = live_spec_chat or (playing and not is_ai)
+        if watching:
+            self.chat_header.setText(c.settings.tr("CHAT KHÁN GIẢ", "SPECTATOR CHAT"))
+        else:
+            self.chat_header.setText(c.settings.tr("CHAT TRẬN ĐẤU", "MATCH CHAT"))
+        self.chat_section.setVisible(show_chat_section)
+        self.chat_input_row.setVisible(show_chat_input)
+        self.chat_input.setEnabled(show_chat_input)
+        self.chat_send.setEnabled(show_chat_input)
+
+        if watching:
+            leave_txt = c.settings.tr("Rời xem", "Leave watch")
+            leave_role = "tonal"
+        elif replaying:
+            leave_txt = c.settings.tr("Quay lại", "Back")
+            leave_role = "tonal"
+        elif playing:
+            leave_txt = c.settings.tr("Thoát trận", "Leave match")
+            leave_role = "danger"
+        else:
+            leave_txt = c.settings.tr("Về sảnh", "Back to lobby")
+            leave_role = "tonal"
+        self.leave_btn.setText(leave_txt)
+        if self.leave_btn.objectName() != leave_role:
+            self.leave_btn.setObjectName(leave_role)
+            self.leave_btn.style().unpolish(self.leave_btn)
+            self.leave_btn.style().polish(self.leave_btn)
+
     def set_state(self, state, interactive):
         self.state = dict(state)
         self.synced = time.monotonic()
         self.board.set_state(state, interactive)
         self.eval.cp = state.get("eval_cp", 0)
         self.eval.update()
-        self.resign.setEnabled(self.c.playing and not self.c.watching)
-        self.draw.setEnabled(self.c.playing and not self.c.watching)
-        self.options.setEnabled(not self.c.watching and not self.c.replaying)
-        self.chat_input.setEnabled(not self.c.replaying)
+        self.update_controls()
         self.update_names()
         self.tick()
 
@@ -215,7 +302,7 @@ class MatchView(AmbientBackdrop):
 
     def send_chat(self):
         text = self.chat_input.text().strip()
-        if text and not self.c.replaying:
+        if text and self.chat_input.isEnabled():
             self.c.send("CHAT", room_id=self.c.room,
                         channel="spectator" if self.c.watching else "match", text=text)
             self.chat_input.clear()
