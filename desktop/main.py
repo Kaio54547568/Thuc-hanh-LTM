@@ -876,6 +876,7 @@ class ChessWindow(QMainWindow):
         editor.setReadOnly(True)
         box.addWidget(editor)
         def save():
+            """Mở hộp thoại chọn đường dẫn và lưu biên bản PGN ra tệp văn bản UTF-8."""
             path, _ = QFileDialog.getSaveFileName(dialog, "Save PGN", f"game-{self.room}.pgn", "PGN (*.pgn)")
             if path:
                 try:

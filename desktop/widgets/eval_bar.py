@@ -18,12 +18,14 @@ class EvalBar(QWidget):
     """Widget cột dọc rộng 36px hiển thị ưu thế Trắng/Đen sắc nét, không clip text."""
 
     def __init__(self):
+        """Khởi tạo thanh đánh giá thế trận với điểm mặc định 0 (cân bằng)."""
         super().__init__()
         self.cp = 0
         self.flipped = False
         self.setFixedWidth(36)
 
     def _format_score(self):
+        """Định dạng điểm centipawn hoặc chiếu bí thành chuỗi ngắn để hiển thị trên thanh."""
         if abs(self.cp) >= 29000:
             return "M" if self.cp > 0 else "-M"
         val = max(-99.9, min(99.9, self.cp / 100.0))
@@ -34,6 +36,7 @@ class EvalBar(QWidget):
         return f"{val:+.1f}"
 
     def paintEvent(self, _):
+        """Vẽ cột tỷ lệ ưu thế Trắng/Đen theo hàm sigmoid và neo nhãn điểm tránh bị cắt chữ."""
         w, total_h = self.width(), self.height()
         if w <= 2 or total_h <= 2:
             return

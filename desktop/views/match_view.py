@@ -31,6 +31,7 @@ class BoardStage(QWidget):
     """Bố trí thanh người chơi trên/dưới, EvalBar và bàn cờ vuông khít nhau ở mọi kích thước cửa sổ."""
 
     def __init__(self, top_strip, board, evaluation, bottom_strip):
+        """Khởi tạo sân khấu bàn cờ gồm thanh thông tin trên/dưới, EvalBar và bàn cờ."""
         super().__init__()
         self.top_strip = top_strip
         self.board = board
@@ -41,6 +42,7 @@ class BoardStage(QWidget):
         self.setMinimumSize(300, 340)
 
     def resizeEvent(self, _):
+        """Tính toán lại tọa độ và giữ bàn cờ luôn vuông khít ở giữa khung hiển thị."""
         w, h = self.width(), self.height()
         eval_w = self.evaluation.width()
         eval_gap = 8
@@ -69,6 +71,7 @@ class MatchView(AmbientBackdrop):
     """Màn hình thi đấu, xem trực tiếp UDP và xem lại ván cờ (Replay)."""
 
     def __init__(self, c):
+        """Khởi tạo màn hình ván đấu gồm header, sân khấu bàn cờ, biên bản, chat và replay."""
         super().__init__(c.settings)
         self.c = c
 
@@ -403,6 +406,7 @@ class MatchView(AmbientBackdrop):
             self.leave_btn.style().polish(self.leave_btn)
 
     def update_replay_controls(self, index, total):
+        """Cập nhật nhãn vị trí nước đi và trạng thái bật/tắt của hai nút mũi tên phát lại."""
         self.replay_step_label.setText(f"{index} / {total}")
         self.replay_prev_btn.setEnabled(index > 0)
         self.replay_next_btn.setEnabled(index < total)
@@ -410,6 +414,7 @@ class MatchView(AmbientBackdrop):
         self.replay_next_btn.setToolTip(self.c.settings.tr("Nước sau (Phím →)", "Next move (→)"))
 
     def set_state(self, state, interactive):
+        """Đồng bộ trạng thái ván cờ mới từ máy chủ lên bàn cờ, EvalBar, nút điều khiển và đồng hồ."""
         self.state = dict(state)
         self.synced = time.monotonic()
         self.board.set_state(state, interactive)
@@ -420,6 +425,7 @@ class MatchView(AmbientBackdrop):
         self.tick()
 
     def update_names(self):
+        """Cập nhật tên, ảnh đại diện chữ cái, chỉ báo lượt đi và quân đã ăn theo hướng lật bàn."""
         s = self.state
         w_lbl = self.c.settings.tr("Trắng", "White")
         b_lbl = self.c.settings.tr("Đen", "Black")
@@ -478,10 +484,12 @@ class MatchView(AmbientBackdrop):
             clock.setText("∞" if untimed else f"{seconds // 60:02}:{seconds % 60:02}")
 
     def flip(self):
+        """Đảo chiều nhìn bàn cờ giữa góc nhìn Trắng và Đen."""
         self.board.set_orientation(not self.board.flipped)
         self.update_names()
 
     def send_chat(self):
+        """Gửi nội dung trò chuyện tới kênh trận đấu hoặc kênh khán giả tùy vai trò hiện tại."""
         text = self.chat_input.text().strip()
         if text and self.chat_input.isEnabled():
             self.c.send("CHAT", room_id=self.c.room,

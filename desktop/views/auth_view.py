@@ -34,6 +34,7 @@ class AuthView(AmbientBackdrop):
     """Màn hình đăng nhập / đăng ký / vào khách với bố cục responsive hai cột."""
 
     def __init__(self, c):
+        """Khởi tạo bố cục hai cột gồm bàn cờ minh họa và biểu mẫu đăng nhập/đăng ký."""
         super().__init__(c.settings)
         self.c = c
         self._pw_visible = False
