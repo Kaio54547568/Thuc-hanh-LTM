@@ -1,40 +1,28 @@
 """
-lobby_view.py - Sảnh chờ điều hướng 5 tab PySide6 (phong cách Kaio Material 3)
+lobby_view.py - Sảnh đấu chính của Kaio Chess với sidebar gọn, bảng kỳ thủ và hàng đợi lời mời.
 
-Mục đích module:
-    Cung cấp thanh điều hướng bên trái (navigation rail) và không gian làm việc
-    cho mọi chức năng ngoài trận đấu trực tiếp của ứng dụng Chess Network Lab.
+Mục đích:
+  - Sidebar phẳng sát cạnh trái (220px, tự thu gọn 184px trên cửa sổ hẹp) với icon vector SVG,
+    thông tin người chơi gọn nhẹ và thanh điều khiển âm thanh/tiện ích hợp lý.
+  - Sảnh đấu hiển thị danh sách kỳ thủ theo từng cột rõ ràng (Avatar + Tên, Elo, Trạng thái, Ping)
+    nhờ `PlayerRowDelegate` trên `QListWidget` (giữ nguyên 100% API `players.count()` và `Qt.UserRole`).
+  - Hàng đợi lời mời có cấu trúc rõ thứ tự `#pos`, đối thủ, Elo, thời gian và trạng thái rỗng tinh gọn.
+  - Đầy đủ 5 tab nghiệp vụ: Sảnh đấu, Đấu với máy, Hồ sơ & Xem lại, Xem trực tiếp & Giải đấu, Bảng xếp hạng.
 
-Luồng xử lý chính:
-    1. Thanh điều hướng quản lý danh tính người chơi, độ trễ RTT TCP và nút
-       chuyển đổi giữa 5 trang trong `QStackedWidget`:
-       - Tab 0 — Sàn đấu (Arena): xem người chơi online, thách đấu 1–1, chọn
-         Custom FEN, ghép trận theo Elo và xử lý hàng đợi lời mời.
-       - Tab 1 — Đấu AI (Play AI): chọn độ khó, màu quân, thời gian và dùng lại
-         thế cờ FEN đã chọn ở Sàn đấu để khởi chạy AI luồng nền `pthread`.
-       - Tab 2 — Hồ sơ & Xem lại (Profile & Replay): tải thống kê Elo, vẽ biểu đồ
-         `EloChart`, duyệt lịch sử và nhấp đúp ván để mở chế độ Replay.
-       - Tab 3 — Xem Live & Giải đấu (Live & Tournaments): nhấp đúp phòng đang
-         đấu để theo dõi qua kênh UDP (:5556) và tạo/tham gia/khởi chạy giải
-         đấu Knockout.
-       - Tab 4 — Bảng xếp hạng (Leaderboard): tải xếp hạng Elo động, xem nhanh
-         hồ sơ hoặc chuyển sang tab Sàn đấu để thách đấu kỳ thủ đã chọn.
-    2. Khi đổi tab qua `navigate()`, giao diện tự động gửi các bản tin làm mới
-       dữ liệu tương ứng tới máy chủ qua TCP.
-    3. Lắng nghe tín hiệu `c.settings.changed` để dịch lại nhãn thời gian, thế cờ
-       mẫu và tiêu đề bảng xếp hạng khi người dùng đổi ngôn ngữ VI/EN.
-
-Người phụ trách:
-    Nguyễn Sĩ Lộc (STT 18 Giao diện người dùng PySide6: Đăng nhập, Sảnh, Trận đấu & Replay)
+Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện PySide6) / Đinh Ngọc Khánh (Sảnh & Lời mời).
 """
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QRect, QRectF, QSize, QTimer
+from PySide6.QtGui import QPainter, QColor, QFont, QPen
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QListWidget, QLineEdit,
-    QStackedWidget, QCheckBox, QPlainTextEdit, QTableWidget, QHeaderView, QAbstractItemView,
+    QWidget, QHBoxLayout, QVBoxLayout, QListWidget, QLineEdit, QLabel,
+    QStackedWidget, QCheckBox, QPlainTextEdit, QTableWidget, QHeaderView,
+    QAbstractItemView, QStyledItemDelegate, QStyle,
 )
-from desktop.widgets.common import AmbientBackdrop, card, combo, avatar_circle
+from desktop.widgets.common import AmbientBackdrop, card, combo, avatar_circle, divider
 from desktop.widgets.elo_chart import EloChart
+from desktop.widgets.icons import make_logo_label, logo_pixmap, apply_icon
 
+# Các mức kiểm soát thời gian chuẩn hỗ trợ bởi backend server C.
 TIME_CONTROLS = (
     ("10+0", 10, 0),
     ("20+0", 20, 0),
@@ -44,114 +32,328 @@ TIME_CONTROLS = (
     ("untimed", 0, 0),
 )
 
+# Danh sách thế cờ mẫu hỗ trợ kiểm thử nhanh và tùy chỉnh FEN.
 FEN_PRESETS = (
     ("Bàn cờ chuẩn", "Standard start", ""),
+    ("Thế cờ tùy chỉnh (FEN)", "Custom FEN", "__custom__"),
     ("Phong cấp tốt (a7-a8)", "Pawn promotion (a7-a8)", "7k/P7/8/8/8/8/7p/7K w - - 0 1"),
     ("Chiếu hết 1 nước (Qxf7#)", "Mate in 1 (Qxf7#)", "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"),
     ("Bắt tốt qua đường (e5xf6)", "En passant (e5xf6)", "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3"),
 )
 
+# Role phụ lưu dict dữ liệu có cấu trúc trên QListWidgetItem mà không đụng Qt.UserRole.
+ITEM_META_ROLE = Qt.UserRole + 1
+
+
+class PlayerRowDelegate(QStyledItemDelegate):
+    """Delegate vẽ từng hàng kỳ thủ theo bố cục 4 cột rõ ràng: Kỳ thủ | Elo | Trạng thái | Ping."""
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+
+    def sizeHint(self, option, index):
+        return QSize(option.rect.width(), 46)
+
+    def paint(self, painter, option, index):
+        meta = index.data(ITEM_META_ROLE)
+        if not isinstance(meta, dict):
+            super().paint(painter, option, index)
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        pal = self.settings.palette()
+        r = option.rect.adjusted(3, 2, -3, -2)
+
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+        if selected:
+            painter.setPen(QPen(QColor(pal["primary"]), 1))
+            painter.setBrush(QColor(pal["surface_active"]))
+            painter.drawRoundedRect(QRectF(r), 6, 6)
+        elif hovered:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(pal["surface_hover"]))
+            painter.drawRoundedRect(QRectF(r), 6, 6)
+
+        name = str(meta.get("name", ""))
+        elo = int(meta.get("elo", 1200))
+        raw_status = str(meta.get("status", "ready")).lower()
+        latency = int(meta.get("latency_ms", 0))
+        is_self = bool(meta.get("is_self", False))
+
+        # Cột 1: Avatar chữ cái + Tên người chơi (+ nhãn Bạn nếu là chính mình).
+        av_rect = QRectF(r.left() + 8, r.center().y() - 13, 26, 26)
+        painter.setPen(QPen(QColor(pal["border"]), 1))
+        painter.setBrush(QColor(pal["avatar_bg"]))
+        painter.drawRoundedRect(av_rect, 5, 5)
+
+        av_font = QFont("Segoe UI", 9, QFont.Bold)
+        painter.setFont(av_font)
+        painter.setPen(QColor(pal["avatar_fg"]))
+        painter.drawText(av_rect, Qt.AlignCenter, name[:1].upper() if name else "?")
+
+        # Phân bổ tọa độ 4 cột đáp ứng theo chiều rộng thực tế của danh sách.
+        right_edge = r.right() - 10
+        ping_w = 58
+        status_w = 104
+        elo_w = 62
+        ping_x = right_edge - ping_w
+        status_x = ping_x - status_w - 6
+        elo_x = status_x - elo_w - 6
+        name_x = int(av_rect.right()) + 10
+        name_w = max(60, elo_x - name_x - 8)
+
+        name_font = QFont("Segoe UI", 10, QFont.DemiBold if not is_self else QFont.Bold)
+        painter.setFont(name_font)
+        painter.setPen(QColor(pal["text_primary"]))
+        display_name = name
+        if is_self:
+            you_tag = self.settings.tr(" (Bạn)", " (You)")
+            display_name = name + you_tag
+        elided = painter.fontMetrics().elidedText(display_name, Qt.ElideRight, name_w)
+        painter.drawText(QRect(name_x, r.top(), name_w, r.height()), Qt.AlignLeft | Qt.AlignVCenter, elided)
+
+        # Cột 2: Elo dạng số đậm.
+        elo_font = QFont("Segoe UI", 10, QFont.DemiBold)
+        painter.setFont(elo_font)
+        painter.setPen(QColor(pal["text_primary"]))
+        painter.drawText(QRect(elo_x, r.top(), elo_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, str(elo))
+
+        # Cột 3: Chấm màu + trạng thái bản địa hóa.
+        if is_self:
+            dot_col = pal["primary"]
+            st_text = self.settings.tr("Bạn", "You")
+        elif raw_status == "ready":
+            dot_col = pal["success"]
+            st_text = self.settings.tr("Sẵn sàng", "Ready")
+        elif raw_status in ("playing", "in_game", "busy"):
+            dot_col = pal["warning"]
+            st_text = self.settings.tr("Đang chơi", "Playing")
+        elif raw_status in ("waiting", "queued", "matching"):
+            dot_col = pal["info"]
+            st_text = self.settings.tr("Đang chờ", "Waiting")
+        else:
+            dot_col = pal["text_muted"]
+            st_text = raw_status or "—"
+
+        dot_y = r.center().y() - 3.5
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(dot_col))
+        painter.drawEllipse(QRectF(status_x + 8, dot_y, 7, 7))
+
+        st_font = QFont("Segoe UI", 9)
+        painter.setFont(st_font)
+        painter.setPen(QColor(pal["text_secondary"]))
+        painter.drawText(QRect(status_x + 21, r.top(), status_w - 21, r.height()), Qt.AlignLeft | Qt.AlignVCenter, st_text)
+
+        # Cột 4: Ping (ms) căn phải.
+        ping_font = QFont("Cascadia Mono", 9)
+        painter.setFont(ping_font)
+        ping_col = pal["text_muted"] if latency <= 80 else (pal["warning"] if latency <= 180 else pal["danger"])
+        painter.setPen(QColor(ping_col))
+        painter.drawText(QRect(ping_x, r.top(), ping_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, f"{latency} ms")
+
+        painter.restore()
+
+
+class InviteRowDelegate(QStyledItemDelegate):
+    """Delegate vẽ từng lời mời thách đấu có thứ tự hàng đợi, tên, Elo và mức thời gian."""
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+
+    def sizeHint(self, option, index):
+        return QSize(option.rect.width(), 50)
+
+    def paint(self, painter, option, index):
+        meta = index.data(ITEM_META_ROLE)
+        if not isinstance(meta, dict):
+            super().paint(painter, option, index)
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        pal = self.settings.palette()
+        r = option.rect.adjusted(3, 2, -3, -2)
+
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+        if selected:
+            painter.setPen(QPen(QColor(pal["primary"]), 1))
+            painter.setBrush(QColor(pal["surface_active"]))
+            painter.drawRoundedRect(QRectF(r), 6, 6)
+        elif hovered:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(pal["surface_hover"]))
+            painter.drawRoundedRect(QRectF(r), 6, 6)
+
+        pos = meta.get("pos", 1)
+        sender = str(meta.get("from", ""))
+        elo = int(meta.get("from_elo", 1200))
+        tc_label = str(meta.get("control_label", ""))
+
+        # Huy hiệu thứ tự hàng đợi (#1, #2...) nổi bật gọn gàng.
+        badge_rect = QRectF(r.left() + 8, r.center().y() - 12, 28, 24)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(pal["primary"]))
+        painter.drawRoundedRect(badge_rect, 5, 5)
+        painter.setFont(QFont("Segoe UI", 9, QFont.Bold))
+        painter.setPen(QColor(pal["on_primary"]))
+        painter.drawText(badge_rect, Qt.AlignCenter, f"#{pos}")
+
+        text_x = int(badge_rect.right()) + 10
+        text_w = max(60, r.right() - text_x - 8)
+        top_h = r.height() // 2
+        painter.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
+        painter.setPen(QColor(pal["text_primary"]))
+        title = painter.fontMetrics().elidedText(f"{sender}  ·  {elo} Elo", Qt.ElideRight, text_w)
+        painter.drawText(QRect(text_x, r.top() + 3, text_w, top_h), Qt.AlignLeft | Qt.AlignVCenter, title)
+
+        painter.setFont(QFont("Segoe UI", 9))
+        painter.setPen(QColor(pal["text_secondary"]))
+        sub = painter.fontMetrics().elidedText(tc_label, Qt.ElideRight, text_w)
+        painter.drawText(QRect(text_x, r.top() + top_h - 1, text_w, top_h), Qt.AlignLeft | Qt.AlignVCenter, sub)
+
+        painter.restore()
+
 
 class LobbyView(AmbientBackdrop):
-    """Màn hình sảnh chính chứa thanh điều hướng trái và 5 trang chức năng."""
+    """Không gian sảnh chờ và các phân hệ phụ với sidebar gọn và bố cục responsive."""
 
     def __init__(self, c):
-        """Khởi tạo thanh điều hướng và xây dựng toàn bộ 5 tab của sảnh chờ.
-
-        Args:
-            c: Controller chính của ứng dụng, cung cấp `settings`, `username`,
-                helper dựng widget và hàm gửi bản tin mạng `send`.
-        """
         super().__init__(c.settings)
         self.c = c
+        self._matching = False
+        self._match_seconds = 0
+        self._match_timer = QTimer(self)
+        self._match_timer.timeout.connect(self._tick_matchmake)
+
         root = QHBoxLayout(self)
-        root.setContentsMargins(24, 24, 24, 24)
-        root.setSpacing(24)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # Bước 1: Dựng thanh điều hướng dạng kính mờ (navigation rail) bên trái.
-        nav, rail = card(floating=False, role="navRail", padding=20, spacing=10)
-        nav.setFixedWidth(256)
-        rail.addWidget(c.lab("CHESS NETWORK LAB", "CHESS NETWORK LAB", "eyebrow"))
-        rail.addWidget(c.lab("Cờ Vua Mạng", "Network Chess", "title"))
+        # Bước 1: Sidebar sát cạnh trái theo kiểu ứng dụng desktop thương mại.
+        self.nav, rail = card(floating=False, role="navRail", padding=14, spacing=6)
+        self.nav.setFixedWidth(220)
 
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(4, 2, 4, 8)
+        brand_row.setSpacing(10)
+        self.brand_logo = make_logo_label(28)
+        brand_row.addWidget(self.brand_logo)
+        brand_row.addWidget(c.lab("Kaio Chess", "Kaio Chess", "brandTitle"))
+        brand_row.addStretch()
+        rail.addLayout(brand_row)
+
+        # Khối thông tin người chơi gọn nhẹ (Avatar + Tên/Elo + RTT).
+        me_card, me_box = card(floating=False, role="subPanel", padding=10, spacing=6)
         me_row = QHBoxLayout()
         me_row.setSpacing(10)
-        self.avatar = avatar_circle("?", 38)
+        self.avatar = avatar_circle("?", 34)
         me_row.addWidget(self.avatar)
-        self.identity = c.lab("", "", "badge")
+        self.identity = c.lab("", "", "fieldLabel")
         me_row.addWidget(self.identity, 1)
-        rail.addLayout(me_row)
-
-        self.ping = c.lab("RTT TCP · — ms", "RTT TCP · — ms", "rttGood")
-        rail.addWidget(self.ping)
+        me_box.addLayout(me_row)
+        self.ping = c.lab("• Offline", "• Offline", "rttGood")
+        me_box.addWidget(self.ping)
+        rail.addWidget(me_card)
         rail.addSpacing(8)
 
-        # Bước 2: Tạo QStackedWidget và danh sách nút chuyển giữa 5 tab chức năng.
+        # Bước 2: 5 mục điều hướng chính có biểu tượng vector đồng bộ.
         self.pages = QStackedWidget()
         self.nav_buttons = []
+        self._nav_icon_names = ["arena", "ai", "profile", "live", "leaderboard"]
         for index, (vi, en) in enumerate([
-            ("Sàn đấu", "Arena"),
-            ("Đấu AI", "Play AI"),
+            ("Sảnh đấu", "Arena"),
+            ("Đấu với máy", "Play AI"),
             ("Hồ sơ && Xem lại", "Profile && Replay"),
-            ("Xem Live && Giải đấu", "Live && Tournaments"),
+            ("Xem trực tiếp && Giải", "Live && Cups"),
             ("Bảng xếp hạng", "Leaderboard"),
         ]):
             btn = c.btn(vi, en, lambda checked=False, i=index: self.navigate(i), role="navItem")
             self.nav_buttons.append(btn)
             rail.addWidget(btn)
 
-        # Bước 3: Thêm nhóm tiện ích nhanh (nhạc nền, thống kê server, giao diện, đăng xuất).
-        rail.addStretch()
+        rail.addStretch(1)
+        rail.addWidget(divider())
+        rail.addSpacing(4)
+
+        # Cặp nút bật/tắt âm thanh gọn trong sidebar.
         audio_row = QHBoxLayout()
-        audio_row.setSpacing(8)
-        self.music_btn = c.btn("Nhạc: Bật", "BGM: On", c.toggle_music)
-        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound)
+        audio_row.setSpacing(6)
+        self.music_btn = c.btn("Nhạc: Bật", "BGM: On", c.toggle_music, role="ghost")
+        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound, role="ghost")
         audio_row.addWidget(self.music_btn, 1)
         audio_row.addWidget(self.sound_btn, 1)
         rail.addLayout(audio_row)
-        rail.addWidget(c.btn("Thống kê server", "Server stats", lambda: c.send("SERVER_STATS")))
-        quick_row = QHBoxLayout()
-        quick_row.setSpacing(8)
-        quick_row.addWidget(c.btn("Sáng / Tối", "Theme", c.toggle_appearance), 1)
-        quick_row.addWidget(c.btn("Cài đặt", "Settings", c.open_settings), 1)
-        rail.addLayout(quick_row)
-        rail.addWidget(c.btn("Ngắt kết nối", "Sign out", c.disconnect, role="danger"))
 
-        root.addWidget(nav)
-        root.addWidget(self.pages, 1)
+        # Nhóm hành động phụ trợ (Thống kê máy chủ, Cài đặt, Đổi màu, Ngắt kết nối).
+        self.stats_btn = c.btn("Thống kê máy chủ", "Server stats", lambda: c.send("SERVER_STATS"), role="sideAction")
+        self.settings_btn = c.btn("Cài đặt", "Settings", c.open_settings, role="sideAction")
+        self.theme_btn = c.btn("Sáng / Tối", "Light / Dark", c.toggle_appearance, role="sideAction")
+        self.signout_btn = c.btn("Ngắt kết nối", "Sign out", c.disconnect, role="ghostDanger")
+        for btn in (self.stats_btn, self.settings_btn, self.theme_btn, self.signout_btn):
+            rail.addWidget(btn)
 
-        # Bước 4: Khởi tạo nội dung từng tab theo đúng thứ tự chỉ số của nav_buttons.
+        root.addWidget(self.nav)
+
+        # Khung nội dung chính bên phải sidebar.
+        main_wrap = QWidget()
+        self.main_layout = QVBoxLayout(main_wrap)
+        self.main_layout.setContentsMargins(24, 18, 24, 18)
+        self.main_layout.setSpacing(0)
+        self.main_layout.addWidget(self.pages, 1)
+        root.addWidget(main_wrap, 1)
+
+        # Bước 3: Khởi tạo 5 trang con theo đúng thứ tự nav_buttons.
         self.build_arena()
         self.build_ai()
         self.build_profile()
         self.build_live()
         self.build_leaderboard()
         self._set_active_nav(0)
+        self.sync_theme_visuals()
         c.settings.changed.connect(self.retranslate_time_controls)
+        c.settings.changed.connect(self.sync_theme_visuals)
+
+    def sync_theme_visuals(self):
+        """Đồng bộ logo, icon điều hướng và placeholder song ngữ theo theme/ngôn ngữ hiện tại."""
+        pal = self.c.settings.palette()
+        is_dark = self.c.settings.data.get("appearance", "dark") == "dark"
+        self.brand_logo.setPixmap(logo_pixmap(28, pal["primary"], pal["on_primary"], pal["primary_pressed"]))
+
+        active_idx = self.pages.currentIndex()
+        for i, (btn, icon_name) in enumerate(zip(self.nav_buttons, self._nav_icon_names)):
+            col = pal["primary"] if i == active_idx else pal["text_secondary"]
+            apply_icon(btn, icon_name, col, 16)
+
+        apply_icon(self.stats_btn, "server", pal["text_secondary"], 15)
+        apply_icon(self.settings_btn, "settings", pal["text_secondary"], 15)
+        apply_icon(self.theme_btn, "sun" if is_dark else "moon", pal["text_secondary"], 15)
+        apply_icon(self.signout_btn, "logout", pal["danger_fg"], 15)
+        apply_icon(self.refresh_players_btn, "refresh", pal["text_secondary"], 15)
+
+        self.target.setPlaceholderText(self.c.settings.tr("Chọn đối thủ hoặc nhập tên", "Select player or enter name"))
+        self.fen.setPlaceholderText(self.c.settings.tr("FEN tùy chỉnh (không bắt buộc)", "Custom FEN (optional)"))
+        self.profile_name.setPlaceholderText(self.c.settings.tr("Tên người chơi", "Username"))
+        self.players.viewport().update()
+        self.invites.viewport().update()
+        self.update_arena_empty_states()
 
     def _set_active_nav(self, active_index):
-        """Đánh dấu nút điều hướng đang chọn để Qt QSS áp dụng kiểu active.
-
-        Lý do: Qt không tự đánh giá lại dynamic property trong QSS khi chỉ gọi
-        `setProperty`, nên cần `unpolish` rồi `polish` lại từng nút.
-
-        Args:
-            active_index: Chỉ số tab hiện tại (0..4).
-        """
         for i, btn in enumerate(self.nav_buttons):
             btn.setProperty("active", i == active_index)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        pal = self.c.settings.palette()
+        for i, (btn, icon_name) in enumerate(zip(self.nav_buttons, self._nav_icon_names)):
+            apply_icon(btn, icon_name, pal["primary"] if i == active_index else pal["text_secondary"], 16)
 
     def time_control_label(self, control):
-        """Chuyển mã kiểm soát thời gian giao thức (vd '3+2') sang nhãn song ngữ.
-
-        Args:
-            control: Chuỗi mã thời gian trong `TIME_CONTROLS` hoặc mã tùy chỉnh.
-
-        Returns:
-            Chuỗi nhãn đã bản địa hóa theo ngôn ngữ hiện tại.
-        """
+        """Chuyển mã kiểm soát thời gian giao thức (vd '3+2') sang nhãn song ngữ."""
         for value, minutes, inc in TIME_CONTROLS:
             if value == control:
                 if minutes == 0:
@@ -164,266 +366,452 @@ class LobbyView(AmbientBackdrop):
         return control
 
     def time_control_combo(self):
-        """Tạo hộp chọn (`QComboBox`) chứa danh sách mức thời gian chuẩn.
-
-        Returns:
-            QComboBox với nhãn hiển thị đã dịch và `userData` là mã giao thức.
-        """
         return combo([(self.time_control_label(value), value) for value, _, _ in TIME_CONTROLS])
 
     def retranslate_time_controls(self):
-        """Cập nhật lại nhãn các hộp chọn thời gian và thế cờ mẫu khi đổi ngôn ngữ."""
+        """Cập nhật lại toàn bộ nhãn combobox động khi người dùng đổi ngôn ngữ VI/EN."""
         for selector in (self.tc, self.ai_tc, self.t_tc):
             for index, (value, _, _) in enumerate(TIME_CONTROLS):
                 selector.setItemText(index, self.time_control_label(value))
         for index, (vi, en, _) in enumerate(FEN_PRESETS):
             self.fen_preset.setItemText(index, self.c.settings.tr(vi, en))
+        for index, (vi, en) in enumerate([
+            ("Dễ · Độ sâu 1", "Easy · Depth 1"),
+            ("Trung bình · Độ sâu 2", "Medium · Depth 2"),
+            ("Khó · Độ sâu 3", "Hard · Depth 3"),
+        ]):
+            self.difficulty.setItemText(index, self.c.settings.tr(vi, en))
+        for index, (vi, en) in enumerate([
+            ("Trắng", "White"),
+            ("Đen", "Black"),
+            ("Ngẫu nhiên", "Random"),
+        ]):
+            self.color.setItemText(index, self.c.settings.tr(vi, en))
+        for index, (vi, en) in enumerate([("4 người chơi", "4 players"), ("8 người chơi", "8 players")]):
+            self.t_size.setItemText(index, self.c.settings.tr(vi, en))
+        self.fill_ai.setText(self.c.settings.tr("Tự động thêm AI", "Fill with AI"))
 
-    def page(self, eyebrow_vi, eyebrow_en, vi, en, sub_vi, sub_en):
-        """Tạo khung trang chuẩn có eyebrow, tiêu đề, mô tả phụ và thêm vào stack.
-
-        Args:
-            eyebrow_vi: Nhãn phân mục tiếng Việt phía trên tiêu đề.
-            eyebrow_en: Nhãn phân mục tiếng Anh phía trên tiêu đề.
-            vi: Tiêu đề trang tiếng Việt.
-            en: Tiêu đề trang tiếng Anh.
-            sub_vi: Mô tả phụ tiếng Việt.
-            sub_en: Mô tả phụ tiếng Anh.
-
-        Returns:
-            QVBoxLayout của trang mới để hàm `build_*` gắn nội dung tiếp theo.
-        """
+    def page(self, vi, en, sub_vi="", sub_en=""):
+        """Tạo khung trang gọn gàng có tiêu đề, mô tả ngắn (không eyebrow IN HOA kỹ thuật)."""
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
-        layout.addWidget(self.c.lab(eyebrow_vi, eyebrow_en, "eyebrow"))
-        layout.addWidget(self.c.lab(vi, en, "title"))
-        layout.addWidget(self.c.lab(sub_vi, sub_en, "subtitle"))
+        header = QVBoxLayout()
+        header.setSpacing(3)
+        header.addWidget(self.c.lab(vi, en, "title"))
+        if sub_vi or sub_en:
+            header.addWidget(self.c.lab(sub_vi, sub_en, "subtitle"))
+        layout.addLayout(header)
         self.pages.addWidget(panel)
         return layout
 
     def build_arena(self):
-        """Xây dựng tab Đấu trường: danh sách online, thách đấu 1–1, Custom FEN, ghép Elo và lời mời."""
+        """Xây dựng tab Sảnh đấu: bảng kỳ thủ trực tuyến, tạo thách đấu 1–1 và hàng đợi lời mời."""
         c = self.c
-        layout = self.page(
-            "TRỰC TUYẾN · TCP :5555", "ONLINE · TCP :5555",
-            "Sàn đấu", "Arena",
-            "Chọn đối thủ đang sẵn sàng, ghép trận theo Elo hoặc xử lý hàng đợi lời mời.",
-            "Pick an online player, queue rated matchmaking, or choose from incoming invites.",
-        )
-        columns = QHBoxLayout()
-        columns.setSpacing(20)
+        layout = self.page("Sảnh đấu", "Arena")
+        self.arena_cols = QHBoxLayout()
+        self.arena_cols.setSpacing(16)
 
-        # Bước 1: Cột trái hiển thị danh sách kỳ thủ online; nhấn chọn sẽ điền tên vào ô thách đấu.
-        left, ll = card(floating=False, padding=22, spacing=12)
-        ll.addWidget(c.lab("NGƯỜI CHƠI TRỰC TUYẾN", "ONLINE PLAYERS", "eyebrow"))
+        # Cột trái: Danh sách người chơi trực tuyến theo 4 cột rõ ràng.
+        left, ll = card(floating=False, padding=16, spacing=10)
+
+        pl_head = QHBoxLayout()
+        pl_head.setSpacing(8)
+        pl_head.addWidget(c.lab("Người chơi trực tuyến", "Online players", "section"))
+        self.online_count = c.lab("", "", "caption")
+        pl_head.addWidget(self.online_count)
+        pl_head.addStretch()
+        self.refresh_players_btn = c.btn("Làm mới", "Refresh", lambda: c.send("LIST"), role="ghost")
+        pl_head.addWidget(self.refresh_players_btn)
+        ll.addLayout(pl_head)
+
+        # Dòng tiêu đề cột khớp với PlayerRowDelegate.
+        col_head = QWidget()
+        ch = QHBoxLayout(col_head)
+        ch.setContentsMargins(14, 2, 18, 2)
+        ch.setSpacing(6)
+        ch.addWidget(c.lab("Người chơi", "Player", "tableHeader"), 1)
+        h_elo = c.lab("Elo", "Elo", "tableHeader")
+        h_elo.setFixedWidth(62)
+        h_elo.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        h_st = c.lab("Trạng thái", "Status", "tableHeader")
+        h_st.setFixedWidth(104)
+        h_st.setContentsMargins(8, 0, 0, 0)
+        h_ping = c.lab("Ping", "Ping", "tableHeader")
+        h_ping.setFixedWidth(58)
+        h_ping.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        ch.addWidget(h_elo)
+        ch.addWidget(h_st)
+        ch.addWidget(h_ping)
+        ll.addWidget(col_head)
+
         self.players = QListWidget()
-        self.players.itemClicked.connect(lambda item: self.target.setText(item.data(Qt.UserRole)))
+        self.players.setMouseTracking(True)
+        self.players.setItemDelegate(PlayerRowDelegate(c.settings, self.players))
+        self.players.itemClicked.connect(self._on_player_clicked)
+        self.players.itemDoubleClicked.connect(self._on_player_double_clicked)
         ll.addWidget(self.players, 1)
-        ll.addWidget(c.btn("Làm mới danh sách", "Refresh players", lambda: c.send("LIST")))
-        columns.addWidget(left, 6)
 
-        # Bước 2: Cột phải chứa biểu mẫu thách đấu 1–1, chọn thời gian và thế cờ mẫu/Custom FEN.
-        right, rr = card(floating=True, padding=22, spacing=10)
-        rr.addWidget(c.lab("THÁCH ĐẤU 1–1", "1V1 CHALLENGE", "eyebrow"))
-        rr.addWidget(c.lab("Tạo thách đấu", "Challenge a friend", "section"))
+        # Dải trạng thái nhẹ khi chưa có đối thủ nào khác sẵn sàng.
+        self.no_opponents_bar = QWidget()
+        nob = QHBoxLayout(self.no_opponents_bar)
+        nob.setContentsMargins(4, 2, 4, 0)
+        nob.setSpacing(8)
+        nob.addWidget(c.lab("Chưa có đối thủ sẵn sàng.", "No opponents available yet.", "caption"))
+        nob.addStretch()
+        nob.addWidget(c.btn("Đấu với máy", "Play AI", lambda: self.navigate(1), role="linkBtn"))
+        nob.addWidget(c.btn("Tìm trận", "Find match", self.join_matchmake, role="linkBtn"))
+        ll.addWidget(self.no_opponents_bar)
+
+        self.arena_cols.addWidget(left, 6)
+
+        # Cột phải: Tạo thách đấu + Hàng đợi lời mời tách làm hai panel gọn, tránh cảm giác trống.
+        right_col = QWidget()
+        right_col.setMinimumWidth(290)
+        right_col.setMaximumWidth(410)
+        rc = QVBoxLayout(right_col)
+        rc.setContentsMargins(0, 0, 0, 0)
+        rc.setSpacing(14)
+
+        # Panel 1: Tạo thách đấu 1–1 & Ghép trận theo Elo.
+        chal_card, rr = card(floating=False, padding=16, spacing=10)
+        rr.addWidget(c.lab("Tạo thách đấu", "Challenge", "section"))
+
         self.target = QLineEdit()
-        self.target.setPlaceholderText("Username")
         self.tc = self.time_control_combo()
         self.fen_preset = combo([(c.settings.tr(vi, en), fen) for vi, en, fen in FEN_PRESETS])
         self.fen = QLineEdit()
-        self.fen.setPlaceholderText("FEN (optional)")
-        # Khi đổi thế cờ mẫu, đồng bộ trực tiếp chuỗi FEN vào ô nhập để người dùng chỉnh thêm nếu cần.
-        self.fen_preset.currentIndexChanged.connect(lambda: self.fen.setText(self.fen_preset.currentData() or ""))
+        self.fen.hide()
+        self.fen_preset.currentIndexChanged.connect(self._on_fen_preset_changed)
 
+        rr.addWidget(c.lab("Đối thủ", "Opponent", "fieldLabel"))
         rr.addWidget(self.target)
-        rr.addWidget(c.lab("Thời gian mỗi bên", "Time per player"))
+        rr.addWidget(c.lab("Thời gian mỗi bên", "Time control", "fieldLabel"))
         rr.addWidget(self.tc)
-        rr.addWidget(c.lab("Thế cờ mẫu / Custom FEN", "FEN preset / Custom"))
+        rr.addWidget(c.lab("Thế cờ", "Position", "fieldLabel"))
         rr.addWidget(self.fen_preset)
         rr.addWidget(self.fen)
 
         self.challenge_button = c.btn("Thách đấu", "Challenge", self.challenge, primary=True)
+        self.challenge_button.setMinimumHeight(38)
         rr.addWidget(self.challenge_button)
 
-        # Bước 3: Hàng ghép trận tự động theo Elo (MATCHMAKE_JOIN / MATCHMAKE_CANCEL).
         mm_row = QHBoxLayout()
         mm_row.setSpacing(8)
-        mm_row.addWidget(c.btn("Tìm trận theo Elo", "Find rated match",
-                               lambda: c.send("MATCHMAKE_JOIN", time_control=self.tc.currentData()), role="tonal"), 1)
-        mm_row.addWidget(c.btn("Hủy tìm", "Cancel", lambda: c.send("MATCHMAKE_CANCEL")))
+        self.matchmake_btn = c.btn("Tìm trận theo Elo", "Find rated match", self.join_matchmake, role="tonal")
+        self.cancel_mm_btn = c.btn("Hủy tìm", "Cancel", self.cancel_matchmake)
+        self.cancel_mm_btn.setEnabled(False)
+        mm_row.addWidget(self.matchmake_btn, 1)
+        mm_row.addWidget(self.cancel_mm_btn)
         rr.addLayout(mm_row)
 
-        # Bước 4: Hàng đợi lời mời thách đấu đến từ người chơi khác.
-        rr.addSpacing(4)
-        rr.addWidget(c.lab("HÀNG ĐỢI LỜI MỜI", "INCOMING CHALLENGES", "eyebrow"))
+        self.mm_status = c.lab("", "", "statusInline")
+        self.mm_status.hide()
+        rr.addWidget(self.mm_status)
+        rc.addWidget(chal_card)
+
+        # Panel 2: Hàng đợi lời mời thách đấu (ưu tiên hiển thị rõ thứ tự khi bảo vệ).
+        inv_card, ir = card(floating=False, padding=16, spacing=10)
+        inv_head = QHBoxLayout()
+        inv_head.setSpacing(8)
+        inv_head.addWidget(c.lab("Hàng đợi lời mời", "Incoming challenges", "section"))
+        self.invite_count = c.lab("", "", "caption")
+        inv_head.addWidget(self.invite_count)
+        inv_head.addStretch()
+        ir.addLayout(inv_head)
+
+        self.invites_empty = c.lab("Chưa có lời mời thách đấu.", "No incoming challenges.", "caption")
+        self.invites_empty.setAlignment(Qt.AlignCenter)
+        self.invites_empty.setMinimumHeight(64)
+        ir.addWidget(self.invites_empty, 1)
+
         self.invites = QListWidget()
-        rr.addWidget(self.invites, 1)
+        self.invites.setMouseTracking(True)
+        self.invites.setMinimumHeight(96)
+        self.invites.setItemDelegate(InviteRowDelegate(c.settings, self.invites))
+        self.invites.itemSelectionChanged.connect(self.update_arena_empty_states)
+        ir.addWidget(self.invites, 1)
+
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        actions.addWidget(c.btn("Chấp nhận", "Accept", lambda: self.respond_invite("ACCEPT"), role="tonal"), 1)
-        actions.addWidget(c.btn("Từ chối", "Decline", lambda: self.respond_invite("DECLINE")), 1)
-        rr.addLayout(actions)
+        self.accept_invite_btn = c.btn("Chấp nhận", "Accept", lambda: self.respond_invite("ACCEPT"), role="tonal")
+        self.decline_invite_btn = c.btn("Từ chối", "Decline", lambda: self.respond_invite("DECLINE"))
+        actions.addWidget(self.accept_invite_btn, 1)
+        actions.addWidget(self.decline_invite_btn, 1)
+        ir.addLayout(actions)
+        rc.addWidget(inv_card, 1)
 
-        columns.addWidget(right, 5)
-        layout.addLayout(columns, 1)
+        self.arena_cols.addWidget(right_col, 5)
+        layout.addLayout(self.arena_cols, 1)
+        self.update_arena_empty_states()
+
+    def _on_fen_preset_changed(self):
+        val = self.fen_preset.currentData()
+        if val == "__custom__":
+            self.fen.show()
+            self.fen.setFocus()
+        elif val:
+            self.fen.setText(val)
+            self.fen.show()
+        else:
+            self.fen.clear()
+            self.fen.hide()
+
+    def _on_player_clicked(self, item):
+        meta = item.data(ITEM_META_ROLE)
+        if isinstance(meta, dict) and meta.get("is_self"):
+            return
+        self.target.setText(item.data(Qt.UserRole) or "")
+
+    def _on_player_double_clicked(self, item):
+        meta = item.data(ITEM_META_ROLE)
+        if isinstance(meta, dict) and meta.get("is_self"):
+            return
+        name = item.data(Qt.UserRole) or ""
+        if name:
+            self.target.setText(name)
+            self.target.setFocus()
+
+    def set_matchmaking(self, active):
+        """Cập nhật giao diện trạng thái đang tìm trận theo Elo và bộ đếm thời gian chờ."""
+        self._matching = bool(active)
+        self.cancel_mm_btn.setEnabled(self._matching)
+        if self._matching:
+            self._match_seconds = 0
+            self._update_mm_text()
+            self.mm_status.show()
+            self._match_timer.start(1000)
+        else:
+            self._match_timer.stop()
+            self.mm_status.hide()
+
+    def _tick_matchmake(self):
+        self._match_seconds += 1
+        self._update_mm_text()
+
+    def _update_mm_text(self):
+        m, s = divmod(self._match_seconds, 60)
+        self.mm_status.setText(self.c.settings.tr(
+            f"Đang tìm đối thủ theo Elo… {m:02}:{s:02}",
+            f"Searching for rated opponent… {m:02}:{s:02}",
+        ))
+
+    def join_matchmake(self):
+        self.c.send("MATCHMAKE_JOIN", time_control=self.tc.currentData())
+
+    def cancel_matchmake(self):
+        self.c.send("MATCHMAKE_CANCEL")
+        self.set_matchmaking(False)
+
+    def update_arena_empty_states(self):
+        """Đồng bộ trạng thái rỗng/đếm số lượng cho danh sách kỳ thủ và hàng đợi lời mời."""
+        total_players = self.players.count()
+        others = 0
+        for row in range(total_players):
+            meta = self.players.item(row).data(ITEM_META_ROLE)
+            if not (isinstance(meta, dict) and meta.get("is_self")):
+                others += 1
+        self.online_count.setText(self.c.settings.tr(f"({total_players})", f"({total_players})"))
+        self.no_opponents_bar.setVisible(others == 0)
+
+        inv_count = self.invites.count()
+        self.invite_count.setText(f"({inv_count})" if inv_count > 0 else "")
+        self.invites_empty.setVisible(inv_count == 0)
+        self.invites.setVisible(inv_count > 0)
+        has_inv = inv_count > 0
+        self.accept_invite_btn.setEnabled(has_inv)
+        self.decline_invite_btn.setEnabled(has_inv)
 
     def build_ai(self):
-        """Xây dựng tab Đấu AI & Custom FEN dùng chung ô `self.fen` từ tab Sàn đấu."""
+        """Xây dựng tab Đấu với máy gọn gàng, ngôn ngữ thống nhất."""
         c = self.c
         layout = self.page(
-            "LUỒNG NỀN PTHREAD · ALPHA-BETA", "PTHREAD WORKER · ALPHA-BETA",
-            "Luyện tập cùng AI", "Play the computer",
-            "AI tính toán trên luồng nền riêng nên không làm chậm các ván PvP khác.",
-            "AI searches on a background pthread worker without blocking active PvP matches.",
+            "Đấu với máy", "Play AI",
+            "Luyện tập theo độ khó và mức thời gian tùy chọn.",
+            "Practice against the engine with configurable difficulty and time control.",
         )
-        panel, form = card(floating=True, padding=26, spacing=12)
-        panel.setMaximumWidth(640)
-        self.difficulty = combo([("Easy · Depth 1", "easy"), ("Medium · Depth 2", "medium"), ("Hard · Depth 3", "hard")])
+        panel, form = card(floating=False, padding=22, spacing=12)
+        panel.setMaximumWidth(520)
+        self.difficulty = combo([
+            (c.settings.tr("Dễ · Độ sâu 1", "Easy · Depth 1"), "easy"),
+            (c.settings.tr("Trung bình · Độ sâu 2", "Medium · Depth 2"), "medium"),
+            (c.settings.tr("Khó · Độ sâu 3", "Hard · Depth 3"), "hard"),
+        ])
         self.difficulty.setCurrentIndex(1)
-        self.color = combo([("Trắng (White)", "white"), ("Đen (Black)", "black"), ("Ngẫu nhiên (Random)", "random")])
-        form.addWidget(c.lab("Độ khó", "Difficulty"))
+        self.color = combo([
+            (c.settings.tr("Trắng", "White"), "white"),
+            (c.settings.tr("Đen", "Black"), "black"),
+            (c.settings.tr("Ngẫu nhiên", "Random"), "random"),
+        ])
+        form.addWidget(c.lab("Độ khó", "Difficulty", "fieldLabel"))
         form.addWidget(self.difficulty)
-        form.addWidget(c.lab("Màu quân", "Your pieces"))
+        form.addWidget(c.lab("Màu quân", "Your pieces", "fieldLabel"))
         form.addWidget(self.color)
-        form.addWidget(c.lab("Thời gian mỗi bên", "Time per player"))
+        form.addWidget(c.lab("Thời gian mỗi bên", "Time control", "fieldLabel"))
         self.ai_tc = self.time_control_combo()
         form.addWidget(self.ai_tc)
-        form.addWidget(c.lab("Thế cờ FEN dùng lựa chọn tại Sàn đấu.", "The FEN position follows your Arena selection.", "subtitle"))
+        form.addWidget(c.lab(
+            "Nếu cần bắt đầu từ thế cờ riêng, chọn FEN tại Sảnh đấu.",
+            "Custom starting positions follow the FEN selected in Arena.",
+            "caption",
+        ))
         form.addSpacing(4)
-        self.ai_start_button = c.btn("Bắt đầu ván mới", "Start a game", self.start_ai, primary=True)
+        self.ai_start_button = c.btn("Bắt đầu ván mới", "Start game", self.start_ai, primary=True)
+        self.ai_start_button.setMinimumHeight(40)
         form.addWidget(self.ai_start_button)
         layout.addWidget(panel)
         layout.addStretch()
 
     def build_profile(self):
-        """Xây dựng tab Hồ sơ, biểu đồ Elo và Lịch sử ván đấu (nhấp đúp để Replay)."""
+        """Xây dựng tab Hồ sơ, biểu đồ Elo và Lịch sử ván đấu (nhấp đúp để xem lại)."""
         c = self.c
         layout = self.page(
-            "THỐNG KÊ ELO & PHÁT LẠI", "ELO STATS & REPLAY",
-            "Hồ sơ & Xem lại", "Profile & Replay",
-            "Theo dõi biến động Elo và nhấp đúp một ván để phát lại từng nước đi.",
-            "Track your Elo progression and double-click any match to replay move by move.",
+            "Hồ sơ & Lịch sử", "Profile & Replay",
+            "Theo dõi tiến trình Elo và nhấp đúp một ván đấu để xem lại.",
+            "Track your Elo progression and double-click any match to replay.",
         )
-        panel, box = card(floating=False, padding=22, spacing=12)
-        # Bước 1: Thanh tra cứu hồ sơ theo tên người dùng và lối tắt sang Bảng xếp hạng.
+        panel, box = card(floating=False, padding=18, spacing=12)
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(8)
         self.profile_name = QLineEdit()
-        self.profile_name.setPlaceholderText("Username")
         row.addWidget(self.profile_name, 1)
         row.addWidget(c.btn("Xem hồ sơ", "Load profile", self.load_profile, primary=True))
-        row.addWidget(c.btn("Bảng xếp hạng", "Leaderboard", lambda: self.navigate(4), role="tonal"))
+        row.addWidget(c.btn("Bảng xếp hạng", "Leaderboard", lambda: self.navigate(4)))
         box.addLayout(row)
 
-        # Bước 2: Thẻ tóm tắt, biểu đồ biến động Elo và danh sách lịch sử trận đấu.
         self.profile = c.lab("", "", "badge")
         box.addWidget(self.profile)
         self.elo_chart = EloChart(c.settings)
         box.addWidget(self.elo_chart)
-        self.elo_trail = c.lab("", "", "subtitle")
+        self.elo_trail = c.lab("", "", "caption")
         box.addWidget(self.elo_trail)
         self.history = QListWidget()
-        # Nhấp đúp một mục lịch sử gửi lệnh REPLAY kèm game_id lưu trong Qt.UserRole.
         self.history.itemDoubleClicked.connect(lambda item: c.send("REPLAY", game_id=item.data(Qt.UserRole)))
         box.addWidget(self.history, 1)
-        box.addWidget(c.lab("Nhấp đúp một ván để xem lại.", "Double-click a game to replay.", "subtitle"))
+        box.addWidget(c.lab("Nhấp đúp một ván để mở chế độ xem lại.", "Double-click a match to open replay.", "caption"))
         layout.addWidget(panel, 1)
 
     def build_live(self):
-        """Xây dựng tab Xem Live qua UDP (:5556) và quản lý Giải đấu Knockout."""
+        """Xây dựng tab Xem trực tiếp (UDP) và Giải đấu Knockout."""
         c = self.c
         layout = self.page(
-            "KÊNH UDP :5556 & GIẢI ĐẤU", "UDP :5556 & KNOCKOUT",
-            "Xem Live & Giải đấu", "Live & Tournaments",
-            "Nhấp đúp phòng đang đấu để theo dõi qua UDP (≤ 1400B, kiểm tra seq) hoặc tạo giải Knockout.",
-            "Double-click a live room to spectate over UDP (<=1400B, ordered seq) or run a Knockout cup.",
+            "Xem trực tiếp & Giải đấu", "Live & Tournaments",
+            "Nhấp đúp phòng đang đấu để xem trực tiếp hoặc tổ chức giải đấu loại trực tiếp.",
+            "Double-click an active match to spectate live or run a Knockout tournament.",
         )
         cols = QHBoxLayout()
-        cols.setSpacing(20)
+        cols.setSpacing(16)
 
-        # Bước 1: Cột trái liệt kê các phòng đang đấu; nhấp đúp gửi WATCH_JOIN để nhận luồng UDP.
-        left, ll = card(floating=False, padding=22, spacing=12)
-        ll.addWidget(c.lab("PHÒNG ĐANG ĐẤU (UDP LIVE)", "LIVE ROOMS (UDP)", "eyebrow"))
-        ll.addWidget(c.btn("Làm mới phòng", "Refresh rooms", lambda: c.send("LIST_ROOMS"), role="tonal"))
+        # Cột trái: Danh sách phòng đang đấu trực tiếp.
+        left, ll = card(floating=False, padding=16, spacing=10)
+        lh = QHBoxLayout()
+        lh.addWidget(c.lab("Phòng đang đấu", "Live matches", "section"))
+        lh.addStretch()
+        lh.addWidget(c.btn("Làm mới", "Refresh", lambda: c.send("LIST_ROOMS"), role="ghost"))
+        ll.addLayout(lh)
         self.rooms = QListWidget()
         self.rooms.itemDoubleClicked.connect(lambda item: c.send("WATCH_JOIN", room_id=item.data(Qt.UserRole)))
         ll.addWidget(self.rooms, 1)
+        ll.addWidget(c.lab("Nhấp đúp một phòng để vào xem trực tiếp.", "Double-click a room to spectate.", "caption"))
         cols.addWidget(left, 5)
 
-        # Bước 2: Cột phải quản lý giải đấu Knockout (danh sách, tham gia/rời/bắt đầu).
-        right, rr = card(floating=False, padding=22, spacing=10)
-        rr.addWidget(c.lab("GIẢI ĐẤU KNOCKOUT", "KNOCKOUT TOURNAMENTS", "eyebrow"))
-        rr.addWidget(c.btn("Danh sách giải đấu", "Refresh tournaments", lambda: c.send("TOURNAMENT_LIST")))
+        # Cột phải: Quản lý giải đấu Knockout (xếp 2 hàng gọn gàng để không bị cắt trên cửa sổ hẹp).
+        right, rr = card(floating=False, padding=16, spacing=10)
+        rh = QHBoxLayout()
+        rh.addWidget(c.lab("Giải đấu loại trực tiếp", "Knockout tournaments", "section"))
+        rh.addStretch()
+        rh.addWidget(c.btn("Làm mới", "Refresh", lambda: c.send("TOURNAMENT_LIST"), role="ghost"))
+        rr.addLayout(rh)
+
         self.tournaments = QListWidget()
         rr.addWidget(self.tournaments, 1)
+
         row = QHBoxLayout()
         row.setSpacing(8)
-        for vi, en, command in [("Tham gia", "Join", "TOURNAMENT_JOIN"),
-                                ("Rời giải", "Leave", "TOURNAMENT_LEAVE"),
-                                ("Bắt đầu giải", "Start", "TOURNAMENT_START")]:
-            row.addWidget(c.btn(vi, en, lambda checked=False, cmd=command: self.tournament_action(cmd)), 1)
+        for vi, en, command, role in [
+            ("Tham gia", "Join", "TOURNAMENT_JOIN", "tonal"),
+            ("Rời giải", "Leave", "TOURNAMENT_LEAVE", None),
+            ("Bắt đầu", "Start", "TOURNAMENT_START", "primary"),
+        ]:
+            row.addWidget(c.btn(vi, en, lambda checked=False, cmd=command: self.tournament_action(cmd), role=role), 1)
         rr.addLayout(row)
 
-        # Bước 3: Biểu mẫu tạo giải mới (hỗ trợ 4/8 người chơi và tùy chọn lấp chỗ trống bằng AI).
-        create_row = QHBoxLayout()
-        create_row.setSpacing(8)
-        self.t_name = QLineEdit("Friendly Cup")
-        self.t_size = combo([("4 players", 4), ("8 players", 8)])
+        rr.addWidget(divider())
+
+        create_r1 = QHBoxLayout()
+        create_r1.setSpacing(8)
+        self.t_name = QLineEdit("Kaio Cup")
+        self.t_size = combo([
+            (c.settings.tr("4 người chơi", "4 players"), 4),
+            (c.settings.tr("8 người chơi", "8 players"), 8),
+        ])
         self.t_tc = self.time_control_combo()
-        self.fill_ai = QCheckBox("Fill AI")
-        create_row.addWidget(self.t_name, 2)
-        create_row.addWidget(self.t_size, 1)
-        create_row.addWidget(self.t_tc, 1)
-        create_row.addWidget(self.fill_ai)
-        create_row.addWidget(c.btn(
-            "Tạo giải", "Create",
+        create_r1.addWidget(self.t_name, 2)
+        create_r1.addWidget(self.t_size, 1)
+        create_r1.addWidget(self.t_tc, 1)
+        rr.addLayout(create_r1)
+
+        create_r2 = QHBoxLayout()
+        create_r2.setSpacing(8)
+        self.fill_ai = QCheckBox(c.settings.tr("Tự động thêm AI", "Fill with AI"))
+        create_r2.addWidget(self.fill_ai)
+        create_r2.addStretch()
+        create_r2.addWidget(c.btn(
+            "Tạo giải mới", "Create cup",
             lambda: c.send("TOURNAMENT_CREATE", name=self.t_name.text(),
                            max_players=self.t_size.currentData(),
                            time_control=self.t_tc.currentData(),
                            fill_ai=self.fill_ai.isChecked()),
             primary=True,
         ))
-        rr.addLayout(create_row)
+        rr.addLayout(create_r2)
 
-        # Khung văn bản chỉ đọc hiển thị sơ đồ nhánh đấu (bracket) trả về từ server.
         self.bracket = QPlainTextEdit()
+        self.bracket.setObjectName("moveLog")
         self.bracket.setReadOnly(True)
-        self.bracket.setMaximumHeight(130)
+        self.bracket.setMaximumHeight(120)
         rr.addWidget(self.bracket)
         cols.addWidget(right, 6)
 
         layout.addLayout(cols, 1)
 
     def build_leaderboard(self):
-        """Xây dựng tab Bảng xếp hạng Elo với thao tác xem hồ sơ và thách đấu nhanh."""
+        """Xây dựng tab Bảng xếp hạng Elo rõ thứ hạng và thao tác nhanh."""
         c = self.c
         layout = self.page(
-            "XẾP HẠNG ELO · K-FACTOR ĐỘNG", "ELO RANKINGS · DYNAMIC K-FACTOR",
             "Bảng xếp hạng", "Leaderboard",
-            "Xếp hạng kỳ thủ theo Elo thực tế (K=32 <1600, K=24 <2000, K=16 ≥2000). Chọn một kỳ thủ để xem hồ sơ hoặc thách đấu.",
-            "Live player rankings by Elo rating. Select any player to inspect profile or send a quick challenge.",
+            "Xếp hạng kỳ thủ theo điểm Elo. Chọn một dòng để xem hồ sơ hoặc thách đấu.",
+            "Player rankings by Elo rating. Select a row to inspect profile or challenge.",
         )
-        panel, box = card(floating=True, padding=22, spacing=12)
+        panel, box = card(floating=False, padding=16, spacing=12)
         top_row = QHBoxLayout()
-        top_row.setSpacing(10)
-        top_row.addWidget(c.btn("Làm mới bảng xếp hạng", "Refresh rankings",
-                                lambda: c.send("LEADERBOARD", limit=50), primary=True))
-        top_row.addWidget(c.btn("Xem hồ sơ đã chọn", "Inspect profile", self.inspect_lb_player, role="tonal"))
-        top_row.addWidget(c.btn("Thách đấu ngay", "Quick challenge", self.challenge_lb_player))
+        top_row.setSpacing(8)
+        top_row.addWidget(c.btn("Làm mới", "Refresh", lambda: c.send("LEADERBOARD", limit=50), primary=True))
+        top_row.addWidget(c.btn("Xem hồ sơ", "Inspect profile", self.inspect_lb_player))
+        top_row.addWidget(c.btn("Thách đấu", "Challenge", self.challenge_lb_player, role="tonal"))
         top_row.addStretch()
         box.addLayout(top_row)
 
-        # Khóa chỉnh sửa trực tiếp và chọn nguyên dòng để thao tác xem hồ sơ/thách đấu ổn định.
         self.leaderboard_table = QTableWidget(0, 6)
         self.leaderboard_table.setAlternatingRowColors(True)
         self.leaderboard_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.leaderboard_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.leaderboard_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.leaderboard_table.verticalHeader().setVisible(False)
-        self.leaderboard_table.horizontalHeader().setStretchLastSection(True)
-        self.leaderboard_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr = self.leaderboard_table.horizontalHeader()
+        hdr.setStretchLastSection(False)
+        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Fixed)
+        hdr.setSectionResizeMode(3, QHeaderView.Fixed)
+        hdr.setSectionResizeMode(4, QHeaderView.Fixed)
+        hdr.setSectionResizeMode(5, QHeaderView.Fixed)
+        self.leaderboard_table.setColumnWidth(0, 68)
+        self.leaderboard_table.setColumnWidth(2, 132)
+        self.leaderboard_table.setColumnWidth(3, 84)
+        self.leaderboard_table.setColumnWidth(4, 146)
+        self.leaderboard_table.setColumnWidth(5, 102)
         self.leaderboard_table.setShowGrid(False)
         self.leaderboard_table.itemDoubleClicked.connect(lambda _: self.inspect_lb_player())
         box.addWidget(self.leaderboard_table, 1)
@@ -432,20 +820,14 @@ class LobbyView(AmbientBackdrop):
         c.settings.changed.connect(self.update_leaderboard_headers)
 
     def update_leaderboard_headers(self):
-        """Cập nhật tiêu đề 6 cột của bảng xếp hạng theo ngôn ngữ VI/EN hiện hành."""
         headers = (
-            ["Hạng", "Kỳ thủ", "Huy hiệu", "Elo", "Thắng / Thua / Hòa", "Tỷ lệ thắng"]
+            ["Hạng", "Kỳ thủ", "Bậc hạng", "Elo", "Thắng / Thua / Hòa", "Tỷ lệ thắng"]
             if self.c.settings.data["language"] == "vi"
-            else ["Rank", "Player", "Tier", "Elo", "W / L / D", "Win Rate"]
+            else ["Rank", "Player", "Tier", "Elo", "W / L / D", "Win rate"]
         )
         self.leaderboard_table.setHorizontalHeaderLabels(headers)
 
     def selected_lb_username(self):
-        """Lấy tên kỳ thủ tại dòng đang được chọn trên bảng xếp hạng.
-
-        Returns:
-            Tên đăng nhập đã cắt khoảng trắng, hoặc chuỗi rỗng nếu chưa chọn dòng.
-        """
         row = self.leaderboard_table.currentRow()
         if row < 0:
             return ""
@@ -453,29 +835,20 @@ class LobbyView(AmbientBackdrop):
         return item.text().strip() if item else ""
 
     def inspect_lb_player(self):
-        """Mở tab Hồ sơ và tự động tải dữ liệu cho kỳ thủ đang chọn trên bảng xếp hạng."""
         name = self.selected_lb_username()
         if name:
             self.profile_name.setText(name)
             self.navigate(2)
 
     def challenge_lb_player(self):
-        """Điền tên kỳ thủ đang chọn vào biểu mẫu thách đấu và chuyển về tab Sàn đấu."""
         name = self.selected_lb_username()
         if name:
             self.target.setText(name)
             self.navigate(0)
 
     def navigate(self, index):
-        """Chuyển sang tab chỉ định, cập nhật trạng thái rail và làm mới dữ liệu từ server.
-
-        Args:
-            index: Chỉ số trang trong `QStackedWidget` (0..4).
-        """
-        # Bước 1: Đổi trang hiển thị và cập nhật kiểu active trên thanh điều hướng.
         self.pages.setCurrentIndex(index)
         self._set_active_nav(index)
-        # Bước 2: Chủ động đồng bộ dữ liệu mạng khi mở các tab có trạng thái động.
         if index == 2:
             self.load_profile()
         if index == 3:
@@ -485,37 +858,32 @@ class LobbyView(AmbientBackdrop):
             self.c.send("LEADERBOARD", limit=50)
 
     def load_profile(self):
-        """Gửi cặp lệnh `PROFILE` và `HISTORY` cho tên nhập vào (mặc định là bản thân)."""
         name = self.profile_name.text().strip() or self.c.username
         self.c.send("PROFILE", username=name)
         self.c.send("HISTORY", username=name, page=1, limit=50)
 
     def challenge(self):
-        """Gửi bản tin `CHALLENGE` với đối thủ, mức thời gian và chuỗi FEN hiện tại."""
         self.c.send("CHALLENGE", target=self.target.text().strip(),
                     time_control=self.tc.currentData(), fen=self.fen.text().strip())
 
     def start_ai(self):
-        """Gửi bản tin `AI_START` kèm độ khó, màu quân, thời gian và FEN từ tab Sàn đấu."""
         self.c.send("AI_START", difficulty=self.difficulty.currentData(), color=self.color.currentData(),
                     time_control=self.ai_tc.currentData(), fen=self.fen.text().strip())
 
-    def respond_invite(self, kind):
-        """Phản hồi lời mời đang chọn trong hàng đợi (`ACCEPT` hoặc `DECLINE`).
-
-        Args:
-            kind: Tên lệnh giao thức cần gửi.
-        """
+    def respond_invite(self, command):
         item = self.invites.currentItem()
         if item:
-            self.c.send(kind, invite_id=item.data(Qt.UserRole))
+            self.c.send(command, invite_id=item.data(Qt.UserRole))
 
-    def tournament_action(self, kind):
-        """Gửi hành động giải đấu (`TOURNAMENT_JOIN`/`LEAVE`/`START`) cho giải đang chọn.
-
-        Args:
-            kind: Tên lệnh giao thức cần gửi.
-        """
+    def tournament_action(self, command):
         item = self.tournaments.currentItem()
         if item:
-            self.c.send(kind, tournament_id=item.data(Qt.UserRole))
+            self.c.send(command, tournament_id=item.data(Qt.UserRole))
+
+    def resizeEvent(self, event):
+        """Thu gọn nhẹ sidebar và lề nội dung trên cửa sổ nhỏ để mở song song nhiều client."""
+        super().resizeEvent(event)
+        w = self.width()
+        self.nav.setFixedWidth(216 if w >= 960 else 182)
+        pad = 22 if w >= 1000 else 14
+        self.main_layout.setContentsMargins(pad, 14, pad, 14)

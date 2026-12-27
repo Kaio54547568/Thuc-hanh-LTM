@@ -1,57 +1,52 @@
 """
-settings_dialog.py - Hộp thoại cài đặt giao diện, bàn cờ, ngôn ngữ và âm thanh.
+settings_dialog.py - Hộp thoại cài đặt giao diện, bàn cờ và âm thanh cho Kaio Chess.
 
-Mục đích: cho phép người dùng chỉnh trực tiếp chế độ sáng/tối, chủ đề bàn cờ, bộ quân SVG,
-ngôn ngữ song ngữ Việt/Anh, bật/tắt tọa độ, highlight, nhạc nền, SFX và mức âm lượng mà
-thay đổi được áp dụng và lưu ngay lập tức thông qua đối tượng `settings`.
-
-Luồng xử lý chính:
-  1. Dựng form gồm các combobox tùy chọn hiển thị (khóa tạm mục 3D chưa tích hợp).
-  2. Dựng các checkbox bật/tắt âm thanh, tọa độ và gợi ý nước đi hợp lệ.
-  3. Dựng hai thanh trượt âm lượng (0..100) và nối mọi thay đổi vào hàm `save()`.
-  4. Hiển thị thông báo lỗi nếu quá trình ghi cấu hình xuống đĩa thất bại.
+Mục đích: gom các thiết lập hiển thị, bàn cờ SVG và âm lượng nhạc nền/SFX theo nhóm rõ ràng,
+tự lưu tức thì qua `ThemeManager.set()` mà không ảnh hưởng tới kết nối mạng đang chạy.
 
 Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Widgets GUI PySide6).
 """
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QFormLayout, QCheckBox, QDialogButtonBox, QLabel, QSlider
-from .common import combo
+from PySide6.QtWidgets import (
+    QDialog, QFormLayout, QVBoxLayout, QHBoxLayout, QCheckBox, QLabel, QSlider,
+)
+from .common import combo, label, button, divider
 
 
 class SettingsDialog(QDialog):
-    """Hộp thoại QDialog chỉnh cấu hình hiển thị và âm thanh của ứng dụng desktop."""
+    """Hộp thoại cấu hình giao diện, bàn cờ, ngôn ngữ và âm lượng thời gian thực."""
 
     def __init__(self, settings, parent=None):
-        """Khởi tạo các điều khiển cài đặt đồng bộ với giá trị hiện tại trong `settings`.
-
-        Args:
-            settings: Đối tượng quản lý cấu hình hỗ trợ `data`, `set()`, `tr()` và `last_error`.
-            parent: Cửa sổ hoặc widget cha trong Qt (tùy chọn).
-        """
         super().__init__(parent)
-        self.setWindowTitle(settings.tr("Cài đặt giao diện & âm thanh", "Appearance & Audio"))
-        self.setMinimumWidth(470)
+        self.setWindowTitle(settings.tr("Cài đặt · Kaio Chess", "Settings · Kaio Chess"))
+        self.setMinimumWidth(440)
         self.settings = settings
-        form = QFormLayout(self)
-        form.setContentsMargins(24, 24, 24, 24)
-        form.setSpacing(15)
-        # Bước 1: Tạo các hộp chọn cho chế độ màu, theme bàn cờ, bộ quân, renderer và ngôn ngữ.
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
+
+        root.addWidget(label(settings.tr("Giao diện & Bàn cờ", "Appearance & Board"), "section"))
+        form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(10)
+
         for key, title, choices in [
             ("appearance", settings.tr("Chế độ màu", "Color mode"), [
-                (settings.tr("Sáng ấm · Kaio Light", "Warm Light · Kaio"), "light"),
-                (settings.tr("Tối ấm · Kaio Dark", "Warm Dark · Kaio"), "dark"),
+                (settings.tr("Tối (Dark)", "Dark"), "dark"),
+                (settings.tr("Sáng (Light)", "Light"), "light"),
             ]),
-            ("theme", settings.tr("Bàn cờ", "Board"), [
-                ("Green • Classic", "green"),
-                ("Wood • Atelier", "wood"),
-                ("Kaio • Warm Ivory", "kaio"),
-                ("Slate • Midnight", "slate"),
+            ("theme", settings.tr("Màu bàn cờ", "Board theme"), [
+                (settings.tr("Xanh cổ điển", "Classic Green"), "green"),
+                (settings.tr("Gỗ tự nhiên", "Warm Wood"), "wood"),
+                (settings.tr("Ngà trầm", "Muted Ivory"), "kaio"),
+                (settings.tr("Đá xám", "Slate"), "slate"),
             ]),
-            ("pieces", settings.tr("Bộ quân SVG", "SVG pieces"), [
-                ("Classic • Ivory", "classic"),
-                ("Neo • Arctic", "neo"),
+            ("pieces", settings.tr("Bộ quân SVG", "Piece set"), [
+                ("Classic", "classic"),
+                ("Neo", "neo"),
             ]),
-            ("renderer", settings.tr("Hiển thị", "Renderer"), [
+            ("renderer", settings.tr("Bộ vẽ", "Renderer"), [
                 ("2D SVG", "2d"),
                 (settings.tr("3D — chưa tích hợp", "3D — not installed"), "3d"),
             ]),
@@ -62,50 +57,72 @@ class SettingsDialog(QDialog):
         ]:
             w = combo(choices)
             w.setCurrentIndex(max(0, w.findData(settings.data[key])))
-            # Khóa mục 3D ở chỉ số 1 vì backend 3D cục bộ mới chỉ là lớp giữ chỗ.
             if key == "renderer":
                 w.model().item(1).setEnabled(False)
-            # Dùng tham số mặc định `k=key, box=w` để tránh lỗi closure giữ giá trị vòng lặp cuối.
             w.currentIndexChanged.connect(lambda _, k=key, box=w: self.save(**{k: box.currentData()}))
-            form.addRow(title, w)
+            form.addRow(label(title, "fieldLabel"), w)
 
-        # Bước 2: Tạo các ô đánh dấu bật/tắt âm thanh và lớp trợ giúp trực quan trên bàn cờ.
         for key, vi, en in [
-            ("music", "Nhạc nền (Kaio Chess Theme)", "Background music (Kaio Theme)"),
-            ("sound", "Hiệu ứng âm thanh cờ vua (SFX)", "Chess sound effects (SFX)"),
-            ("coordinates", "Tọa độ bàn cờ", "Coordinates"),
-            ("highlights", "Highlight & gợi ý hợp lệ", "Highlights & legal targets"),
+            ("coordinates", "Hiển thị tọa độ bàn cờ", "Show board coordinates"),
+            ("highlights", "Đánh dấu nước đi && ô hợp lệ", "Show move highlights && targets"),
         ]:
             w = QCheckBox(settings.tr(vi, en))
             w.setChecked(settings.data[key])
             w.toggled.connect(lambda value, k=key: self.save(**{k: value}))
-            form.addRow(w)
+            form.addRow("", w)
 
-        # Bước 3: Tạo thanh trượt điều chỉnh âm lượng nhạc nền và hiệu ứng (0..100%).
+        root.addLayout(form)
+        root.addWidget(divider())
+
+        root.addWidget(label(settings.tr("Âm thanh", "Audio"), "section"))
+        audio_form = QFormLayout()
+        audio_form.setHorizontalSpacing(16)
+        audio_form.setVerticalSpacing(10)
+
+        for key, vi, en in [
+            ("music", "Nhạc nền", "Background music"),
+            ("sound", "Hiệu ứng âm thanh cờ vua (SFX)", "Chess sound effects (SFX)"),
+        ]:
+            w = QCheckBox(settings.tr(vi, en))
+            w.setChecked(settings.data[key])
+            w.toggled.connect(lambda value, k=key: self.save(**{k: value}))
+            audio_form.addRow("", w)
+
         for key, vi, en in [
             ("music_volume", "Âm lượng nhạc nền", "Music volume"),
             ("sfx_volume", "Âm lượng hiệu ứng", "SFX volume"),
         ]:
+            row_w = QHBoxLayout()
+            row_w.setSpacing(10)
             sl = QSlider(Qt.Horizontal)
             sl.setRange(0, 100)
-            sl.setValue(int(settings.data.get(key, 50)))
-            sl.valueChanged.connect(lambda value, k=key: self.save(**{k: int(value)}))
-            form.addRow(settings.tr(vi, en), sl)
+            val = int(settings.data.get(key, 50))
+            sl.setValue(val)
+            pct = QLabel(f"{val}%")
+            pct.setObjectName("caption")
+            pct.setFixedWidth(36)
+            pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            sl.valueChanged.connect(lambda v, k=key, p=pct: (p.setText(f"{int(v)}%"), self.save(**{k: int(v)})))
+            row_w.addWidget(sl, 1)
+            row_w.addWidget(pct)
+            audio_form.addRow(label(settings.tr(vi, en), "fieldLabel"), row_w)
 
-        # Bước 4: Thêm nhãn báo lỗi lưu cấu hình và nút đóng hộp thoại.
+        root.addLayout(audio_form)
+
         self.error = QLabel()
         self.error.setObjectName("errorText")
         self.error.setWordWrap(True)
-        form.addRow(self.error)
-        close = QDialogButtonBox(QDialogButtonBox.Close)
-        close.rejected.connect(self.accept)
-        form.addRow(close)
+        self.error.hide()
+        root.addWidget(self.error)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(button(settings.tr("Đóng", "Close"), self.accept, primary=True))
+        root.addLayout(btn_row)
 
     def save(self, **kwargs):
-        """Lưu các khóa cấu hình thay đổi qua `self.settings` và báo lỗi nếu ghi thất bại.
-
-        Args:
-            **kwargs: Các cặp `tên_khóa=giá_trị_mới` cần cập nhật.
-        """
         if not self.settings.set(**kwargs):
             self.error.setText(self.settings.last_error)
+            self.error.show()
+        else:
+            self.error.hide()
