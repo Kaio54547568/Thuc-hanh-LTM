@@ -145,6 +145,7 @@ class ChessWindow(QMainWindow):
             widget.setText(self.settings.tr(vi, en))
         self.update_music_labels()
         self.update_identity()
+        self.match.update_controls()
         if self.state:
             self.match.update_names()
 
@@ -314,7 +315,7 @@ class ChessWindow(QMainWindow):
         elif kind == "HINT_RESULT":
             self.match.board.hint = event.get("best_uci", "")
             self.match.board.update()
-            self.notice("Hint: " + event.get("best_uci", ""))
+            self.notice(self.settings.tr("Gợi ý: ", "Hint: ") + event.get("best_uci", ""))
         elif kind == "GAME_OVER":
             if event.get("room_id") != self.room:
                 return
@@ -323,8 +324,7 @@ class ChessWindow(QMainWindow):
             self.match.board.selected = -1
             self.match.board.legal = []
             self.match.board.update()
-            self.match.resign.setEnabled(False)
-            self.match.draw.setEnabled(False)
+            self.match.update_controls()
             side = "white" if self.state.get("white") == self.username else "black"
             before = event.get(side + "_elo_before", self.elo)
             after = event.get(side + "_elo_after", self.elo)
