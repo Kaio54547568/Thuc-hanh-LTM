@@ -62,14 +62,28 @@ $psiWs.Arguments = "-k -i - -Y `"$displayFilter`""
 $psiWs.UseShellExecute = $false
 $psiWs.RedirectStandardInput = $true
 
-$pTcp = [System.Diagnostics.Process]::Start($psiTcpdump)
-$pWs  = [System.Diagnostics.Process]::Start($psiWs)
+# Quan trong: PowerShell 5.1 + Windows Terminal (UTF-8) se ghi kem UTF-8 BOM (EF BB BF)
+# khi khoi tao Process.StandardInput, lam hong 4 byte magic pcap (D4 C3 B2 A1).
+# Dat InputEncoding thanh UTF8 khong BOM truoc khi mo StandardInput de pipe binary sach 100%.
+$origInputEnc = [Console]::InputEncoding
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 
+$pTcp = $null
+$pWs  = $null
 try {
-    $pTcp.StandardOutput.BaseStream.CopyTo($pWs.StandardInput.BaseStream)
+    $pTcp = [System.Diagnostics.Process]::Start($psiTcpdump)
+    $pWs  = [System.Diagnostics.Process]::Start($psiWs)
+    $src  = $pTcp.StandardOutput.BaseStream
+    $dst  = $pWs.StandardInput.BaseStream
+    $buf  = New-Object byte[] 4096
+    while (($read = $src.Read($buf, 0, $buf.Length)) -gt 0) {
+        $dst.Write($buf, 0, $read)
+        $dst.Flush()
+    }
 } catch {
     # Wireshark dong truoc -> ket thuc sach.
 } finally {
-    try { if (-not $pTcp.HasExited) { $pTcp.Kill() } } catch {}
-    try { $pWs.StandardInput.Close() } catch {}
+    [Console]::InputEncoding = $origInputEnc
+    try { if ($pTcp -and -not $pTcp.HasExited) { $pTcp.Kill() } } catch {}
+    try { if ($pWs) { $pWs.StandardInput.Close() } } catch {}
 }
