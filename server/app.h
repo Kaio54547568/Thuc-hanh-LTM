@@ -175,6 +175,12 @@ void match_bind_ai(int r, int ai_difficulty, int ai_side);
 void state(int r, const char *last, const char *request_id);
 
 /**
+ * @brief Chốt kết quả + Elo nguyên tử trong 1 giao dịch SQLite rồi đóng phòng đấu r.
+ * @return 1 nếu commit và đóng phòng thành công, 0 nếu lỗi DB (phòng vẫn giữ nguyên).
+ */
+int match_settle_and_end_room(int r, const char *result, const char *reason);
+
+/**
  * @brief Đóng phòng đấu r, gửi GAME_OVER cho hai bên và cập nhật lại danh sách LOBBY.
  *
  * Lưu ý: kết quả phải được ghi xuống CSDL thành công trước khi gọi hàm này.

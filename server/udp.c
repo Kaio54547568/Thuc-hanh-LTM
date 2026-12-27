@@ -86,6 +86,8 @@ static cJSON *build_room_snapshot(int r, const char *type, int include_udp_meta,
     cJSON_AddStringToObject(j, "last_move", last_move ? last_move : "");
     cJSON_AddNumberToObject(j, "white_time_ms", (double)w_ms);
     cJSON_AddNumberToObject(j, "black_time_ms", (double)b_ms);
+    cJSON_AddBoolToObject(j, "paused", room->paused != 0);
+    cJSON_AddBoolToObject(j, "terminal", (result && *result) ? 1 : 0);
     cJSON_AddNumberToObject(j, "spectators_count", udp_hub_count_room(&udp_hub, room->game));
     cJSON_AddNumberToObject(j, "eval_cp", room->last_eval_cp);
     if (include_udp_meta) {
@@ -227,9 +229,18 @@ void udp_hub_prune_stale(UdpHub *hub, time_t now) {
         if (hub->spectators[i].active &&
             now - hub->spectators[i].last_seen >= UDP_KEEPALIVE_SEC) {
             int cslot = hub->spectators[i].client_slot;
+            int expired_room = hub->spectators[i].room_id;
             if (cslot >= 0 && cslot < MAX_CLIENTS &&
-                clients[cslot].watching_room == hub->spectators[i].room_id) {
+                clients[cslot].watching_room == expired_room) {
                 clients[cslot].watching_room = 0;
+                /* Bao qua TCP de client con online co the tu dang ky lai UDP neu van muon xem. */
+                if (clients[cslot].fd != NET_INVALID && !clients[cslot].closing &&
+                    find_room_by_game_id(expired_room) >= 0) {
+                    cJSON *ev = message("UDP_EXPIRED");
+                    cJSON_AddNumberToObject(ev, "room_id", expired_room);
+                    emit(cslot, ev);
+                    cJSON_Delete(ev);
+                }
             }
             memset(&hub->spectators[i], 0, sizeof(hub->spectators[i]));
             hub->spectators[i].client_slot = -1;
@@ -387,6 +398,10 @@ void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
     /* Bước 1 (WATCH_JOIN): Chặn người đang thi đấu và kiểm tra mã phòng hợp lệ. */
     if (clients[i].room >= 0) {
         error(i, "BUSY", req);
+        return;
+    }
+    if (!hub || hub->fd == NET_INVALID) {
+        error(i, "UDP_UNAVAILABLE", req);
         return;
     }
     const cJSON *rid = cJSON_GetObjectItemCaseSensitive(req, "room_id");

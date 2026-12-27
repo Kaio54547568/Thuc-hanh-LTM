@@ -1,3 +1,21 @@
+<!--
+  index.html - Giao diện Web demo công khai cho Chess Network Lab
+
+  Mục đích:
+  - Cung cấp trình khách cờ vua chạy trực tiếp trên trình duyệt cho phép đăng nhập,
+    thách đấu 1–1, đấu AI, xem trực tiếp (UDP Spectator), giải đấu Knockout, xem
+    bảng xếp hạng/biểu đồ Elo và phát lại (replay) từng nước đi.
+
+  Luồng xử lý chính:
+  - Mở 1 kết nối WebSocket tới endpoint `/ws` của `web_gateway/server.py`.
+  - Gateway chuyển tiếp bản tin sang `chess-server` C qua raw TCP 4-byte framing
+    (:5555) và tự mở kênh raw UDP Spectator (:5556) khi người dùng xem trận live.
+  - Phía client chỉ gửi yêu cầu và hiển thị trạng thái; toàn bộ luật cờ và tính
+    hợp lệ nước đi do server C quyết định.
+
+  Người phụ trách: Đinh Ngọc Khánh (STT 17f Web Gateway `aiohttp` chuyển tiếp
+  WebSocket ↔ TCP/UDP framing & giao diện Web demo công khai).
+-->
 <!doctype html>
 <html lang="vi" data-theme="light">
 <head>
@@ -5,6 +23,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Cờ Vua Mạng · Chess Network Lab</title>
   <style>
+    /* Nạp phông chữ cục bộ do Web Gateway phục vụ tại /fonts */
     @font-face { font-family: 'Bricolage Grotesque'; src: url('/fonts/BricolageGrotesque-700.ttf') format('truetype'); font-weight: 700; font-display: swap; }
     @font-face { font-family: 'Bricolage Grotesque'; src: url('/fonts/BricolageGrotesque-800.ttf') format('truetype'); font-weight: 800; font-display: swap; }
     @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-Regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }
@@ -12,6 +31,7 @@
     @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-SemiBold.ttf') format('truetype'); font-weight: 600; font-display: swap; }
     @font-face { font-family: 'Be Vietnam Pro'; src: url('/fonts/BeVietnamPro-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
 
+    /* Bảng biến màu thiết kế cho chủ đề sáng mặc định */
     :root {
       --bg: #fff8f1;
       --surface-lowest: #ffffff;
@@ -37,6 +57,7 @@
       --shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
       --sq-light: #EEEED2; --sq-dark: #769656;
     }
+    /* Ghi đè bảng biến màu khi bật chế độ tối */
     [data-theme="dark"] {
       --bg: #16130b;
       --surface-lowest: #110e07;
@@ -63,6 +84,7 @@
       --sq-light: #FBF1E3; --sq-dark: #B5835A;
     }
 
+    /* Thiết lập nền trang, chữ cơ bản và thanh tiêu đề trên cùng */
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -93,6 +115,7 @@
     h2 { font-size: 21px; font-weight: 700; }
     .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    /* Thẻ nổi và huy hiệu trạng thái (Elo, RTT, UDP) */
     .card {
       background: var(--surface-low); border: 1px solid var(--outline);
       border-radius: 20px; padding: 20px;
@@ -112,6 +135,7 @@
     .pill.bad { background: var(--bad-bg); color: var(--bad-fg); border-color: var(--bad-bd); }
     .pill.udp { background: var(--secondary-container); color: var(--on-secondary-container); border-color: var(--secondary); font-weight: 700; }
 
+    /* Định dạng nút bấm và ô nhập liệu dùng chung */
     button, input, select {
       font: inherit; color: var(--on-surface);
     }
@@ -136,6 +160,7 @@
     input:focus, select:focus { border-color: var(--secondary); }
     label.fld { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
 
+    /* Lưới bố cục màn hình xác thực, sảnh chờ, ván đấu và responsive */
     .hidden { display: none !important; }
     .auth-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 28px; align-items: center; }
     .lobby-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
@@ -144,6 +169,7 @@
       .auth-grid, .lobby-grid, .match-grid { grid-template-columns: 1fr; }
     }
 
+    /* Danh sách người chơi, lời mời, phòng live và lịch sử */
     .list {
       display: flex; flex-direction: column; gap: 6px;
       max-height: 310px; overflow-y: auto; padding-right: 2px;
@@ -156,6 +182,7 @@
     .list-item:hover { border-color: var(--secondary); }
     .list-item.selected { background: var(--secondary-container); color: var(--on-secondary-container); border-color: var(--secondary); font-weight: 600; }
 
+    /* Bàn cờ vua 8×8, thanh đánh giá thế trận và đánh dấu nước đi */
     .board-stage { display: flex; gap: 10px; align-items: stretch; }
     .eval-bar {
       width: 24px; border-radius: 10px; overflow: hidden; background: #2e2a21;
@@ -201,6 +228,7 @@
     .coord.rank { top: 2px; left: 4px; }
     .coord.file { bottom: 2px; right: 4px; }
 
+    /* Thanh thông tin hai kỳ thủ, ảnh đại diện và đồng hồ thi đấu */
     .strip {
       display: flex; align-items: center; justify-content: space-between;
       gap: 10px; margin: 8px 0;
@@ -217,6 +245,7 @@
     }
     .clock.active { background: var(--primary); color: #fff; border-color: var(--primary); }
 
+    /* Hộp nhật ký biên bản/chat, thông báo toast và hộp thoại modal */
     .log-box {
       background: var(--surface-lowest); border: 1px solid var(--outline); border-radius: 14px;
       padding: 10px; height: 135px; overflow-y: auto; font-size: 13px; white-space: pre-wrap;
@@ -235,6 +264,7 @@
       background: var(--surface-lowest); border: 1px solid var(--outline);
       border-radius: 24px; padding: 22px; max-width: 440px; width: 100%; box-shadow: var(--shadow);
     }
+    /* Bảng xếp hạng Elo và khung vẽ biểu đồ biến động SVG */
     .lb-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
     .lb-table th, .lb-table td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--outline); }
     .lb-table th { font-size: 12px; color: var(--ink); font-weight: 700; background: var(--surface-container); }
@@ -255,14 +285,15 @@
       <div class="row">
         <span id="topIdentity" class="pill elo hidden"></span>
         <span id="topRtt" class="pill good">Offline</span>
-        <button id="btnMusic" type="button">Nhạc: Tắt</button>
+        <button id="btnMusic" type="button" title="Bật / tắt nhạc nền">Nhạc nền: Tắt</button>
+        <button id="btnSound" type="button" title="Bật / tắt hiệu ứng âm thanh">Tiếng: Bật</button>
         <button id="btnTheme" type="button">Sáng / Tối</button>
         <button id="btnStats" type="button" class="hidden">Thống kê server</button>
         <button id="btnSignOut" type="button" class="danger hidden">Ngắt kết nối</button>
       </div>
     </div>
 
-    <!-- AUTH VIEW -->
+    <!-- Màn hình đăng nhập, đăng ký, vào khách và khôi phục phiên -->
     <section id="viewAuth" class="auth-grid">
       <div class="card">
         <span class="eyebrow">KẾT NỐI TRỰC TIẾP SERVER C</span>
@@ -296,7 +327,7 @@
       </div>
     </section>
 
-    <!-- LOBBY VIEW -->
+    <!-- Màn hình sảnh chờ gồm 4 tab: Sàn đấu, Đấu AI, Xem Live/Giải đấu, Hồ sơ/BXH -->
     <section id="viewLobby" class="hidden">
       <div class="row" style="margin-bottom:14px;">
         <button class="tab-active" data-tab="arena">Sàn đấu</button>
@@ -432,7 +463,7 @@
       </div>
     </section>
 
-    <!-- MATCH / SPECTATE / REPLAY VIEW -->
+    <!-- Màn hình thi đấu, xem trực tiếp qua UDP và phát lại từng nước (Replay) -->
     <section id="viewMatch" class="hidden">
       <div class="row" style="justify-content:space-between;margin-bottom:10px;">
         <h2 id="matchTitle">Trận đấu</h2>
@@ -461,8 +492,13 @@
         <div class="float-card" style="display:flex;flex-direction:column;gap:12px;">
           <div id="matchResult" class="pill elo hidden" style="justify-content:center;font-size:14px;"></div>
           <div id="replayWrap" class="hidden">
-            <span class="eyebrow">PHÁT LẠI TỪNG NƯỚC (REPLAY)</span>
-            <input id="replaySlider" type="range" min="0" max="0" value="0" style="padding:0;border:0;" />
+            <label for="replaySlider" class="eyebrow">PHÁT LẠI TỪNG NƯỚC (REPLAY)</label>
+            <input id="replaySlider" type="range" min="0" max="0" value="0" aria-label="Thanh trượt phát lại nước đi" style="width:100%;padding:0;border:0;margin-top:6px;accent-color:var(--secondary);cursor:pointer;" />
+            <div class="row" style="margin-top:8px;flex-wrap:nowrap;">
+              <button id="btnReplayPrev" class="tonal" type="button" style="flex:1;padding:8px 12px;" title="Nước trước (Phím ←)" aria-label="Nước trước">←</button>
+              <span id="replayStepLabel" class="sub" style="min-width:56px;text-align:center;font-weight:600;margin:0;" aria-live="polite">0 / 0</span>
+              <button id="btnReplayNext" class="tonal" type="button" style="flex:1;padding:8px 12px;" title="Nước sau (Phím →)" aria-label="Nước sau">→</button>
+            </div>
           </div>
           <div>
             <span class="eyebrow">BIÊN BẢN NƯỚC ĐI</span>
@@ -526,6 +562,12 @@
       K: '<path d="M45 15 H55 V23 H63 V31 H55 V39 H45 V31 H37 V23 H45 Z"/><path d="M50 42 Q28 27 28 47 Q29 58 38 66 H62 Q71 58 72 47 Q72 27 50 42 Z"/><path d="M50 42 V60 M35 59 H65" fill="none"/>'
     };
     const svgCache = {};
+    /**
+     * Sinh và lưu đệm chuỗi SVG biểu diễn một quân cờ theo ký hiệu FEN.
+     *
+     * @param {string} ch Ký tự quân cờ (`P,N,B,R,Q,K` cho Trắng; chữ thường cho Đen).
+     * @returns {string} Mã SVG nội tuyến hoàn chỉnh của quân cờ.
+     */
     function pieceSvg(ch) {
       if (!svgCache[ch]) {
         const w = ch === ch.toUpperCase();
@@ -537,9 +579,16 @@
       return svgCache[ch];
     }
 
+    // Các hàm tiện ích truy xuất phần tử DOM và chuyển đổi chỉ số ô 0..63 ↔ ký hiệu cờ.
     const $ = id => document.getElementById(id);
     const sqName = idx => "abcdefgh"[idx % 8] + (8 - Math.floor(idx / 8));
     const sqIndex = s => (8 - Number(s[1])) * 8 + (s.charCodeAt(0) - 97);
+    /**
+     * Chuyển phần bố trí quân trong chuỗi FEN thành chuỗi bàn cờ phẳng 64 ký tự.
+     *
+     * @param {string} fen Chuỗi FEN cần giải mã.
+     * @returns {string} Chuỗi 64 ký tự (`.` là ô trống); rơi về thế chuẩn nếu FEN không hợp lệ.
+     */
     function fenToBoard(fen) {
       let out = "";
       for (const ch of (fen || "").split(" ")[0]) {
@@ -555,12 +604,15 @@
       rtt: 0, pingSent: 0, room: -1, state: null, playing: false, watching: false, replaying: false,
       flipped: false, selected: -1, legal: [], hint: "", udpSeq: 0, udpViewers: 0,
       invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null,
-      musicOn: false
+      pendingExitRoom: -1, pendingExitSide: "", pendingSyncMovesRoom: -1, lastLegalReqId: "",
+      musicOn: false,
+      soundOn: localStorage.getItem("chess_sfx") !== "off"
     };
 
     const bgmAudio = new Audio("/audio/bgm_kaio_chess.mp3");
     bgmAudio.loop = true;
     bgmAudio.volume = 0.28;
+    const activeSfx = new Set();
     const sfxMap = {
       move: "/audio/sfx_move.mp3",
       capture: "/audio/sfx_capture.mp3",
@@ -568,15 +620,47 @@
       gameover: "/audio/sfx_gameover.mp3",
       invite: "/audio/sfx_invite.mp3",
     };
+    /**
+     * Phát hiệu ứng âm thanh ngắn tương ứng với sự kiện trong ván đấu.
+     *
+     * @param {string} name Khóa âm thanh trong `sfxMap` (`move`, `capture`, `check`, `gameover`, `invite`).
+     */
     function playSfx(name) {
+      if (!S.soundOn) return;
       const src = sfxMap[name];
       if (!src) return;
       try {
         const a = new Audio(src);
         a.volume = 0.78;
-        a.play().catch(() => {});
+        activeSfx.add(a);
+        const cleanup = () => activeSfx.delete(a);
+        a.onended = cleanup;
+        a.onerror = cleanup;
+        a.play().catch(cleanup);
       } catch {}
     }
+    /**
+     * Dừng ngay toàn bộ hiệu ứng âm thanh (SFX) đang phát và dọn tập theo dõi.
+     */
+    function stopAllSfx() {
+      for (const a of activeSfx) {
+        try { a.pause(); a.currentTime = 0; } catch {}
+      }
+      activeSfx.clear();
+    }
+    /**
+     * Đồng bộ nhãn 2 nút Nhạc nền và Tiếng (SFX) trên thanh đầu trang theo trạng thái hiện tại.
+     */
+    function syncAudioButtons() {
+      $("btnMusic").textContent = S.musicOn ? "Nhạc nền: Bật" : "Nhạc nền: Tắt";
+      $("btnSound").textContent = S.soundOn ? "Tiếng: Bật" : "Tiếng: Tắt";
+    }
+    /**
+     * Ánh xạ điểm Elo sang danh hiệu bậc xếp hạng tiếng Việt.
+     *
+     * @param {number} elo Điểm Elo hiện tại của kỳ thủ.
+     * @returns {string} Tên bậc xếp hạng tương ứng.
+     */
     function tierLabel(elo) {
       if (elo >= 1700) return "Đại Kiện Tướng";
       if (elo >= 1500) return "Bạch Kim";
@@ -584,6 +668,12 @@
       if (elo >= 1100) return "Bạc";
       return "Đồng";
     }
+    /**
+     * Vẽ biểu đồ đường SVG thể hiện biến động điểm Elo tối đa 14 ván gần nhất.
+     *
+     * @param {number} elo Điểm Elo hiện tại làm giá trị dự phòng khi chưa có lịch sử.
+     * @param {Array<Object>} hist Danh sách bản ghi lịch sử Elo trả về từ server.
+     */
     function renderEloChart(elo, hist) {
       const pts = hist && hist.length
         ? [{ l: "Start", v: Number(hist[0].old_elo || elo) }, ...hist.slice(-14).map(h => ({ l: "#" + h.game_id, v: Number(h.new_elo || elo) }))]
@@ -619,18 +709,36 @@
     }
 
     let toastTimer = null;
+    /**
+     * Hiển thị thông báo nhanh (toast) ở cuối màn hình trong 3,2 giây.
+     *
+     * @param {string} msg Nội dung thông báo cần hiển thị.
+     */
     function toast(msg) {
       $("toast").textContent = msg;
       $("toast").classList.remove("hidden");
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => $("toast").classList.add("hidden"), 3200);
     }
+    /**
+     * Mở hộp thoại modal hiển thị thông tin dạng văn bản thuần (ví dụ thống kê server).
+     *
+     * @param {string} title Tiêu đề hộp thoại.
+     * @param {string} body Nội dung chi tiết cần trình bày.
+     */
     function showInfo(title, body) {
       $("infoTitle").textContent = title;
       $("infoBody").textContent = body;
       $("infoModal").classList.remove("hidden");
     }
 
+    /**
+     * Đóng gói và gửi bản tin JSON kèm `request_id` tăng dần qua kết nối WebSocket.
+     *
+     * @param {string} type Tên loại bản tin theo hợp đồng giao thức.
+     * @param {Object} [fields={}] Các trường dữ liệu bổ sung đi kèm bản tin.
+     * @returns {string} Mã `request_id` đã sinh; chuỗi rỗng nếu WebSocket chưa mở.
+     */
     function send(type, fields = {}) {
       if (!S.ws || S.ws.readyState !== 1) return "";
       S.reqSeq += 1;
@@ -639,12 +747,20 @@
       return reqId;
     }
 
+    /**
+     * Phân loại mức độ trễ RTT thành tên class màu hiển thị (`good`, `mid`, `bad`).
+     *
+     * @returns {string} Tên class CSS tương ứng với tình trạng mạng hiện tại.
+     */
     function rttClass() {
       if (!S.connected) return "bad";
       if (S.rtt <= 60) return "good";
       if (S.rtt <= 180) return "mid";
       return "bad";
     }
+    /**
+     * Đồng bộ thanh tiêu đề trên cùng (định danh, Elo, RTT) và huy hiệu phòng đấu/UDP.
+     */
     function updateHeader() {
       const rttEl = $("topRtt");
       rttEl.className = "pill " + rttClass();
@@ -663,12 +779,22 @@
       }
     }
 
+    /**
+     * Chuyển đổi giữa 3 màn hình chính: xác thực (`auth`), sảnh chờ (`lobby`) và bàn cờ (`match`).
+     *
+     * @param {string} name Tên màn hình cần hiển thị.
+     */
     function showSection(name) {
       $("viewAuth").classList.toggle("hidden", name !== "auth");
       $("viewLobby").classList.toggle("hidden", name !== "lobby");
       $("viewMatch").classList.toggle("hidden", name !== "match");
     }
 
+    /**
+     * Mở kết nối WebSocket tới Web Gateway và gửi ngay lệnh xác thực theo chế độ chọn.
+     *
+     * @param {string} mode Một trong các chế độ `HELLO`, `LOGIN`, `REGISTER` hoặc `RESUME`.
+     */
     function connectAndAuth(mode) {
       const name = $("authName").value.trim();
       const pass = $("authPass").value;
@@ -682,9 +808,11 @@
       }
       $("authErr").textContent = "Đang kết nối tới chess-server...";
       if (S.ws) { try { S.ws.close(); } catch {} }
+      // Bước 1: Mở kết nối WebSocket động theo đúng giao thức HTTP/HTTPS hiện tại của trang.
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${proto}//${location.host}/ws`);
       S.ws = ws;
+      // Bước 2: Ngay khi bắt tay WebSocket xong, gửi lệnh xác thực và xóa mật khẩu trên ô nhập.
       ws.onopen = () => {
         if (mode === "HELLO") send("HELLO", { name });
         else if (mode === "LOGIN") send("LOGIN", { username: name, password: pass });
@@ -692,9 +820,11 @@
         else if (mode === "RESUME") send("RESUME", { session_token: S.token });
         $("authPass").value = "";
       };
+      // Bước 3: Chuyển mọi bản tin JSON nhận từ gateway vào bộ định tuyến sự kiện `onEvent`.
       ws.onmessage = ev => {
         try { onEvent(JSON.parse(ev.data)); } catch {}
       };
+      // Bước 4: Khi đóng socket, reset trạng thái phiên nhưng giữ token trong sessionStorage để RESUME.
       ws.onclose = () => {
         S.connected = S.playing = S.watching = S.replaying = false;
         S.room = -1; S.state = null; S.invites = [];
@@ -704,6 +834,11 @@
       };
     }
 
+    /**
+     * Bộ định tuyến trung tâm xử lý toàn bộ sự kiện JSON nhận từ `chess-server` qua WebSocket.
+     *
+     * @param {Object} ev Đối tượng bản tin đã giải mã JSON.
+     */
     function onEvent(ev) {
       const t = ev.type || "";
       if (t === "WELCOME" || t === "AUTH_OK") {
@@ -728,6 +863,9 @@
         return;
       }
       if (t === "ERROR") {
+        if (ev.code === "NOT_IN_GAME" && ev.request_id && ev.request_id === S.lastLegalReqId && !S.playing) {
+          return;
+        }
         const msg = `${ev.code || "ERROR"}${ev.detail ? ": " + ev.detail : ""}`;
         toast(msg);
         if (!S.connected) {
@@ -780,17 +918,32 @@
         toast("Gợi ý nước đi: " + S.hint);
         return;
       }
-      if (t === "GAME_OVER" && ev.room_id === S.room) {
+      if (t === "GAME_OVER") {
+        if (ev.room_id === S.pendingExitRoom && S.pendingExitSide) {
+          const a = ev[S.pendingExitSide + "_elo_after"] ?? S.elo;
+          S.elo = a;
+          S.pendingExitRoom = -1;
+          S.pendingExitSide = "";
+          updateHeader();
+          return;
+        }
+        if (ev.room_id !== S.room) return;
+        const isSpec = Boolean(ev.spectator) || S.watching;
         S.playing = false; S.selected = -1; S.legal = [];
-        const side = S.state && S.state.white === S.username ? "white" : "black";
-        const b = ev[side + "_elo_before"] ?? S.elo;
-        const a = ev[side + "_elo_after"] ?? S.elo;
-        S.elo = a;
-        const delta = a !== b ? ` · Elo ${b} → ${a} (${a - b >= 0 ? "+" : ""}${a - b})` : "";
+        if (S.state) { S.state.terminal = true; S.state.result = ev.result || ""; }
+        let delta = "";
+        if (!isSpec) {
+          const side = S.state && S.state.white === S.username ? "white" : "black";
+          const b = ev[side + "_elo_before"] ?? S.elo;
+          const a = ev[side + "_elo_after"] ?? S.elo;
+          S.elo = a;
+          delta = a !== b ? ` · Elo ${b} → ${a} (${a - b >= 0 ? "+" : ""}${a - b})` : "";
+        }
         $("matchResult").textContent = `${ev.result} · ${ev.reason}${delta}`;
         $("matchResult").classList.remove("hidden");
         playSfx("gameover");
         updateHeader();
+        tickClocks();
         renderBoard($("matchBoard"), S.state, S.flipped);
         return;
       }
@@ -859,7 +1012,10 @@
       }
       if (t === "TOURNAMENT_STATE") {
         const lines = [`${ev.name || "Tournament"} · ${ev.status} · Round ${ev.round || ""}`];
-        for (const m of ev.matches || []) lines.push(`  ${m.white || "—"} vs ${m.black || "—"}  ${m.result || ""}`);
+        for (const m of ev.matches || []) {
+          const wTxt = m.winner ? ` → ${m.winner}` : "";
+          lines.push(`  R${m.round || ""} · ${m.white || "—"} vs ${m.black || "—"}  [${m.status || ""}]${wTxt}`);
+        }
         if (ev.winner) lines.push(`Winner: ${ev.winner}`);
         $("tourneyBracket").textContent = lines.join("\n");
         return;
@@ -891,6 +1047,20 @@
         return;
       }
       if (t === "REPLAY_DATA") {
+        // Nếu đang trong trận/xem live và trùng `pendingSyncMovesRoom`, chỉ dùng REPLAY_DATA để đồng bộ biên bản nước đi.
+        if (ev.game_id === S.pendingSyncMovesRoom && (S.playing || S.watching) && ev.game_id === S.room) {
+          S.pendingSyncMovesRoom = -1;
+          const byPly = new Map();
+          for (const m of ev.moves || []) {
+            const p = Number(m.ply || 0);
+            if (p > 0) byPly.set(p, m.san || m.uci || "");
+          }
+          const sorted = [...byPly.keys()].sort((a, b) => a - b);
+          $("movesLog").textContent = sorted.map(p => `${Math.ceil(p / 2)}${p % 2 ? "." : "…"} ${byPly.get(p)}`).join("\n") + (sorted.length ? "\n" : "");
+          $("movesLog").scrollTop = $("movesLog").scrollHeight;
+          return;
+        }
+        // Bước 1: Chuyển sang chế độ xem lại, dựng frame khởi đầu từ `initial_fen` của ván đấu.
         S.playing = false; S.watching = false; S.replaying = true;
         S.room = ev.game_id;
         const base = {
@@ -899,6 +1069,7 @@
           last_move: "", eval_cp: 0, check: false
         };
         S.replayFrames = [base];
+        // Bước 2: Tích lũy trạng thái bàn cờ sau từng nước đi (`fen_after`) để tua tức thời không cần hỏi server.
         for (const m of ev.moves || []) {
           const fen = m.fen_after || m.fen || "";
           S.replayFrames.push({
@@ -906,19 +1077,17 @@
             last_move: m.uci || "", eval_cp: m.eval_cp || 0, check: (m.san || "").endsWith("+") || (m.san || "").endsWith("#")
           });
         }
+        // Bước 3: Bật thanh trượt replay, ẩn nút thi đấu trực tiếp và hiển thị biên bản toàn ván.
         $("replayWrap").classList.remove("hidden");
         $("replaySlider").max = String(S.replayFrames.length - 1);
-        $("replaySlider").value = "0";
         $("matchControls").classList.add("hidden");
         $("matchExtra").classList.add("hidden");
         $("matchResult").textContent = `${ev.result} · ${ev.reason}`;
         $("matchResult").classList.remove("hidden");
         $("movesLog").textContent = (ev.moves || []).map((m, i) => `${Math.floor(i / 2) + 1}${i % 2 ? "…" : "."} ${m.san || m.uci}`).join("\n");
-        S.state = S.replayFrames[0];
         S.flipped = false;
         showSection("match");
-        updateMatchMeta();
-        renderBoard($("matchBoard"), S.state, S.flipped);
+        setReplayIndex(0);
         updateHeader();
         return;
       }
@@ -958,6 +1127,9 @@
       }
     }
 
+    /**
+     * Vẽ lại danh sách lời mời thách đấu đang chờ và gắn sự kiện Nhận/Từ chối.
+     */
     function renderInvites() {
       const box = $("invitesList");
       box.innerHTML = "";
@@ -973,6 +1145,12 @@
       if (!box.children.length) box.innerHTML = '<p class="sub">Chưa có lời mời nào.</p>';
     }
 
+    /**
+     * Áp dụng bản tin trạng thái bàn cờ mới (`STATE` qua TCP hoặc `UDP_STATE` qua UDP).
+     *
+     * @param {Object} ev Gói trạng thái chứa `room_id`, chuỗi 64 ô `board`, đồng hồ và nước đi cuối.
+     * @param {boolean} spectator `true` nếu người dùng đang ở chế độ khán giả (chỉ xem, không gửi nước).
+     */
     function acceptState(ev, spectator) {
       if (!ev.board || ev.board.length !== 64) return;
       const isNew = S.room !== ev.room_id || !S.state;
@@ -1002,18 +1180,25 @@
         $("movesLog").scrollTop = $("movesLog").scrollHeight;
         playSfx(ev.check ? "check" : (captured ? "capture" : "move"));
       }
+      if (isNew && (ev.ply || 0) > 1) {
+        S.pendingSyncMovesRoom = S.room;
+        send("REPLAY", { game_id: S.room });
+      }
       showSection("match");
       updateMatchMeta();
       renderBoard($("matchBoard"), S.state, S.flipped);
       updateHeader();
       const mySide = ev.white === S.username ? "white" : "black";
-      if (S.playing && !ev.paused && ev.turn === mySide) {
-        send("LEGAL_MOVES", { room_id: S.room });
+      if (S.playing && !ev.paused && !ev.game_over && ev.turn === mySide) {
+        S.lastLegalReqId = send("LEGAL_MOVES", { room_id: S.room });
       } else {
         S.legal = [];
       }
     }
 
+    /**
+     * Cập nhật tên kỳ thủ, chiều hiển thị, avatar và thanh đánh giá thế trận quanh bàn cờ.
+     */
     function updateMatchMeta() {
       if (!S.state) return;
       const w = S.state.white || "White", b = S.state.black || "Black";
@@ -1029,6 +1214,13 @@
       $("evalTxt").textContent = Math.abs(cp) >= 29000 ? (cp > 0 ? "+M" : "-M") : (cp / 100).toFixed(1);
     }
 
+    /**
+     * Dựng lại toàn bộ 64 ô bàn cờ, đánh dấu nước đi cuối, gợi ý, chiếu tướng và nước hợp lệ.
+     *
+     * @param {HTMLElement} el Phần tử container bàn cờ cần vẽ (`previewBoard` hoặc `matchBoard`).
+     * @param {Object|null} st Trạng thái ván cờ hiện hành.
+     * @param {boolean} flipped `true` để xoay góc nhìn về phía quân Đen.
+     */
     function renderBoard(el, st, flipped) {
       const board = (st && st.board) || INITIAL;
       const last = (st && st.last_move) || "";
@@ -1078,6 +1270,11 @@
       }
     }
 
+    /**
+     * Xử lý thao tác chạm/bấm vào một ô trên bàn cờ khi người dùng đang trực tiếp thi đấu.
+     *
+     * @param {number} idx Chỉ số ô cờ chuẩn từ 0 (a8) đến 63 (h1).
+     */
     function onSquareClick(idx) {
       if (!S.playing || S.watching || S.replaying || !S.state || S.state.paused) return;
       const mySide = S.state.white === S.username ? "white" : "black";
@@ -1102,10 +1299,14 @@
       renderBoard($("matchBoard"), S.state, S.flipped);
     }
 
+    /**
+     * Cập nhật đếm ngược đồng hồ hai bên theo nội suy cục bộ mỗi 150ms giữa hai gói `STATE`.
+     */
     function tickClocks() {
       if (!S.state || S.replaying) return;
+      const running = (S.playing || S.watching) && !S.state.paused && !S.state.terminal && !S.state.result;
       for (const [side, el] of [["white", S.flipped ? $("topClock") : $("botClock")], ["black", S.flipped ? $("botClock") : $("topClock")]]) {
-        const active = S.playing && !S.state.paused && S.state.turn === side;
+        const active = running && S.state.turn === side;
         el.classList.toggle("active", active);
         if ((S.state.time_control || "untimed") === "untimed") { el.textContent = "∞"; continue; }
         let ms = S.state[side + "_time_ms"] || 0;
@@ -1115,18 +1316,28 @@
       }
     }
 
+    /**
+     * Gửi bản tin `PING` định kỳ kèm dấu thời gian để đo độ trễ RTT vòng lặp TCP/WebSocket.
+     */
     function doPing() {
       if (!S.connected) return;
       S.pingSent = performance.now();
       send("PING", { ts: Date.now(), last_rtt_ms: S.rtt });
     }
 
-    // Bind UI actions
+    // Gắn sự kiện tương tác cho các nút điều khiển giao diện
+    syncAudioButtons();
     $("btnMusic").onclick = () => {
       S.musicOn = !S.musicOn;
-      $("btnMusic").textContent = S.musicOn ? "Nhạc: Bật" : "Nhạc: Tắt";
+      syncAudioButtons();
       if (S.musicOn) bgmAudio.play().catch(() => {});
       else bgmAudio.pause();
+    };
+    $("btnSound").onclick = () => {
+      S.soundOn = !S.soundOn;
+      try { localStorage.setItem("chess_sfx", S.soundOn ? "on" : "off"); } catch {}
+      if (!S.soundOn) stopAllSfx();
+      syncAudioButtons();
     };
     $("btnTheme").onclick = () => {
       const cur = document.documentElement.dataset.theme;
@@ -1165,6 +1376,8 @@
       if (S.watching) send("WATCH_LEAVE", { room_id: S.room });
       else if (S.playing) {
         if (!confirm("Thoát trận sẽ tính đầu hàng. Tiếp tục?")) return;
+        S.pendingExitRoom = S.room;
+        S.pendingExitSide = S.state && S.state.white === S.username ? "white" : "black";
         send("RESIGN", { room_id: S.room });
       }
       S.playing = S.watching = S.replaying = false; S.room = -1; S.state = null;
@@ -1186,14 +1399,42 @@
       $("chatInput").value = "";
     };
     $("chatInput").onkeydown = e => { if (e.key === "Enter") $("btnChatSend").click(); };
-    $("replaySlider").oninput = e => {
-      const i = Number(e.target.value);
-      if (S.replayFrames[i]) {
-        S.state = S.replayFrames[i];
-        updateMatchMeta();
-        renderBoard($("matchBoard"), S.state, S.flipped);
+    /**
+     * Di chuyển con trỏ phát lại tới chỉ số nước đi `idx` và vẽ lại trạng thái bàn cờ tương ứng.
+     *
+     * @param {number} idx Chỉ số frame cần hiển thị (được kẹp an toàn trong khoảng `[0, maxIdx]`).
+     */
+    function setReplayIndex(idx) {
+      if (!S.replaying || !S.replayFrames.length) return;
+      const maxIdx = S.replayFrames.length - 1;
+      const clamped = Math.max(0, Math.min(maxIdx, Number.isFinite(idx) ? Math.trunc(idx) : 0));
+      const slider = $("replaySlider");
+      slider.value = String(clamped);
+      slider.setAttribute("aria-valuetext", `Nước ${clamped} trên ${maxIdx}`);
+      $("replayStepLabel").textContent = `${clamped} / ${maxIdx}`;
+      $("btnReplayPrev").disabled = clamped <= 0;
+      $("btnReplayNext").disabled = clamped >= maxIdx;
+      S.state = S.replayFrames[clamped];
+      updateMatchMeta();
+      renderBoard($("matchBoard"), S.state, S.flipped);
+    }
+    $("replaySlider").oninput = e => setReplayIndex(Number(e.target.value));
+    $("btnReplayPrev").onclick = () => setReplayIndex(Number($("replaySlider").value) - 1);
+    $("btnReplayNext").onclick = () => setReplayIndex(Number($("replaySlider").value) + 1);
+    document.addEventListener("keydown", e => {
+      if (!S.replaying || !S.replayFrames.length) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (!$("infoModal").classList.contains("hidden") || !$("promoModal").classList.contains("hidden")) return;
+      const target = e.target;
+      if (target && target.id !== "replaySlider") {
+        const tag = (target.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
       }
-    };
+      // Chặn hành vi mặc định của trình duyệt khi tiêu điểm đang ở slider để tránh nhảy kép 2 nước mỗi lần bấm.
+      e.preventDefault();
+      setReplayIndex(Number($("replaySlider").value) + (e.key === "ArrowRight" ? 1 : -1));
+    });
     $("btnInfoClose").onclick = () => $("infoModal").classList.add("hidden");
     document.querySelectorAll("#promoModal [data-promo]").forEach(b => {
       b.onclick = () => {

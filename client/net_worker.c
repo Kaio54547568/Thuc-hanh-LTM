@@ -222,6 +222,35 @@ static gpointer network_worker(gpointer data) {
                         cJSON_Delete(j);
                         continue;
                     }
+                    if (!strcmp(json_string(j, "type"), "UDP_EXPIRED")) {
+                        const cJSON *rid_j = cJSON_GetObjectItemCaseSensitive(j, "room_id");
+                        if (udp_watching && cJSON_IsNumber(rid_j) &&
+                            rid_j->valueint == watch_room_id && watch_room_id > 0) {
+                            /* Tự động đăng ký lại WATCH_JOIN khi UDP gián đoạn >15s mà TCP vẫn online. */
+                            cJSON *rejoin = message("WATCH_JOIN");
+                            char reqid[48];
+                            g_snprintf(reqid, sizeof(reqid), "udp-rejoin-%d-%" G_GINT64_FORMAT,
+                                       watch_room_id, (gint64)(g_get_monotonic_time() / 1000));
+                            cJSON_AddStringToObject(rejoin, "request_id", reqid);
+                            cJSON_AddNumberToObject(rejoin, "room_id", watch_room_id);
+                            if (stream_queue(out, rejoin) != 0) {
+                                cJSON_Delete(rejoin);
+                                cJSON_Delete(j);
+                                goto done;
+                            }
+                            cJSON_Delete(rejoin);
+                        }
+                        cJSON_Delete(j);
+                        continue;
+                    }
+                    if (!strcmp(json_string(j, "type"), "GAME_OVER")) {
+                        const cJSON *rid_j = cJSON_GetObjectItemCaseSensitive(j, "room_id");
+                        if (udp_watching && cJSON_IsNumber(rid_j) && rid_j->valueint == watch_room_id) {
+                            udp_watching = FALSE;
+                            watch_room_id = 0;
+                            watch_token[0] = '\0';
+                        }
+                    }
                     /* Khi nhận WATCH_OK, phân giải địa chỉ UDP của server và gửi ngay UDP_HELLO đầu tiên. */
                     if (!strcmp(json_string(j, "type"), "WATCH_OK")) {
                         const cJSON *rid_j = cJSON_GetObjectItemCaseSensitive(j, "room_id");

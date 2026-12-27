@@ -173,6 +173,13 @@ static void handle_state_event(const cJSON *j) {
  * @param text Nội dung thông báo hiển thị trên banner.
  */
 static void show_offer_banner(int kind, int room_id, const char *text) {
+    if (app.offer_kind != 0 && app.offer_kind != kind) {
+        /* Giu lai de nghi thu 2 trong hang doi thay vi ghi de mat nut phan hoi de nghi dau. */
+        app.queued_offer_kind = kind;
+        app.queued_offer_room_id = room_id;
+        g_strlcpy(app.queued_offer_text, text ? text : "", sizeof(app.queued_offer_text));
+        return;
+    }
     app.offer_kind = kind;
     app.offer_room_id = room_id;
     gtk_label_set_text(GTK_LABEL(app.offer_label), text);

@@ -64,6 +64,9 @@ typedef struct {
     gboolean legal_targets[64];
     int offer_kind;                     /* 0=không có, 1=cầu hòa, 2=xin tạm dừng, 3=mời đấu lại */
     int offer_room_id;
+    int queued_offer_kind;              /* Hang doi 1 de nghi thu 2 de khong ghi de banner dang cho */
+    int queued_offer_room_id;
+    char queued_offer_text[96];
 
     unsigned request;                   /* Bộ đếm sinh request_id duy nhất cho mỗi lệnh */
     char username[25], session_token[65], board[65], turn[8];

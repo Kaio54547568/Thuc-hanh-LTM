@@ -1,4 +1,17 @@
-"""Concurrent TCP + UDP load, high-latency & hardware capacity benchmark for Chess Network Lab."""
+"""
+stress_test.py - Kiểm thử chịu tải đồng thời TCP + UDP và đo năng lực phần cứng máy chủ
+
+Mục đích: Đo đạc độ trễ RTT (avg/p95/p99), thông lượng khung hình/giây, mức RAM RSS
+          và tính ổn định của chess-server khi phục vụ đồng thời nhiều cặp PvP,
+          khán giả UDP Spectator, giải đấu loại trực tiếp và client độ trễ cao.
+Luồng xử lý chính:
+  - Bước 1: Dựng server tạm và kết nối/đăng ký song song N client qua ThreadPoolExecutor.
+  - Bước 2: Mở đồng thời nhiều phòng PvP và gắn khán giả UDP Spectator.
+  - Bước 3: Chơi song song các nước khai cuộc, kiểm tra client độ trễ cao không chặn
+            event loop và xác minh gói UDP_STATE <= 1400 byte có seq tăng đơn điệu.
+  - Bước 4: Kết thúc PvP, hoàn tất giải đấu 4 người, đo RSS và kiểm tra toàn vẹn SQLite.
+Người phụ trách: Đinh Ngọc Khánh (STT 17f Kiểm thử chịu tải 128 clients / stress 64).
+"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -17,11 +30,26 @@ SERVER = ROOT / 'build' / ('chess-server.exe' if os.name == 'nt' else 'chess-ser
 
 
 def encode(message):
+    """Đóng gói bản tin JSON thành khung TCP có tiền tố độ dài 4 byte (network byte order).
+
+    Tham số:
+        message (dict): Nội dung lệnh hoặc sự kiện cần gửi.
+    Trả về:
+        bytes: Dữ liệu khung hoàn chỉnh để gửi qua socket TCP.
+    """
     data = json.dumps(message, separators=(',', ':')).encode()
     return struct.pack('!I', len(data)) + data
 
 
 def host_hardware_summary():
+    """Thu thập thông số phần cứng môi trường chạy benchmark (OS, CPU, RAM, ulimit -n).
+
+    Đọc /proc/meminfo và RLIMIT_NOFILE khi hệ điều hành hỗ trợ (Linux); trên hệ
+    khác trả về None ở các trường không truy xuất được để báo cáo vẫn chạy sạch.
+
+    Trả về:
+        dict: Tóm tắt cấu hình máy phục vụ đối chiếu năng lực chịu tải.
+    """
     cpu_count = os.cpu_count() or 1
     ram_gb = None
     nofile = None
@@ -46,6 +74,13 @@ def host_hardware_summary():
 
 
 def process_rss_mb(pid):
+    """Đọc mức bộ nhớ vật lý đang chiếm (VmRSS) của tiến trình server trên Linux.
+
+    Tham số:
+        pid (int): Mã tiến trình của chess-server.
+    Trả về:
+        float | None: Dung lượng RSS theo MB, hoặc None nếu không có /proc/<pid>/status.
+    """
     try:
         for line in Path(f'/proc/{pid}/status').read_text().splitlines():
             if line.startswith('VmRSS:'):
@@ -56,18 +91,40 @@ def process_rss_mb(pid):
 
 
 class Peer:
+    """Client TCP gọn nhẹ phục vụ sinh tải đồng thời trong stress test."""
+
     def __init__(self, port):
+        """Thiết lập kết nối TCP tới server cục bộ với timeout 10 giây khi chịu tải cao.
+
+        Tham số:
+            port (int): Cổng TCP của chess-server.
+        """
         self.sock = socket.create_connection(('127.0.0.1', port), timeout=10)
         self.sock.settimeout(10)
         self.seq = 0
 
     def send(self, kind, **fields):
+        """Gửi một lệnh TCP kèm request_id dạng 's-<seq>'.
+
+        Tham số:
+            kind (str): Loại bản tin giao thức.
+            **fields: Các trường dữ liệu bổ sung.
+        Trả về:
+            str: Giá trị request_id đã gửi.
+        """
         self.seq += 1
         req = dict(type=kind, request_id=f's-{self.seq}', **fields)
         self.sock.sendall(encode(req))
         return req['request_id']
 
     def exact(self, size):
+        """Đọc đủ đúng số byte yêu cầu từ dòng byte TCP.
+
+        Tham số:
+            size (int): Số byte cần đọc.
+        Trả về:
+            bytes: Khối byte hoàn chỉnh độ dài size.
+        """
         chunks = bytearray()
         while len(chunks) < size:
             part = self.sock.recv(size - len(chunks))
@@ -77,10 +134,26 @@ class Peer:
         return bytes(chunks)
 
     def receive(self):
+        """Giải mã một khung JSON hoàn chỉnh (đọc header 4 byte trước rồi đọc payload).
+
+        Trả về:
+            dict: Bản tin JSON nhận từ server.
+        """
         size, = struct.unpack('!I', self.exact(4))
         return json.loads(self.exact(size))
 
     def until(self, kind, limit=300):
+        """Chờ tối đa limit bản tin để thu đúng sự kiện có loại kind.
+
+        Dùng giới hạn lớn (300) vì khi nhiều client cùng hoạt động, lượng thông
+        báo quảng bá sảnh chờ (LOBBY) xen kẽ trước sự kiện đích sẽ tăng mạnh.
+
+        Tham số:
+            kind (str): Loại sự kiện mong đợi.
+            limit (int): Số bản tin tối đa được phép bỏ qua.
+        Trả về:
+            dict: Bản tin khớp loại kind.
+        """
         for _ in range(limit):
             ev = self.receive()
             if ev['type'] == kind:
@@ -88,12 +161,19 @@ class Peer:
         raise AssertionError(f'Did not receive {kind}')
 
     def close(self):
+        """Đóng kết nối TCP của peer."""
         self.sock.close()
 
 
 def run_stress(num_clients=64):
+    """Chạy kịch bản kiểm thử chịu tải hỗn hợp TCP + UDP + giải đấu + slow-client.
+
+    Tham số:
+        num_clients (int): Tổng số client mục tiêu (giới hạn trong khoảng 24..120
+                           để luôn chừa đủ slot dưới trần MAX_CLIENTS = 128).
+    """
     num_clients = max(24, min(120, num_clients))
-    # Layout: PvP pairs + UDP spectators + 4 tournament players + 4 high-latency peers.
+    # Bố trí nhóm client: các cặp PvP + khán giả UDP + 4 người đánh giải + 4 client độ trễ cao.
     num_tourney = 4
     num_delayed = 4
     num_spectators = max(4, min(16, num_clients // 4))
@@ -129,13 +209,22 @@ def run_stress(num_clients=64):
             t_bench_start = time.monotonic()
             total_frames = 0
 
-            # 1. Spawn N concurrent clients in parallel (including simulated high-latency clients).
+            # Bước 1: Tạo đồng thời N client bằng thread pool (bao gồm nhóm giả lập độ trễ WAN cao).
             def connect_and_register(idx):
+                """Kết nối, đăng ký tài khoản và đo RTT PING/PONG cho một client thứ idx.
+
+                Tham số:
+                    idx (int): Chỉ số client; từ delayed_start trở đi sẽ ngủ 120ms trước
+                               khi xác thực nhằm giả lập slow-client/mạng WAN trễ cao.
+                Trả về:
+                    tuple: (Peer, username, bản tin AUTH_OK, độ trễ RTT thực đo theo ms).
+                """
                 p = Peer(port)
                 uname = f'User_{idx:03d}'
                 simulated_rtt = 180 if idx >= delayed_start else 8
                 if idx >= delayed_start:
-                    time.sleep(0.12)  # Simulate 120ms WAN latency before auth
+                    # Giả lập độ trễ mạng WAN 120ms trước khi gửi lệnh xác thực.
+                    time.sleep(0.12)
                 p.send('REGISTER', username=uname, password='password123')
                 auth = p.until('AUTH_OK')
                 t0 = time.monotonic()
@@ -161,7 +250,7 @@ def run_stress(num_clients=64):
             max_clients_cap = stats.get('max_clients', 128)
             max_rooms_cap = stats.get('max_rooms', 64)
 
-            # 2. Launch concurrent PvP matches.
+            # Bước 2: Mở đồng thời toàn bộ các cặp ván đấu PvP.
             room_ids = []
             for m in range(pvp_pairs):
                 w = peers[m * 2]
@@ -175,7 +264,7 @@ def run_stress(num_clients=64):
                 room_ids.append(st['room_id'])
                 total_frames += 6
 
-            # 3. Attach UDP spectators watching active rooms.
+            # Bước 3: Gắn các khán giả UDP Spectator theo dõi vòng tròn các phòng đang đấu.
             for k in range(num_spectators):
                 sp = peers[spec_start + k]
                 rid = room_ids[k % len(room_ids)]
@@ -195,7 +284,7 @@ def run_stress(num_clients=64):
                 udp_socks.append((usock, rid, wok['udp_port'], wok['token']))
                 total_frames += 4
 
-            # 4. Play 4 half-moves concurrently across all PvP rooms while delayed clients ping.
+            # Bước 4: Đánh đồng thời 4 nửa nước khai cuộc trên mọi phòng PvP.
             opening = [('e2e4', 'e7e5'), ('g1f3', 'b8c6')]
             for wm, bm in opening:
                 for m in range(pvp_pairs):
@@ -208,13 +297,13 @@ def run_stress(num_clients=64):
                     assert peers[m * 2 + 1].until('STATE')['last_move'] == bm
                     total_frames += 6
 
-            # Verify high-latency clients stay responsive without blocking PvP rooms.
+            # Đảm bảo các client độ trễ cao (slow-client) vẫn phản hồi PING mà không làm nghẽn phòng PvP.
             for d_idx in range(delayed_start, total_clients):
                 peers[d_idx].send('PING', ts=int(time.time() * 1000), last_rtt_ms=185)
                 peers[d_idx].until('PONG')
                 total_frames += 2
 
-            # Verify UDP spectators kept receiving updates <= 1400 bytes in monotonic seq order.
+            # Xác minh khán giả UDP nhận liên tục các gói <= 1400 byte với số thứ tự seq tăng đơn điệu.
             for usock, _, _, _ in udp_socks:
                 seen_seqs = []
                 while True:
@@ -230,14 +319,14 @@ def run_stress(num_clients=64):
 
             rss_peak_mb = process_rss_mb(proc.pid)
 
-            # 5. Finish all PvP matches cleanly.
+            # Bước 5: Kết thúc gọn gàng tất cả các trận PvP bằng lệnh đầu hàng.
             for m in range(pvp_pairs):
                 peers[m * 2 + 1].send('RESIGN', room_id=room_ids[m])
                 peers[m * 2].until('GAME_OVER')
                 peers[m * 2 + 1].until('GAME_OVER')
                 total_frames += 3
 
-            # 6. Run a 4-player Knockout tournament concurrently.
+            # Bước 6: Vận hành đồng thời một giải đấu loại trực tiếp 4 người (2 vòng).
             peers[tourney_start].send('TOURNAMENT_CREATE', name='StressCup', max_players=4,
                                       time_control='untimed', fill_ai=False)
             t0_state = peers[tourney_start].until('TOURNAMENT_STATE')

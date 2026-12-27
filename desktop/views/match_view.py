@@ -1,7 +1,31 @@
-"""Kaio Material 3 focused match & replay workspace."""
+"""
+match_view.py - Không gian trận đấu trực tiếp, xem live UDP và phát lại Replay (PySide6)
+
+Mục đích module:
+    Hiển thị bàn cờ vuông kèm thanh đánh giá (`EvalBar`), dải thông tin hai kỳ thủ
+    (avatar, quân đã ăn, đồng hồ), biên bản nước đi, thanh điều khiển Replay và
+    kênh chat trong trận / chat khán giả.
+
+Luồng xử lý chính:
+    1. `BoardStage` tự tính kích thước hình vuông lớn nhất còn vừa vùng chứa và
+       căn giữa cụm `[EvalBar 30px | khoảng hở 10px | Board2D vuông]` mỗi khi đổi cỡ cửa sổ.
+    2. `MatchView` tổ chức thanh tiêu đề tối giản, vùng bàn cờ bên trái (`play`) và
+       thanh bên nổi (`sidebar`) gồm biên bản, điều khiển Replay, khung chat và nút hành động.
+    3. Bộ điều khiển Replay gồm `replay_slider` (`Qt.NoFocus` để tránh nhảy kép ±2),
+       `replay_nav_row` (nút `←`/`→` + bộ đếm) và cặp `QShortcut` phím mũi tên chỉ
+       bật khi `replaying=True`.
+    4. `update_controls()` bật/tắt nút theo đúng ngữ cảnh: đang đấu PvP, đang đấu AI,
+       khán giả UDP, chế độ Replay và hậu trận PvP.
+    5. `QTimer` chu kỳ 100ms chạy `tick()` để trừ đồng hồ mượt cục bộ dựa trên
+       `time.monotonic()` giữa các lần đồng bộ bản tin `STATE` từ server.
+
+Người phụ trách:
+    Nguyễn Sĩ Lộc (STT 18 Giao diện người dùng PySide6: Đăng nhập, Sảnh, Trận đấu & Replay)
+"""
 import time
 from math import ceil
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QPlainTextEdit,
     QLineEdit, QSplitter, QSlider,
@@ -13,8 +37,15 @@ from desktop.widgets.captured_pieces import CapturedPieces
 
 
 class BoardStage(QWidget):
-    """Keep the evaluation rail next to the actual square at every window size."""
+    """Vùng chứa giữ thanh đánh giá (`EvalBar`) sát cạnh bàn cờ vuông ở mọi kích thước cửa sổ."""
+
     def __init__(self, board, evaluation):
+        """Gắn bàn cờ và thanh đánh giá làm widget con của khung `BoardStage`.
+
+        Args:
+            board: Widget `Board2D` hiển thị bàn cờ 8×8.
+            evaluation: Widget `EvalBar` hiển thị điểm đánh giá thế cờ.
+        """
         super().__init__()
         self.board, self.evaluation = board, evaluation
         board.setParent(self)
@@ -22,6 +53,8 @@ class BoardStage(QWidget):
         self.setMinimumSize(320, 280)
 
     def resizeEvent(self, _):
+        """Tính lại tọa độ và kích thước để bàn cờ luôn vuông cạnh thanh `EvalBar`."""
+        # Dành 40px chiều ngang cho thanh EvalBar (30px) + khe hở giữa hai widget (10px).
         side = min(self.width() - 40, self.height())
         x, y = (self.width() - side - 40) // 2, (self.height() - side) // 2
         self.evaluation.setGeometry(x, y, 30, side)
@@ -29,14 +62,21 @@ class BoardStage(QWidget):
 
 
 class MatchView(AmbientBackdrop):
+    """Màn hình thi đấu, xem live qua UDP và phát lại ván cờ (Replay)."""
+
     def __init__(self, c):
+        """Khởi tạo bố cục trận đấu, điều khiển Replay, chat và bộ đếm đồng hồ 100ms.
+
+        Args:
+            c: Controller chính quản lý trạng thái phòng, cờ chế độ và kết nối mạng.
+        """
         super().__init__(c.settings)
         self.c = c
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 18, 24, 20)
         root.setSpacing(14)
 
-        # Clean Kaio top bar with minimal actions.
+        # Bước 1: Thanh tiêu đề tối giản gồm tên cặp đấu, trạng thái mạng và nút thoát theo ngữ cảnh.
         header = QHBoxLayout()
         header.setSpacing(10)
         self.title = c.lab("Trận đấu", "Match", "title")
@@ -44,8 +84,10 @@ class MatchView(AmbientBackdrop):
         header.addStretch()
         self.connection = c.lab("", "", "rttGood")
         header.addWidget(self.connection)
-        self.music_btn = c.btn("Nhạc: Bật", "Music: On", c.toggle_music)
+        self.music_btn = c.btn("Nhạc: Bật", "BGM: On", c.toggle_music)
         header.addWidget(self.music_btn)
+        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound)
+        header.addWidget(self.sound_btn)
         header.addWidget(c.btn("Sáng / Tối", "Theme", c.toggle_appearance))
         header.addWidget(c.btn("Cài đặt", "Settings", c.open_settings))
         self.leave_btn = button(c.settings.tr("Thoát trận", "Leave match"), c.leave_match, role="danger")
@@ -55,6 +97,7 @@ class MatchView(AmbientBackdrop):
         split = QSplitter(Qt.Horizontal)
         root.addWidget(split, 1)
 
+        # Bước 2: Khu vực bàn cờ gồm dải thông tin kỳ thủ trên, BoardStage và dải thông tin dưới.
         play = QWidget()
         column = QVBoxLayout(play)
         column.setContentsMargins(0, 0, 14, 0)
@@ -71,6 +114,7 @@ class MatchView(AmbientBackdrop):
         column.addLayout(bottom)
         split.addWidget(play)
 
+        # Bước 3: Thanh bên nổi hiển thị kết quả, biên bản nước đi và cụm điều khiển Replay.
         sidebar, side = card(floating=True, padding=22, spacing=12)
         sidebar.setMinimumWidth(300)
         self.result = c.lab("", "", "badge")
@@ -82,10 +126,43 @@ class MatchView(AmbientBackdrop):
         self.moves.setReadOnly(True)
         side.addWidget(self.moves, 5)
         self.replay_slider = QSlider(Qt.Horizontal)
+        # Đặt Qt.NoFocus để khi kéo thanh trượt rồi bấm phím mũi tên không xảy ra
+        # nhảy kép ±2 (QSlider tự xử lý 1 bước cộng thêm QShortcut xử lý 1 bước).
+        self.replay_slider.setFocusPolicy(Qt.NoFocus)
         self.replay_slider.hide()
         self.replay_slider.valueChanged.connect(c.replay_at)
         side.addWidget(self.replay_slider)
 
+        # Hàng nút điều hướng Replay (← / bộ đếm nước hiện tại / →).
+        self.replay_nav_row = QWidget()
+        replay_nav = QHBoxLayout(self.replay_nav_row)
+        replay_nav.setContentsMargins(0, 0, 0, 0)
+        replay_nav.setSpacing(8)
+        self.replay_prev_btn = button("←", lambda: c.replay_step(-1), role="tonal")
+        self.replay_prev_btn.setToolTip(c.settings.tr("Nước trước (Phím ←)", "Previous move (←)"))
+        self.replay_step_label = label("0 / 0", "subtitle")
+        self.replay_step_label.setMinimumWidth(56)
+        self.replay_step_label.setAlignment(Qt.AlignCenter)
+        self.replay_next_btn = button("→", lambda: c.replay_step(1), role="tonal")
+        self.replay_next_btn.setToolTip(c.settings.tr("Nước sau (Phím →)", "Next move (→)"))
+        replay_nav.addWidget(self.replay_prev_btn, 1)
+        replay_nav.addWidget(self.replay_step_label)
+        replay_nav.addWidget(self.replay_next_btn, 1)
+        self.replay_nav_row.hide()
+        side.addWidget(self.replay_nav_row)
+
+        # Phím tắt mũi tên trái/phải phạm vi cửa sổ, mặc định tắt và chỉ bật khi replaying=True
+        # để không cướp phím mũi tên khi người dùng đang gõ chat hoặc thi đấu bình thường.
+        self.replay_prev_shortcut = QShortcut(QKeySequence(Qt.Key_Left), self)
+        self.replay_prev_shortcut.setContext(Qt.WindowShortcut)
+        self.replay_prev_shortcut.setEnabled(False)
+        self.replay_prev_shortcut.activated.connect(lambda: c.replay_step(-1))
+        self.replay_next_shortcut = QShortcut(QKeySequence(Qt.Key_Right), self)
+        self.replay_next_shortcut.setContext(Qt.WindowShortcut)
+        self.replay_next_shortcut.setEnabled(False)
+        self.replay_next_shortcut.activated.connect(lambda: c.replay_step(1))
+
+        # Bước 4: Khung chat (chuyển tiêu đề giữa Chat trận đấu và Chat khán giả tùy vai trò).
         self.chat_section = QWidget()
         chat_layout = QVBoxLayout(self.chat_section)
         chat_layout.setContentsMargins(0, 0, 0, 0)
@@ -109,6 +186,7 @@ class MatchView(AmbientBackdrop):
         chat_layout.addWidget(self.chat_input_row)
         side.addWidget(self.chat_section, 4)
 
+        # Bước 5: Nhóm nút hành động theo ngữ cảnh (chính, tạm dừng/tiếp tục, tiện ích lật bàn/PGN).
         self.primary_actions_row = QWidget()
         primary_row = QHBoxLayout(self.primary_actions_row)
         primary_row.setContentsMargins(0, 0, 0, 0)
@@ -146,6 +224,7 @@ class MatchView(AmbientBackdrop):
         split.setStretchFactor(0, 7)
         split.setStretchFactor(1, 3)
 
+        # Bước 6: Khởi tạo trạng thái đồng bộ đồng hồ bằng QTimer 100ms.
         self.state = {}
         self.synced = time.monotonic()
         self.update_controls()
@@ -154,6 +233,11 @@ class MatchView(AmbientBackdrop):
         self.timer.start(100)
 
     def player_strip(self):
+        """Tạo một dải thông tin kỳ thủ gồm avatar, tên, quân đã ăn và đồng hồ.
+
+        Returns:
+            Tuple `(avatar, name, clock, captured, row)` để gắn vào trên hoặc dưới bàn cờ.
+        """
         row = QHBoxLayout()
         row.setSpacing(12)
         avatar = avatar_circle("?", 38)
@@ -172,12 +256,23 @@ class MatchView(AmbientBackdrop):
         return avatar, name, clock, captured, row
 
     def reset(self):
+        """Xóa trắng biên bản nước đi, khung chat, nhãn kết quả và gợi ý cũ trên bàn cờ."""
         self.moves.clear()
         self.chat.clear()
         self.result.hide()
         self.board.hint = ""
 
     def update_controls(self):
+        """Đồng bộ hiển thị và khả năng bấm của mọi nút/chat/shortcut theo chế độ hiện tại.
+
+        Các chế độ được tách bạch:
+            - Đang đấu PvP: hiện Đầu hàng, Hòa (khi không tạm dừng), Tạm dừng/Tiếp tục, chat trận.
+            - Đang đấu AI: hiện Đầu hàng, Gợi ý (chỉ khi tới lượt và chưa tạm dừng), ẩn Hòa và chat.
+            - Khán giả UDP: ẩn nút thao tác ván đấu, hiện chat khán giả khi trận chưa kết thúc.
+            - Replay: hiện `replay_slider`, `replay_nav_row` và bật `QShortcut` phím mũi tên.
+            - Hậu trận PvP: hiện nút Đấu lại và đổi nút thoát thành "Về sảnh".
+        """
+        # Bước 1: Xác định tổ hợp cờ chế độ từ controller và trạng thái phòng mới nhất.
         c = self.c
         s = self.state
         watching = bool(c.watching)
@@ -193,6 +288,7 @@ class MatchView(AmbientBackdrop):
             and not is_ai and c.room > 0 and bool(s)
         )
 
+        # Bước 2: Cập nhật nhóm nút hành động chính và nút Tạm dừng/Tiếp tục.
         show_resign = playing
         show_draw = playing and not is_ai
         show_hint = playing and is_ai
@@ -216,8 +312,17 @@ class MatchView(AmbientBackdrop):
         self.resume_btn.setEnabled(playing and paused)
         self.pause_row.setVisible(playing)
 
+        # Bước 3: Bật thanh trượt, nút điều hướng và phím tắt mũi tên chỉ khi replaying=True.
+        self.replay_slider.setVisible(replaying)
+        self.replay_nav_row.setVisible(replaying)
+        self.replay_prev_shortcut.setEnabled(replaying)
+        self.replay_next_shortcut.setEnabled(replaying)
+        self.replay_prev_btn.setToolTip(c.settings.tr("Nước trước (Phím ←)", "Previous move (←)"))
+        self.replay_next_btn.setToolTip(c.settings.tr("Nước sau (Phím →)", "Next move (→)"))
+
         self.pgn_btn.setEnabled(c.room > 0)
 
+        # Bước 4: Điều chỉnh quyền xem/gửi chat theo vai trò người chơi hay khán giả UDP.
         live_spec_chat = watching and not s.get("result")
         show_chat_section = watching or (not replaying and not is_ai)
         show_chat_input = live_spec_chat or (playing and not is_ai)
@@ -230,6 +335,7 @@ class MatchView(AmbientBackdrop):
         self.chat_input.setEnabled(show_chat_input)
         self.chat_send.setEnabled(show_chat_input)
 
+        # Bước 5: Cập nhật nhãn và kiểu màu nút thoát phù hợp từng chế độ, rồi polish lại QSS.
         if watching:
             leave_txt = c.settings.tr("Rời xem", "Leave watch")
             leave_role = "tonal"
@@ -248,7 +354,27 @@ class MatchView(AmbientBackdrop):
             self.leave_btn.style().unpolish(self.leave_btn)
             self.leave_btn.style().polish(self.leave_btn)
 
+    def update_replay_controls(self, index, total):
+        """Cập nhật bộ đếm bước và trạng thái khóa biên cho hai nút `←`/`→` của Replay.
+
+        Args:
+            index: Chỉ số nước hiện tại đang xem (0 là thế cờ ban đầu).
+            total: Tổng số nước đi có thể tua trong biên bản.
+        """
+        self.replay_step_label.setText(f"{index} / {total}")
+        self.replay_prev_btn.setEnabled(index > 0)
+        self.replay_next_btn.setEnabled(index < total)
+        self.replay_prev_btn.setToolTip(self.c.settings.tr("Nước trước (Phím ←)", "Previous move (←)"))
+        self.replay_next_btn.setToolTip(self.c.settings.tr("Nước sau (Phím →)", "Next move (→)"))
+
     def set_state(self, state, interactive):
+        """Nhận bản chụp trạng thái mới từ server và làm mới toàn bộ màn hình trận đấu.
+
+        Args:
+            state: Từ điển dữ liệu bản tin `STATE` hoặc bản tin Replay/UDP.
+            interactive: True nếu người dùng hiện tại được phép tương tác kéo/chọn quân.
+        """
+        # Lưu mốc monotonic để `tick()` trừ thời gian chính xác giữa hai gói cập nhật.
         self.state = dict(state)
         self.synced = time.monotonic()
         self.board.set_state(state, interactive)
@@ -259,6 +385,7 @@ class MatchView(AmbientBackdrop):
         self.tick()
 
     def update_names(self):
+        """Cập nhật tiêu đề, avatar, tên kỳ thủ, chiều `EvalBar` và quân đã ăn theo hướng bàn cờ."""
         s = self.state
         white = s.get("white", "White")
         black = s.get("black", "Black")
@@ -277,12 +404,15 @@ class MatchView(AmbientBackdrop):
         self.bottom_captured.update()
 
     def tick(self):
+        """Cập nhật đồng hồ và kiểu sáng/tối lượt đi mỗi 100ms dựa trên thời gian đơn điệu."""
         for side, clock in [
             ("white", self.top_clock if self.board.flipped else self.bottom_clock),
             ("black", self.bottom_clock if self.board.flipped else self.top_clock),
         ]:
-            active = self.c.playing and not self.state.get("paused") and self.state.get("turn") == side
+            running = (self.c.playing or self.c.watching) and not self.state.get("paused") and not self.state.get("terminal") and not self.state.get("result")
+            active = running and self.state.get("turn") == side
             want_role = "clockActive" if active else "clockIdle"
+            # Chỉ unpolish/polish khi objectName thực sự đổi để tránh giật hiệu năng mỗi 100ms.
             if clock.objectName() != want_role:
                 clock.setObjectName(want_role)
                 clock.style().unpolish(clock)
@@ -291,16 +421,19 @@ class MatchView(AmbientBackdrop):
             if self.state.get("time_control", "untimed") == "untimed":
                 clock.setText("∞")
                 continue
+            # Nội suy thời gian còn lại bằng `time.monotonic()` để không bị lệch khi đổi giờ hệ thống.
             if active:
                 ms -= (time.monotonic() - self.synced) * 1000
             seconds = max(0, ceil(ms / 1000))
             clock.setText(f"{seconds // 60:02}:{seconds % 60:02}")
 
     def flip(self):
+        """Đảo chiều bàn cờ cục bộ và hoán đổi lại nhãn thông tin, đồng hồ, quân đã ăn."""
         self.board.set_orientation(not self.board.flipped)
         self.update_names()
 
     def send_chat(self):
+        """Gửi tin nhắn vào đúng kênh (`spectator` khi xem UDP, `match` khi đang đấu)."""
         text = self.chat_input.text().strip()
         if text and self.chat_input.isEnabled():
             self.c.send("CHAT", room_id=self.c.room,

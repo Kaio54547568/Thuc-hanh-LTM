@@ -164,20 +164,53 @@ static void broadcast_tournament_state(const Tournament *t, int extra_slot) {
     cJSON_Delete(ev);
 }
 
+/* Tìm lại client_slot online theo định danh (user_id / username) để không mất suất sau RESUME. */
+static int resolve_online_slot(const TPlayer *p) {
+    if (!p || p->is_ai) return -1;
+    if (p->client_slot >= 0 && p->client_slot < MAX_CLIENTS &&
+        clients[p->client_slot].fd != NET_INVALID && !clients[p->client_slot].closing) {
+        if ((p->user_id > 0 && clients[p->client_slot].user_id == p->user_id) ||
+            (p->user_id == 0 && strcmp(clients[p->client_slot].name, p->name) == 0)) {
+            return p->client_slot;
+        }
+    }
+    for (int k = 0; k < MAX_CLIENTS; k++) {
+        if (clients[k].fd == NET_INVALID || clients[k].closing || !clients[k].name[0]) continue;
+        if (p->user_id > 0) {
+            if (clients[k].user_id == p->user_id) return k;
+        } else {
+            if (clients[k].user_id == 0 && strcmp(clients[k].name, p->name) == 0) return k;
+        }
+    }
+    return -1;
+}
+
 /**
  * @brief Khởi chạy một cặp đấu (hỗ trợ Người vs Người, Người vs AI, AI vs AI và xử thua walkover).
- * @param t Con trỏ giải đấu chứa cặp đấu.
- * @param m Con trỏ cặp đấu cần khởi chạy và cập nhật trạng thái.
+ * @return 1 nếu khởi chạy/walkover hợp lệ, 0 nếu lỗi hệ thống/DB (tuyệt đối không xử thắng giả).
  */
-static void launch_match(Tournament *t, TMatch *m) {
+static int launch_match(Tournament *t, TMatch *m, int *out_err, int defer_emit, int *out_room) {
+    if (out_err) *out_err = 0;
+    if (out_room) *out_room = -1;
     /* Bước 1: Kiểm tra trạng thái online và rảnh phòng của từng đấu thủ trong cặp. */
     TPlayer *p0 = &t->players[m->p_idx[0]];
     TPlayer *p1 = &t->players[m->p_idx[1]];
 
+    if (!p0->is_ai) {
+        int resolved0 = resolve_online_slot(p0);
+        if (resolved0 >= 0) p0->client_slot = resolved0;
+    }
+    if (!p1->is_ai) {
+        int resolved1 = resolve_online_slot(p1);
+        if (resolved1 >= 0) p1->client_slot = resolved1;
+    }
+
     int s0 = (!p0->is_ai && p0->client_slot >= 0 && clients[p0->client_slot].fd != NET_INVALID &&
-              clients[p0->client_slot].room < 0) ? p0->client_slot : -1;
+              !clients[p0->client_slot].closing && clients[p0->client_slot].room < 0)
+             ? p0->client_slot : -1;
     int s1 = (!p1->is_ai && p1->client_slot >= 0 && clients[p1->client_slot].fd != NET_INVALID &&
-              clients[p1->client_slot].room < 0) ? p1->client_slot : -1;
+              !clients[p1->client_slot].closing && clients[p1->client_slot].room < 0)
+             ? p1->client_slot : -1;
 
     /* Bước 2: Nếu cả hai là AI hoặc đều đã thoát/bận thì chốt thắng ngay để nhánh đấu không bị kẹt. */
     if ((p0->is_ai && p1->is_ai) || (s0 < 0 && s1 < 0)) {
@@ -186,7 +219,7 @@ static void launch_match(Tournament *t, TMatch *m) {
         storage_tournament_save_match(&db, t->id, m->round_num, m->slot_num,
                                       p0->user_id, p1->user_id, 0,
                                       t->players[m->winner_p_idx].user_id, "done");
-        return;
+        return 1;
     }
 
     /* Bước 3: Nếu một bên rời giải hoặc mất kết nối trước khi mở vòng thì xử thắng walkover cho bên còn lại. */
@@ -196,7 +229,7 @@ static void launch_match(Tournament *t, TMatch *m) {
         storage_tournament_save_match(&db, t->id, m->round_num, m->slot_num,
                                       p0->user_id, p1->user_id, 0,
                                       t->players[m->winner_p_idx].user_id, "done");
-        return;
+        return 1;
     }
     if (!p1->is_ai && s1 < 0) {
         m->winner_p_idx = m->p_idx[0];
@@ -204,16 +237,18 @@ static void launch_match(Tournament *t, TMatch *m) {
         storage_tournament_save_match(&db, t->id, m->round_num, m->slot_num,
                                       p0->user_id, p1->user_id, 0,
                                       t->players[m->winner_p_idx].user_id, "done");
-        return;
+        return 1;
     }
 
     /* Bước 4: Tạo phòng cờ chế độ "tournament" qua match_create_room() (truyền -1 cho phía AI). */
     int r = match_create_room(p0->is_ai ? -1 : s0, p1->is_ai ? -1 : s1,
                               "tournament", t->time_control, "");
     if (r < 0) {
-        m->winner_p_idx = m->p_idx[0];
-        snprintf(m->status, sizeof(m->status), "done");
-        return;
+        /* Loi he thong / DB: tuyet doi KHONG tu xu thang gia; giu trang thai pending. */
+        if (out_err) *out_err = r;
+        log_write(LOG_ERROR, "Tournament %d round %d slot %d failed to create room (err=%d)",
+                  t->id, m->round_num, m->slot_num, r);
+        return 0;
     }
 
     /* Bước 5: Liên kết game_id với giải trong SQLite, phát STATE đầu trận và gắn AI (mức 2) nếu cần. */
@@ -223,10 +258,14 @@ static void launch_match(Tournament *t, TMatch *m) {
     storage_tournament_save_match(&db, t->id, m->round_num, m->slot_num,
                                   p0->user_id, p1->user_id, m->game_id, 0, "playing");
 
-    state(r, "", "");
-    if (p0->is_ai || p1->is_ai) {
-        match_bind_ai(r, 2, p0->is_ai ? 0 : 1);
+    if (out_room) *out_room = r;
+    if (!defer_emit) {
+        state(r, "", "");
+        if (p0->is_ai || p1->is_ai) {
+            match_bind_ai(r, 2, p0->is_ai ? 0 : 1);
+        }
     }
+    return 1;
 }
 
 /**
@@ -276,8 +315,50 @@ static void advance_tournament_if_ready(Tournament *t) {
             nm->winner_p_idx = -1;
             snprintf(nm->status, sizeof(nm->status), "pending");
         }
+        int failed_launch = 0;
         for (int idx = first_new_idx; idx < t->match_count; idx++) {
-            launch_match(t, &t->matches[idx]);
+            if (!launch_match(t, &t->matches[idx], NULL, 0, NULL)) {
+                failed_launch = 1;
+            }
+        }
+        if (failed_launch) break;
+    }
+}
+
+void tournament_on_client_resume(int client_idx, int user_id, const char *name) {
+    if (client_idx < 0 || client_idx >= MAX_CLIENTS || !name || !*name) return;
+    for (int k = 0; k < MAX_TOURNAMENTS; k++) {
+        Tournament *t = &tournaments[k];
+        if (!t->active || strcmp(t->status, "finished") == 0 || strcmp(t->status, "aborted") == 0) continue;
+        for (int p = 0; p < t->player_count; p++) {
+            if (!t->players[p].active || t->players[p].is_ai) continue;
+            int matched = (user_id > 0)
+                ? (t->players[p].user_id == user_id)
+                : (t->players[p].user_id == 0 && strcmp(t->players[p].name, name) == 0);
+            if (matched) {
+                t->players[p].client_slot = client_idx;
+            }
+        }
+    }
+}
+
+void tournament_tick(void) {
+    for (int k = 0; k < MAX_TOURNAMENTS; k++) {
+        Tournament *t = &tournaments[k];
+        if (!t->active || strcmp(t->status, "running") != 0) continue;
+        int launched_any = 0;
+        for (int m = 0; m < t->match_count; m++) {
+            TMatch *tm = &t->matches[m];
+            if (tm->round_num == t->round && strcmp(tm->status, "pending") == 0) {
+                if (launch_match(t, tm, NULL, 0, NULL)) {
+                    launched_any = 1;
+                }
+            }
+        }
+        if (launched_any) {
+            advance_tournament_if_ready(t);
+            broadcast_tournament_state(t, -1);
+            lobby();
         }
     }
 }
@@ -298,7 +379,8 @@ int tournament_is_command(const char *type) {
  */
 int tournament_is_playing(int client_idx) {
     for (int k = 0; k < MAX_TOURNAMENTS; k++) {
-        if (!tournaments[k].active || strcmp(tournaments[k].status, "finished") == 0) continue;
+        if (!tournaments[k].active || strcmp(tournaments[k].status, "finished") == 0 ||
+            strcmp(tournaments[k].status, "aborted") == 0) continue;
         if (find_player_in_tournament(&tournaments[k], client_idx) >= 0) return 1;
     }
     return 0;
@@ -530,7 +612,14 @@ void tournament_handle(int i, const cJSON *req) {
             return;
         }
 
-        /* Bước 1: Nếu bật fill_ai, điền thêm bot AI cho đủ 4 hoặc 8 suất tham dự. */
+        /* Bước 1: Lưu trạng thái 'running' vào SQLite trước khi phát khởi động giải. */
+        if (!storage_tournament_set_status(&db, t->id, "running")) {
+            error(i, "STORAGE_ERROR", req);
+            return;
+        }
+
+        int orig_player_count = t->player_count;
+        /* Nếu bật fill_ai, điền thêm bot AI cho đủ 4 hoặc 8 suất tham dự. */
         int ai_num = 1;
         while (t->player_count < t->max_players) {
             TPlayer *ai_p = &t->players[t->player_count++];
@@ -557,10 +646,54 @@ void tournament_handle(int i, const cJSON *req) {
             snprintf(tm->status, sizeof(tm->status), "pending");
         }
 
-        /* Bước 3: Phản hồi OK, khởi chạy toàn bộ cặp vòng 1, tự đẩy nhánh nếu có walkover/AI vs AI và phát trạng thái. */
+        /* Bước 3: Khởi tạo toàn bộ phòng vòng 1 (rollback sạch nếu lỗi DB/tài nguyên), rồi gửi OK trước STATE. */
+        int launched_rooms[4] = {-1, -1, -1, -1};
+        int fail_err = 0;
+        int failed = 0;
+        for (int m = 0; m < pairs; m++) {
+            int err = 0;
+            if (!launch_match(t, &t->matches[m], &err, 1, &launched_rooms[m])) {
+                failed = 1;
+                if (!fail_err) fail_err = err;
+                break;
+            }
+        }
+
+        if (failed) {
+            /* Rollback sạch các phòng đã mở ở vòng 1 nếu có lỗi cấp phòng/DB; không xử thắng giả. */
+            for (int m = 0; m < pairs; m++) {
+                int r = launched_rooms[m];
+                if (r >= 0 && rooms[r].active) {
+                    storage_finish(&db, rooms[r].game, "aborted", "tournament_start_failed");
+                    for (int side = 0; side < 2; side++) {
+                        int pi = rooms[r].players[side];
+                        if (pi >= 0) clients[pi].room = -1;
+                    }
+                    rooms[r].active = 0;
+                }
+            }
+            snprintf(t->status, sizeof(t->status), "waiting");
+            t->round = 0;
+            t->match_count = 0;
+            t->winner_p_idx = -1;
+            t->player_count = orig_player_count;
+            storage_tournament_set_status(&db, t->id, "waiting");
+            error(i, (fail_err == -1) ? "SERVER_FULL" : "STORAGE_ERROR", req);
+            return;
+        }
+
+        /* Gửi OK cho host TRƯỚC rồi mới phát STATE các bàn đấu vòng 1. */
         reply(i, "OK", req, NULL);
         for (int m = 0; m < pairs; m++) {
-            launch_match(t, &t->matches[m]);
+            int r = launched_rooms[m];
+            if (r >= 0 && rooms[r].active) {
+                TPlayer *p0 = &t->players[t->matches[m].p_idx[0]];
+                TPlayer *p1 = &t->players[t->matches[m].p_idx[1]];
+                state(r, "", "");
+                if (p0->is_ai || p1->is_ai) {
+                    match_bind_ai(r, 2, p0->is_ai ? 0 : 1);
+                }
+            }
         }
         advance_tournament_if_ready(t);
         broadcast_tournament_state(t, i);

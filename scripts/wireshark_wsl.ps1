@@ -1,3 +1,16 @@
+﻿# wireshark_wsl.ps1 - Tiện ích bắt gói TCP/UDP từ WSL2 và phát sang Wireshark Windows
+#
+# Mục đích:
+#   Hỗ trợ bắt lưu lượng loopback ('lo') của WSL2 khi server C và chess-bridge chạy trong Linux,
+#   đồng thời tự nạp Lua dissector chess_dissector.lua để giải mã khung TCP 4-byte và UDP Spectator.
+#
+# Luồng xử lý chính:
+#   1. Xác định cổng TCP (mặc định 5555), cổng UDP = Port + 1 (5556) và bộ lọc BPF.
+#   2. Sao chép chess_dissector.lua vào thư mục plugins của Wireshark Windows nếu tìm thấy.
+#   3. Nếu truyền -OutFile: chạy tcpdump trong WSL2 lưu tệp .pcap rồi mở bằng Wireshark.
+#   4. Nếu không truyền -OutFile: truyền luồng pcap trực tiếp (stdout -> stdin) sang Wireshark live.
+#
+# Người phụ trách: Nguyễn Sĩ Lộc (STT 17a Wireshark Lua Dissector & tiện ích bắt gói WSL).
 <#
 .SYNOPSIS
     Mo Wireshark tren Windows va bat goi TCP/UDP truc tiep tu giao dien loopback cua WSL2.
@@ -17,23 +30,27 @@ param(
     [int]$Seconds = 0
 )
 
+# Bước 1: Tính cổng UDP đi kèm (TCP + 1), bộ lọc BPF và đường dẫn cài đặt plugin Wireshark
 $udpPort = $Port + 1
 $filter = "tcp port $Port or udp port $udpPort"
 $wireshark = "C:\Program Files\Wireshark\Wireshark.exe"
 $pluginSrc = Join-Path $PSScriptRoot "chess_dissector.lua"
 $pluginDir = Join-Path $env:APPDATA "Wireshark\plugins"
 
+# Bước 2: Tự động nạp Lua dissector vào thư mục plugins của người dùng để Wireshark nhận diện ngay
 if (Test-Path $pluginSrc) {
     New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
     Copy-Item -Path $pluginSrc -Destination (Join-Path $pluginDir "chess_dissector.lua") -Force
     Write-Host "[OK] Da nap dissector: $pluginDir\chess_dissector.lua"
 }
 
+# Bước 3: Xác minh Wireshark đã được cài đặt tại đường dẫn chuẩn trên Windows
 if (-not (Test-Path $wireshark)) {
     Write-Error "Khong tim thay Wireshark tai $wireshark. Hay cai dat Wireshark truoc."
     exit 1
 }
 
+# Bước 4: Chế độ ghi tệp .pcap qua WSL2 tcpdump (-U ghi unbuffered để không mất gói cuối)
 if ($OutFile) {
     $absOut = [System.IO.Path]::GetFullPath($OutFile)
     $wslOut = (wsl wslpath -a ($absOut -replace '\\', '/')).Trim()
@@ -47,6 +64,7 @@ if ($OutFile) {
     exit 0
 }
 
+# Bước 5: Chế độ stream trực tiếp luồng pcap từ WSL2 vào stdin của Wireshark (-k -i -)
 Write-Host "[LIVE] Dang stream '$filter' tu WSL ($Interface) -> Wireshark Windows (Ctrl+C de dung)..."
 $displayFilter = "chess_tcp || chess_udp || tcp.port == $Port || udp.port == $udpPort"
 
@@ -62,13 +80,14 @@ $psiWs.Arguments = "-k -i - -Y `"$displayFilter`""
 $psiWs.UseShellExecute = $false
 $psiWs.RedirectStandardInput = $true
 
+# Khởi chạy hai tiến trình song song và nối ống nhị phân BaseStream để không hỏng dữ liệu pcap
 $pTcp = [System.Diagnostics.Process]::Start($psiTcpdump)
 $pWs  = [System.Diagnostics.Process]::Start($psiWs)
 
 try {
     $pTcp.StandardOutput.BaseStream.CopyTo($pWs.StandardInput.BaseStream)
 } catch {
-    # Wireshark dong truoc -> ket thuc sach.
+    # Wireshark đóng trước -> kết thúc việc sao chép luồng và dọn tiến trình tcpdump sạch sẽ.
 } finally {
     try { if (-not $pTcp.HasExited) { $pTcp.Kill() } } catch {}
     try { $pWs.StandardInput.Close() } catch {}

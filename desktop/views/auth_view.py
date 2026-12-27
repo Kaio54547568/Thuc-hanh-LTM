@@ -1,4 +1,22 @@
-"""Standalone Kaio Material 3 authentication screen."""
+"""
+auth_view.py - Màn hình đăng nhập & xác thực PySide6 (phong cách Kaio Material 3)
+
+Mục đích module:
+    Hiển thị màn hình chào mừng và biểu mẫu xác thực tách biệt trước khi vào sảnh,
+    đồng thời cho phép người dùng cấu hình máy chủ TCP (địa chỉ IPv4/host và cổng).
+
+Luồng xử lý chính:
+    1. Dựng bố cục 2 cột: cột trái trình bày bàn cờ xem trước + nhãn giao thức;
+       cột phải là thẻ xác thực nổi duy nhất trên màn hình.
+    2. Người dùng nhập tên/mật khẩu rồi chọn đăng nhập (1), đăng ký (2),
+       vào khách (0) hoặc khôi phục phiên gần nhất (3).
+    3. Có thể mở rộng mục cấu hình máy chủ để chỉnh IPv4/port TCP trước khi kết nối.
+    4. Controller bật trạng thái `busy(True)` khi đang gửi/chờ phản hồi xác thực
+       để khóa các nút thao tác, tránh gửi trùng yêu cầu qua socket.
+
+Người phụ trách:
+    Nguyễn Sĩ Lộc (STT 18 Giao diện người dùng PySide6: Đăng nhập, Sảnh, Trận đấu & Replay)
+"""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QLineEdit, QSpinBox, QFormLayout, QWidget
 from desktop.widgets.common import AmbientBackdrop, card, chip
@@ -6,13 +24,21 @@ from desktop.widgets.board_2d import Board2D
 
 
 class AuthView(AmbientBackdrop):
+    """Màn hình xác thực người dùng kèm xem trước bàn cờ và cấu hình kết nối TCP."""
+
     def __init__(self, c):
+        """Khởi tạo giao diện đăng nhập và gắn các sự kiện điều khiển tới controller.
+
+        Args:
+            c: Controller chính của ứng dụng, cung cấp `settings`, các helper dựng
+                widget (`lab`, `btn`) và hàm xử lý (`authenticate`, `toggle_*`).
+        """
         super().__init__(c.settings)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(48, 36, 48, 36)
         layout.setSpacing(48)
 
-        # Left showcase: editorial typography + clean board preview + semantic protocol chips.
+        # Bước 1: Dựng cột trái giới thiệu dự án, bàn cờ mẫu và các chip giao thức.
         hero = QVBoxLayout()
         hero.setSpacing(12)
         hero.addWidget(c.lab("CHESS NETWORK LAB · C11 TCP + UDP", "CHESS NETWORK LAB · C11 TCP + UDP", "eyebrow"))
@@ -40,7 +66,7 @@ class AuthView(AmbientBackdrop):
         hero.addLayout(chips)
         layout.addLayout(hero, 6)
 
-        # Right floating auth card (the single elevated surface on this screen).
+        # Bước 2: Dựng thẻ xác thực nổi duy nhất ở cột phải.
         panel, form = card(floating=True, padding=28, spacing=12)
         panel.setMaximumWidth(450)
         panel.setMinimumWidth(380)
@@ -68,7 +94,9 @@ class AuthView(AmbientBackdrop):
         form.addWidget(self.password)
         form.addSpacing(4)
 
-        # Single filled primary CTA in this region; secondary actions grouped cleanly below.
+        # Bước 3: Gắn các hành động xác thực theo mã chế độ của controller
+        # (1: đăng nhập, 2: đăng ký, 0: vào khách, 3: khôi phục phiên gần nhất).
+        # Chỉ giữ một nút CTA chính dạng filled để phân cấp thị giác rõ ràng.
         self.login = c.btn("Đăng nhập", "Sign in", lambda: c.authenticate(1), primary=True)
         form.addWidget(self.login)
 
@@ -80,6 +108,7 @@ class AuthView(AmbientBackdrop):
         alt_row.addWidget(self.guest, 1)
         form.addLayout(alt_row)
 
+        # Nút khôi phục phiên chỉ hiện khi controller phát hiện token/phiên cũ hợp lệ.
         self.resume = c.btn("Khôi phục phiên gần nhất", "Resume last session", lambda: c.authenticate(3), role="tonal")
         self.resume.setVisible(False)
         form.addWidget(self.resume)
@@ -88,6 +117,7 @@ class AuthView(AmbientBackdrop):
         self.error.hide()
         form.addWidget(self.error)
 
+        # Bước 4: Tạo khung cấu hình máy chủ (IPv4/port TCP) ẩn mặc định để màn hình gọn gàng.
         self.advanced_toggle = c.btn("Cấu hình máy chủ", "Server settings")
         self.advanced_toggle.setCheckable(True)
         form.addWidget(self.advanced_toggle)
@@ -106,6 +136,16 @@ class AuthView(AmbientBackdrop):
         self.advanced.hide()
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
 
+        # Thanh bật/tắt nhanh Nhạc nền và hiệu ứng âm thanh (SFX) ngay trên màn đăng nhập.
+        audio_row = QHBoxLayout()
+        audio_row.setSpacing(10)
+        self.music_btn = c.btn("Nhạc nền: Bật", "BGM: On", c.toggle_music)
+        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound)
+        audio_row.addWidget(self.music_btn, 1)
+        audio_row.addWidget(self.sound_btn, 1)
+        form.addLayout(audio_row)
+
+        # Bước 5: Thanh tiện ích chuyển giao diện Sáng/Tối và ngôn ngữ VI/EN.
         util_row = QHBoxLayout()
         util_row.setSpacing(10)
         util_row.addWidget(c.btn("Sáng / Tối", "Light / Dark", c.toggle_appearance), 1)
@@ -113,8 +153,17 @@ class AuthView(AmbientBackdrop):
         form.addLayout(util_row)
 
         layout.addWidget(panel, 4, Qt.AlignVCenter)
+        # Cho phép nhấn Enter ở ô mật khẩu để gửi yêu cầu đăng nhập ngay.
         self.password.returnPressed.connect(lambda: c.authenticate(1))
 
     def busy(self, busy):
+        """Khóa hoặc mở khóa toàn bộ nút xác thực theo trạng thái chờ phản hồi mạng.
+
+        Lý do: ngăn người dùng nhấn liên tiếp gây gửi trùng gói đăng nhập/đăng ký
+        hoặc mở nhiều kết nối song song khi phiên xác thực trước chưa hoàn tất.
+
+        Args:
+            busy: True khi đang kết nối/chờ server phản hồi, False khi sẵn sàng nhận thao tác.
+        """
         for widget in (self.login, self.register, self.guest, self.resume):
             widget.setEnabled(not busy)

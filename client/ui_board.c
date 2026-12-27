@@ -787,8 +787,18 @@ static void on_offer_reply(GtkButton *button, gpointer data) {
         cJSON_AddBoolToObject(j, "accept", accept);
         client_send_command(j);
     }
-    app.offer_kind = 0;
-    gtk_widget_set_visible(app.offer_banner, FALSE);
+    if (app.queued_offer_kind != 0) {
+        app.offer_kind = app.queued_offer_kind;
+        app.offer_room_id = app.queued_offer_room_id;
+        app.queued_offer_kind = 0;
+        app.queued_offer_room_id = 0;
+        gtk_label_set_text(GTK_LABEL(app.offer_label), app.queued_offer_text);
+        app.queued_offer_text[0] = '\0';
+        gtk_widget_set_visible(app.offer_banner, TRUE);
+    } else {
+        app.offer_kind = 0;
+        gtk_widget_set_visible(app.offer_banner, FALSE);
+    }
 }
 
 /**

@@ -15,6 +15,7 @@
 #include "matchmake.h"
 #include "app.h"
 #include "rating.h"
+#include "tournament.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,8 +103,8 @@ void matchmake_handle(int i, const cJSON *req) {
         return;
     }
 
-    /* Bước 1: Kiểm tra trạng thái rảnh (chưa vào phòng/lời mời/hàng đợi) và tính hợp lệ của time_control. */
-    if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i)) {
+    /* Bước 1: Kiểm tra trạng thái rảnh (chưa vào phòng/lời mời/hàng đợi/giải đấu) và tính hợp lệ của time_control. */
+    if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i) || tournament_is_playing(i)) {
         error(i, "BUSY", req);
         return;
     }
