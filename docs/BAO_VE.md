@@ -1,137 +1,198 @@
-# Hồ sơ Bảo vệ BTL Lập trình mạng — Nhóm 1 (Chess Network Lab v1.0)
+# Kịch bản Bảo vệ & Demo BTL Lập trình mạng — Nhóm 1 (15–20 phút)
 
-**Thời lượng bảo vệ:** 15–20 phút (≤ 3 phút kiến trúc + ~10 phút demo & công cụ mạng + ~5–7 phút vấn đáp cá nhân).  
-**Đề tài 4:** *Xây dựng ứng dụng chơi game trực tuyến dạng theo lượt (Cờ vua)* — **Thang điểm tối đa: 29–41 điểm**.
-
----
-
-## 1. Bảng Phân công & Hình thức Đánh giá (Theo đúng mẫu GV)
-
-> **Lưu ý:** Toàn bộ 18 hạng mục dưới đây đã hoàn thiện và kiểm thử tự động; nhóm đăng ký **"Demo và vấn đáp"** để đánh giá trên 100% thang điểm.
-
-| STT | Tính năng (theo tiêu chí Đề tài 4) | Thang điểm | Thành viên phụ trách | Hình thức đánh giá | File mã nguồn chính |
-|---:|---|---:|---|---|---|
-| 1 | Xử lý truyền dòng TCP (framing 4B big-endian, tách/gộp gói, partial send/recv) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `common/protocol.c/.h`, `tests/integration.py` |
-| 2 | Cài đặt cơ chế vào/ra socket trên server (`poll()` non-blocking, đa client, RTT, stress-test) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `common/net.c/.h`, `server/main.c`, `tests/stress_test.py` |
-| 3 | Đăng ký và quản lý tài khoản (OpenSSL PBKDF2-HMAC-SHA256 + salt, validate) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/auth.c`, `server/crypto.c`, `server/storage.c` |
-| 4 | Đăng nhập, quản lý phiên & khôi phục kết nối (session token 64-hex, reconnect grace 15s) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/auth.c`, `server/main.c`, `server/match.c` |
-| 5 | Cung cấp danh sách người chơi sẵn sàng (Lobby snapshot, Elo, trạng thái, RTT) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c`, `desktop/views/lobby_view.py` |
-| 6 | Chuyển lời thách đấu (hàng đợi tối đa 8 lời mời theo thứ tự `queue_pos`, hết hạn 30s) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c` (`handle_request` CHALLENGE) |
-| 7 | Từ chối / Nhận lời thách đấu (chọn đối thủ theo `invite_id`, tự đóng lời mời thừa) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c` (`ACCEPT`/`DECLINE`, `close_invite_slot`) |
-| 8 | Chuyển thông tin nước đi & quản lý phòng 1–1 (đồng bộ `STATE`, idempotency `request_id`) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/match.c`, `client/net_worker.c` |
-| 9 | Kiểm tra tính hợp lệ của nước đi (luật cờ vua FIDE đầy đủ, nhập thành, en passant, phong cấp) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c/.h`, `tests/test_core.c` |
-| 10 | Xác định kết quả ván cờ (chiếu hết, stalemate, lặp 3 lần, 50 nước, thiếu quân, timeout, disconnect) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c`, `server/match.c` |
-| 11 | Ghi log hoạt động realtime (timestamp, `NET/INFO/WARN/ERROR`, 2 chiều `RECV`/`SEND` + byte, ẩn mật khẩu/token, file log) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/log.c/.h`, `server/main.c`, `server/udp.c` |
-| 12 | Chuyển kết quả và biên bản ván cờ (`GAME_OVER`, biến động Elo, xuất chuẩn PGN) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/match.c` (`end_room`, `handle_export_pgn`) |
-| 13 | Lưu thông tin ván đấu, thống kê & phát lại (SQLite 6 bảng, `PROFILE`/`HISTORY`/`REPLAY` slider) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/storage.c/.h`, `desktop/main.py`, `client/ui_replay.c` |
-| 14 | Xây dựng hệ thống tính điểm Elo ($K=32$, lưu `elo_history`, BXH `LEADERBOARD`) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/rating.c/.h`, `server/match.c` |
-| 15 | Xin ngừng ván cờ / tạm dừng / mời hòa (`RESIGN`, `PAUSE_REQ/RES`, `RESUME_GAME`, `DRAW_*`) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/views/match_view.py` |
-| 16 | Xin đấu lại người chơi vừa chơi (`REMATCH_REQ/RES`, tự đổi màu quân & giữ cấu hình giờ) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c` (`handle_rematch`), `desktop/main.py` |
-| 17 | **Chức năng nâng cao** (UDP Spectator `≤1400B` + `seq`, AI Alpha-Beta chạy nền `pthread` + `HINT` + `eval_cp`, Custom FEN, Đồng hồ 10/20/30p, Ghép trận Elo, Giải đấu Knockout, Chat 2 kênh) | 10đ | **Khánh, Việt, Lộc** | Demo và vấn đáp | `server/udp.c`, `server/ai.c`, `server/matchmake.c`, `server/tournament.c`, `server/clock.c` |
-| 18 | **Giao diện đồ họa** (PySide6 native Windows + SVG 2 bộ quân + 3 theme + animation + vua chiếu đỏ + song ngữ VI/EN + badge RTT/UDP, giữ song song GTK 4) | 3đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `desktop/*`, `client/bridge.c`, `client/*` |
+**Đề tài 4:** *Xây dựng ứng dụng chơi game trực tuyến dạng theo lượt (Cờ vua — Chess Network Lab v1.0)*  
+**Thành viên Nhóm 1 (Tổng điểm phân bổ: 41 / 41đ — Khớp 100% Phiếu nhóm 1 đã nộp):**
+1. **Đinh Ngọc Khánh** — MSSV `20235752` — **14 điểm** *(12đ cơ bản + 2đ nâng cao: TCP Server `poll()`, Heartbeat/RTT, Auth PBKDF2/15s Resume, Lobby & Invite Queue, Logging 2 chiều, Chịu tải 128 clients, Web Gateway)*
+2. **Tạ Hoàng Việt** — MSSV `20235872` — **13 điểm** *(10đ cơ bản + 3đ nâng cao: Framing 4B & Giao thức/Ngoại lệ, Luật FIDE & Xác định kết quả, SQLite 6 bảng & Replay, Elo K-động & BXH/Biểu đồ, Ghép trận Elo, AI `pthread` + Hint + FEN, Giải đấu Knockout)*
+3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **14 điểm** *(9đ cơ bản + 5đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh SFX/BGM + GTK 4)*
 
 ---
 
-## 2. Kịch bản Trình bày Kiến trúc Hệ thống (Đúng ≤ 3 phút)
+## TIMELINE TỔNG THỂ (18 PHÚT — DỰ PHÒNG 2 PHÚT)
 
-### Phút 0:00 – 1:00 | Tổng quan & Công nghệ
-- **Kiến trúc Client–Server lai TCP + UDP**, toàn bộ tầng socket viết thuần bằng **C11 + POSIX Socket / Winsock** (không dùng framework mạng cấp cao).
-- **Kênh TCP (`:5555`)** cho mọi nghiệp vụ tin cậy: Auth, Lobby, Invite Queue, Nước đi, Chat, Replay, Giải đấu.
-- **Kênh UDP (`:5556`)** cho luồng **Khách vãng lai xem trận đấu** (`UDP_HELLO` keep-alive 5s, `UDP_STATE ≤ 1400 byte`, chống đảo gói bằng số thứ tự `seq`).
-- **Thư viện hỗ trợ chuẩn:** OpenSSL (`-lcrypto` cho PBKDF2-HMAC-SHA256 & `RAND_bytes`), POSIX Threads (`-pthread` tách AI chạy nền), SQLite 3 (6 bảng, prepared statements + transaction), `cJSON`, Giao diện **PySide6** (bọc trực tiếp `client/net_worker.c` qua `client/bridge.c`) và **GTK 4**.
-
-### Phút 1:00 – 2:00 | Luồng dữ liệu & Framing
-```text
-TCP Frame:  [ 4 byte uint32 big-endian (htonl/ntohl) ] [ N byte JSON UTF-8 ]   (1 <= N <= 65536)
-UDP Packet: [ JSON UTF-8 "magic":"CHESSUDP","type":"UDP_STATE","seq":k,... ]   (<= 1400 byte, không phân mảnh MTU)
-```
-- Vì TCP là **dòng byte (byte stream)**, `Stream` (256 KB) gom dữ liệu cho đến khi đủ `4 + N` byte → xử lý trọn vẹn cả trường hợp 1 gói bị chia nhỏ lẫn nhiều gói bị gộp chung.
-- Mọi lệnh có `request_id` (1–64 byte) để đối chiếu phản hồi và chống gửi đúp (**Idempotency**) cho `MOVE`/`RESIGN`.
-
-### Phút 2:00 – 3:00 | Đồng thời (`poll()` + `pthread`) & Độ tin cậy
-- Server dùng **1 vòng lặp `poll()` non-blocking** phục vụ đồng thời TCP listener + **128 client (64 phòng đấu 1–1 & 128 khán giả UDP)** + UDP socket; slow client tràn buffer bị ngắt riêng (`SEND_OVERFLOW`), client im lặng quá 20s được server chủ động `PING` thăm dò (`PING_PROBE`) và ngắt sau 10s không phản hồi (`HEARTBEAT_TIMEOUT`).
-- **Phân định ngôn ngữ minh bạch:** Toàn bộ Backend Server (`chess-server`), tầng mạng Client (`net_worker.c`, `chess-bridge`) và Client GTK 4 viết **100% thuần C11**; chỉ lớp vỏ giao diện Desktop nâng cao (`desktop/`, Kaio Material 3 Light/Dark) dùng **Python/PySide6** gọi `chess-bridge` C (không tự mở socket).
-- AI Alpha-Beta chạy trên **luồng nền `pthread`** (sao chép thế cờ → đẩy kết quả qua `pthread_mutex_t`) để không làm khựng các trận PvP khác.
-- Server luôn là nguồn sự thật duy nhất (**Authoritative Server**): thử nước đi trên bản sao → commit SQLite transaction → mới phát `STATE` & `UDP_STATE`.
+| Khung giờ | Giai đoạn | Người nói chính | Người thao tác hỗ trợ |
+|---|---|---|---|
+| **00:00 – 01:30** (1.5p) | **Phần 1:** Giới thiệu đề tài & Bảng phân công (100% *Demo và vấn đáp*, 14/13/14đ) | **Khánh** | Việt mở sẵn file Excel/Bảng phân công |
+| **01:30 – 04:30** (3.0p) | **Phần 2:** Trình bày Kiến trúc Hệ thống *(tuyệt đối ≤ 3 phút)* | **Khánh** (1p) → **Việt** (1p) → **Lộc** (1p) | Mở sơ đồ `docs/KIEN_TRUC.md` |
+| **04:30 – 13:30** (9.0p) | **Phần 3:** Demo thực tế + Công cụ mạng (Wireshark, Log, SQLite, Proof, Stress) | **Ai phụ trách mục nào thì trực tiếp bấm & giải thích mục đó** | 2 bạn còn lại phối hợp đóng vai đối thủ / khán giả |
+| **13:30 – 18:30** (5.0p) | **Phần 4:** Vấn đáp cá nhân & Mở code theo yêu cầu GV | **Khánh / Việt / Lộc** (từng người trả lời phần mình) | Mở sẵn đúng file nguồn trong VS Code |
 
 ---
 
-## 3. Checklist Chuẩn bị & Kịch bản Demo 10 phút (Kèm Công cụ Mạng)
+## CHUẨN BỊ MÔI TRƯỜNG TRƯỚC KHI VÀO PHÒNG (5 PHÚT TRƯỚC GIỜ G)
 
-### Chuẩn bị sẵn 4 cửa sổ trước khi vào phòng bảo vệ
-1. **Terminal 1 (Server + Log realtime):**
-   ```bash
-   # Trên WSL Ubuntu (chấp nhận cả LAN bằng 0.0.0.0)
-   ./build/chess-server 0.0.0.0 5555 chess.db server.log
+Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-LTM`):
+
+1. **Terminal 1 — Server C + Log 2 chiều realtime:**
+   ```powershell
+   wsl ./build/chess-server 0.0.0.0 5555 chess.db server.log
    ```
-2. **Wireshark + Lua Dissector (`scripts/chess_dissector.lua`):**
-   - Đã cài sẵn dissector tại `%APPDATA%\Wireshark\plugins\chess_dissector.lua` → Wireshark hiển thị thẳng cột **`CHESS-TCP`** (tách rõ 4-byte length + `type` + `request_id` + JSON) và **`CHESS-UDP`** (tách `room_id`, `seq`, `ply`, kích thước `≤1400B`).
-   - **Nếu demo 1 máy (Server chạy trong WSL2):** chạy trực tiếp 1 lệnh PowerShell để live-stream từ card `lo` của WSL2 sang Wireshark Windows:
-     ```powershell
-     .\scripts\wireshark_wsl.ps1
-     ```
-   - **Nếu demo 2 máy qua LAN/Wi-Fi:** mở Wireshark chọn card Wi-Fi/Ethernet và đặt Display Filter: `chess_tcp || chess_udp || tcp.port == 5555 || udp.port == 5556`
-3. **2 cửa sổ Desktop PySide6** (trên 2 máy hoặc 2 cửa sổ cạnh nhau):
+2. **Terminal 2 — Wireshark + Lua Dissector (`CHESS-TCP` / `CHESS-UDP`):**
+   ```powershell
+   .\scripts\wireshark_wsl.ps1
+   ```
+3. **2–3 cửa sổ Desktop Kaio PySide6** (chỉnh nhỏ hoặc tắt tạm nhạc nền lúc nói, bật lên vài giây khi giới thiệu âm thanh):
    ```powershell
    python -m desktop.main
    ```
-4. **DB Browser for SQLite** (hoặc terminal `sqlite3 chess.db`) + **Terminal 2** chạy script chứng minh tầng mạng.
-
-### Trình tự Demo mượt trong 10 phút
-| Bước | Thời lượng | Thao tác Demo | Bằng chứng cần chỉ cho thầy |
-|---|---:|---|---|
-| **B1** | 1.5 phút | **Đăng ký & Đăng nhập** 2 tài khoản (`Loc`, `Viet`) | Mở **SQLite** chỉ bảng `users`: `password_hash` đã băm PBKDF2 + salt; chỉ **Log Server** `RECV REGISTER/LOGIN` không hề lộ mật khẩu. |
-| **B2** | 1.5 phút | **Lobby, Hàng đợi lời mời & Đồng hồ 10/20/30p**: gửi lời mời, đổi giờ 10 phút, nhận lời tạo phòng | Chỉ **Lobby** hiện Elo + trạng thái + `RTT TCP ms`; chỉ `ss -tulnp \| grep chess` hoặc `netstat -ano \| findstr "5555 5556"` (1 PID mở cả TCP :5555 & UDP :5556). |
-| **B3** | 2.0 phút | **Chơi 1–1 & Xem trực tiếp qua UDP**: máy thứ 3 vào tab Live → `WATCH_JOIN`; 2 máy đi 4 nước Fool's Mate (`f2f3 e7e5 g2g4 d8h4#`) | Chỉ **Wireshark**: TCP 4-byte framing (`00 00 00 xx` + JSON) và gói **UDP :5556** (`UDP_HELLO`, `UDP_STATE ≤ 1400B`, `seq` tăng dần); chỉ hiệu ứng **vua đỏ**, badge **UDP Live · seq #**, biến động **Elo (+16/-16)** và **Replay slider + Xuất PGN**. |
-| **B4** | 1.5 phút | **Tính năng nâng cao**: Đấu **AI** (chỉ log `AI_THREAD start/done` chứng minh `pthread`) + bấm **Gợi ý (`HINT`)** + thanh `eval_bar` + **Custom FEN** phong cấp / **Giải đấu Knockout** | Chỉ **Log Server** thấy AI chạy trên luồng nền song song không chặn client khác. |
-| **B5** | 2.0 phút | **Chứng minh các ca không bấm được trên GUI** — chạy trực tiếp 1 lệnh: `python3 scripts/demo_network_proof.py --host 127.0.0.1 --port 5555 --db chess.db` | Cho thầy thấy trực tiếp trên terminal + Wireshark: **split frame 1 byte/lần**, **coalesced frame**, **ngắt riêng client gửi > 65536B**, **idempotency trùng `request_id`**, **chặn gian lận sai lượt/phạm luật**, **rớt mạng & `RESUME` 15s**. |
-| **B6** | 1.5 phút | **Chịu tải server (cả lớp thử) & cấu hình phần cứng** — chạy `python3 tests/stress_test.py --clients 64` | Chỉ số liệu thật: **64 client đồng thời** (20 phòng PvP + 16 UDP spectator + 4 giải đấu + 4 client độ trễ cao), `avg RTT 32ms / p95 55.5ms`, `Peak RSS 9.6 MB`, giới hạn `MAX_CLIENTS=128 / MAX_ROOMS=64` trên máy 12 cores / 7.6 GB RAM. |
-
-### Lệnh SQLite kiểm tra nhanh lúc demo
-```bash
-sqlite3 -header -column chess.db "SELECT id, username, substr(password_hash,1,36)||'...' AS hash, elo, wins, losses FROM users LIMIT 10;"
-sqlite3 -header -column chess.db "SELECT id, white, black, mode, time_control, result, reason FROM games ORDER BY id DESC LIMIT 5;"
-sqlite3 -header -column chess.db "SELECT game_id, ply, uci, san, eval_cp FROM moves ORDER BY game_id DESC, ply ASC LIMIT 10;"
-```
+4. **DB Browser for SQLite** mở sẵn file `chess.db` (tab *Browse Data* để sẵn bảng `users`, `games`, `moves`, `elo_history`).
+5. **Terminal 3** để chạy sẵn 2 lệnh chứng minh tầng mạng & chịu tải:
+   - `wsl python3 scripts/demo_network_proof.py`
+   - `wsl python3 tests/stress_test.py --clients 64`
+   - *(Tùy chọn nếu thầy muốn cho cả lớp vào thử)*: `.\scripts\start_public_demo.ps1` → gửi link `https://....trycloudflare.com` lên nhóm lớp.
+6. **VS Code** mở sẵn 3 nhóm tab code theo từng thành viên để thầy hỏi đâu chỉ ngay tới đó.
 
 ---
 
-## 4. Bộ Câu hỏi Vấn đáp Dự kiến & Vị trí Mở Code Nhanh
+## PHẦN 1 — GIỚI THIỆU TÍNH NĂNG & PHÂN CÔNG (00:00 – 01:30 | Khánh nói chính)
 
-### A. Đinh Ngọc Khánh (TCP Server `poll()`, Auth/OpenSSL, Reconnect 15s, Invite Queue, Logging, Stress-test)
-1. **Tại sao chọn `poll()` đơn luồng cho I/O mạng thay vì tạo 1 thread cho mỗi client?**
-   - *Trả lời:* Tránh overhead tạo hàng chục thread và tránh race condition/deadlock trên dữ liệu dùng chung (`clients[]`, `rooms[]`, `lobby`). Với `O_NONBLOCK` + `Stream` out-buffer + `POLLOUT`, 1 client mạng chậm không thể chặn toàn server; nếu buffer tràn `256 KB` thì server tự ngắt riêng slow client đó.
-   - *Mở code:* `server/main.c` (`main` → vòng lặp `while (running)` + `net_poll`).
-2. **Xử lý rớt mạng giữa trận như thế nào? Chống kẻ khác chiếm tên lúc rớt mạng ra sao?**
-   - *Trả lời:* Khi đăng nhập/HELLO thành công, server sinh `session_token` 64-hex bằng OpenSSL `RAND_bytes`. Khi rớt TCP giữa trận, `disconnect_client()` giữ phòng trong `15s` (`disconnect_at[side]`), đồng thời `auth_name_in_grace()` chặn mọi người khác dùng `HELLO` chiếm tên đó. Người chơi gửi `RESUME` kèm token hợp lệ trong 15s sẽ được gán lại slot và nhận ngay `STATE` mới nhất; quá 15s `match_tick()` xử thua `disconnect`.
-   - *Mở code:* `server/auth.c`, `server/main.c` (`disconnect_client`), `server/match.c` (`match_tick`).
-3. **Mật khẩu được bảo vệ thế nào?**
-   - *Trả lời:* Băm bằng **OpenSSL `PKCS5_PBKDF2_HMAC` (SHA-256)** với salt ngẫu nhiên 16 byte lưu trong SQLite (`server/crypto.c`), so sánh constant-time, và log server (`server/log.c`, `server/main.c`) tuyệt đối không ghi password hay token.
-4. **Hàng đợi nhiều lời mời hoạt động thế nào khi có nhiều người cùng thách đấu 1 người?**
-   - *Trả lời:* Mỗi `Client` có mảng `invites[8]`, mỗi lời mời có `invite_id` tăng dần, `queue_pos` và `created_at` (hết hạn sau 30s). Người bị thách đấu chọn `ACCEPT` theo `invite_id`; khi chấp nhận 1 lời mời, server tự đóng tất cả lời mời còn lại bằng `INVITE_CLOSED (accepted_other)`.
-   - *Mở code:* `server/app.h` (`InviteItem`), `server/main.c` (`CHALLENGE`, `ACCEPT`/`DECLINE`).
+> **Lời mở đầu gợi ý (Khánh):** *"Thưa thầy, nhóm 1 chúng em thực hiện Đề tài 4 — Ứng dụng chơi Cờ vua trực tuyến theo lượt bằng C11 thuần socket TCP + UDP. Toàn bộ các hạng mục tính năng (tổng 41/41 điểm) nhóm đã hoàn thiện, phân bổ cân bằng cho 3 thành viên (Khánh 14đ, Việt 13đ, Lộc 14đ) khớp với phiếu đăng ký đầu kỳ, và nhóm xin đăng ký hình thức **Demo và vấn đáp** cho tất cả 100% hạng mục."*
 
-### B. Tạ Hoàng Việt (Framing TCP, Giao thức & Ngoại lệ, Luật FIDE, SQLite, Elo, AI `pthread`, Tournament)
-1. **Tại sao phải thêm header 4-byte độ dài trước JSON trên TCP? `htonl`/`ntohl` dùng để làm gì?**
-   - *Trả lời:* TCP là luồng byte liên tục không bảo toàn ranh giới gói tin — 1 lần `recv()` có thể nhận nửa gói (split) hoặc 2–3 gói dính nhau (coalesced). Header 4-byte `uint32` cho biết chính xác độ dài payload JSON; dùng `htonl`/`ntohl` để chuyển sang **network byte order (big-endian)** đảm bảo tương thích giữa các kiến trúc CPU khác endianness.
-   - *Mở code:* `common/protocol.c` (`stream_feed`, `stream_next`, `stream_queue`, `stream_flush`).
-2. **Xử lý lỗi & ngoại lệ ở tầng giao thức và tầng nghiệp vụ khác nhau ra sao?**
-   - *Trả lời:* Lỗi tầng khung/giao thức (độ dài `0` hoặc `> 65536B`, JSON sai cú pháp, tràn buffer) → **đóng kết nối ngay** chỉ với client vi phạm. Lỗi nghiệp vụ (`ILLEGAL_MOVE`, `NOT_YOUR_TURN`, `BAD_ROOM`, `GAME_PAUSED`...) → trả `ERROR` kèm `code` và `request_id`, **giữ nguyên kết nối** để người dùng chơi tiếp.
-   - *Mở code:* `common/protocol.c`, `server/main.c`, `server/match.c`.
-3. **Làm sao đảm bảo đồng nhất giữa RAM và SQLite khi xảy ra lỗi ghi đĩa hoặc gửi đúp lệnh?**
-   - *Trả lời:* Áp dụng **Copy-then-Commit**: thử `chess_move(&next, ...)` trên bản sao → ghi DB trong 1 **SQLite transaction** (`storage_move_ex`) → ghi thành công mới gán `room->chess = next` và phát `STATE`. Chống gửi đúp bằng `last_game_req_id` (Idempotency).
-   - *Mở code:* `server/match.c` (`commit_room_move`), `server/storage.c`.
-4. **AI chạy song song kiểu gì để không làm treo server?**
-   - *Trả lời:* Khi đến lượt AI, `perform_ai_turn()` sao chép struct `Chess` độc lập và tạo **luồng nền `pthread`** (`ai_worker_main`) chỉ chạy Alpha-Beta (không đụng socket/DB). Tính xong, worker khóa `pthread_mutex_t` ghi vào `g_ai_results[]`, event loop chính thu kết quả ở `match_tick()` và commit an toàn.
-   - *Mở code:* `server/match.c` (`ai_worker_main`, `poll_ai_results`, `perform_ai_turn`), `server/ai.c`.
+### Bảng Phân công & Hình thức Đánh giá (Đúng mẫu GV — Tổng 41đ)
 
-### C. Nguyễn Sĩ Lộc (UDP Spectator đầu–cuối, `net_worker.c`, Bridge C–Qt, Giao diện PySide6 & GTK 4)
-1. **Kênh UDP cho khách xem hoạt động thế nào? Tại sao dùng UDP thay vì TCP và xử lý mất/đảo gói ra sao?**
-   - *Trả lời:* Khán giả có thể rất đông và chỉ cần trạng thái bàn cờ mới nhất (không cần truyền lại nước đi cũ nếu rớt 1 gói), nên UDP giúp giảm độ trễ và tải server. Quy trình: khách gửi `WATCH_JOIN` (TCP) lấy `token` + `udp_port` + trạng thái đầu → gửi `UDP_HELLO` (UDP) định kỳ 5s (keep-alive; server tự xóa sau 15s im lặng) → nhận `UDP_STATE` kích thước `≤ 1400 byte` (tránh phân mảnh MTU). Client kiểm tra `seq <= last_seq` để bỏ qua gói đến muộn/đảo thứ tự.
-   - *Mở code:* `server/udp.c`, `client/net_worker.c`.
-2. **Tại sao luồng GUI không gọi `recv()` trực tiếp? Giao tiếp giữa PySide6 và C socket diễn ra như thế nào?**
-   - *Trả lời:* Gọi `recv()` trên luồng GUI sẽ làm đơ cửa sổ. Trong GTK 4, `client/net_worker.c` chạy ở luồng nền dùng `net_poll()` theo dõi đồng thời cả socket TCP và UDP, trao đổi JSON với GUI qua `GAsyncQueue`. Ở giao diện PySide6 (`desktop/`), Qt nói chuyện bất đồng bộ qua `QProcess` với tiến trình C `build/chess-bridge` (bọc đúng `client/net_worker.c`), nên **100% socket mạng vẫn là C thuần**.
-   - *Mở code:* `client/net_worker.c`, `client/bridge.c`, `desktop/core/transport.py`, `desktop/main.py`.
-3. **Đồng hồ, nước đi hợp lệ và hiệu ứng bàn cờ ở client hoạt động ra sao để tránh gian lận?**
-   - *Trả lời:* Client chỉ gửi yêu cầu `LEGAL_MOVES` / `MOVE` lên server; chỉ khi nhận `STATE` xác nhận từ server thì bàn cờ mới cập nhật và chạy animation. Đồng hồ ở client chỉ đếm ngược hiển thị mượt theo mốc `white_time_ms` / `black_time_ms` server gửi xuống; hết giờ thực tế do server phán quyết.
-   - *Mở code:* `desktop/views/match_view.py`, `desktop/widgets/board_2d.py`.
+| STT | Tính năng (theo tiêu chí Đề tài 4) | Điểm | Thành viên phụ trách | Hình thức đánh giá | File nguồn chính |
+|---:|---|---:|---|---|---|
+| 1 | Xử lý truyền dòng TCP (framing 4B big-endian, tách/gộp gói, partial send/recv) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `common/protocol.c/.h` |
+| 2 | Cài đặt cơ chế vào/ra socket server (`poll()` non-blocking 128 clients, RTT, Heartbeat) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `common/net.c`, `server/main.c` |
+| 3 | Đăng ký và quản lý tài khoản (OpenSSL PBKDF2-HMAC-SHA256 + salt ngẫu nhiên) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/auth.c`, `server/crypto.c` |
+| 4 | Đăng nhập, quản lý phiên & khôi phục kết nối (token 64-hex, grace 15s, chống chiếm tên) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/auth.c`, `server/main.c` |
+| 5 | Cung cấp danh sách người chơi sẵn sàng (Lobby snapshot, Elo, trạng thái, RTT) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c`, `desktop/views/lobby_view.py` |
+| 6 | Chuyển lời thách đấu (hàng đợi 8 lời mời theo thứ tự `#queue_pos`, hết hạn 30s) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/app.h`, `server/main.c` |
+| 7 | Từ chối / Nhận lời thách đấu (chọn đối thủ theo `invite_id`, tự đóng lời mời thừa) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c` |
+| 8 | Chuyển thông tin nước đi & đồng bộ trận đấu 1–1 (`MOVE`/`STATE`, Idempotency) | 2đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `client/net_worker.c` |
+| 9 | Kiểm tra tính hợp lệ nước đi (luật FIDE đầy đủ: nhập thành, en passant, phong cấp) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c/.h`, `tests/test_core.c` |
+| 10 | Xác định kết quả ván cờ (chiếu hết, stalemate, lặp 3 lần, 50 nước, thiếu quân, timeout, disconnect) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c`, `server/match.c` |
+| 11 | Ghi log hoạt động realtime 2 chiều (`RECV`/`SEND` + byte, `WARN/ERROR`, ẩn password/token) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/log.c`, `server/main.c` |
+| 12 | Chuyển kết quả và log/biên bản ván cờ (`GAME_OVER`, biến động Elo, xuất chuẩn PGN) | 2đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/main.py` |
+| 13 | Lưu thông tin ván đấu, thống kê & phát lại (SQLite 6 bảng, `PROFILE`/`HISTORY`/`REPLAY` slider) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/storage.c/.h`, `desktop/main.py` |
+| 14 | Hệ thống tính điểm Elo (K-factor động 32/24/16, 5 bậc Rank, `elo_history`, BXH, Biểu đồ) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/rating.c/.h`, `desktop/widgets/elo_chart.py` |
+| 15 | Xin ngừng ván cờ / tạm dừng / mời hòa (`RESIGN`, `PAUSE`/`RESUME`, `DRAW_*`) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/views/match_view.py` |
+| 16 | Xin đấu lại người chơi vừa chơi (`REMATCH`, tự đổi màu quân & giữ cấu hình giờ) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/main.py` |
+| 17a | **Nâng cao — Kênh UDP Spectator (`≤1400B`, `seq`, `UDP_HELLO`) + Wireshark Dissector + Đồng hồ 1/3+2/10/20/30p + Chat 2 kênh + Nhạc nền/SFX** | 5đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/udp.c`, `server/clock.c`, `scripts/chess_dissector.lua`, `desktop/core/audio_manager.py` |
+| 17b | **Nâng cao — AI Alpha-Beta `pthread` + Hint + `EvalBar` + Custom FEN + Ghép trận Elo + Giải đấu Knockout** | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/ai.c`, `server/matchmake.c`, `server/tournament.c` |
+| 17c | **Nâng cao — Chịu tải 128 clients (`stress_test` 64 clients) + Server Heartbeat `PING_PROBE` + Web Gateway cho lớp thử tải** | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c`, `tests/stress_test.py`, `web_gateway/` |
+| 18 | **Giao diện đồ họa** (Kaio Desktop PySide6 Light/Dark + SVG + C bridge + GTK 4 thuần C) | 3đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `desktop/*`, `client/bridge.c`, `client/*` |
+
+**Tổng điểm theo thành viên:** **Đinh Ngọc Khánh = 14đ** · **Tạ Hoàng Việt = 13đ** · **Nguyễn Sĩ Lộc = 14đ** (**Tổng = 41 / 41đ**, mỗi thành viên đều vượt mốc 10đ tối đa).
+
+---
+
+## PHẦN 2 — TRÌNH BÀY KIẾN TRÚC HỆ THỐNG (01:30 – 04:30 | ĐÚNG ≤ 3 PHÚT)
+
+Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giây**:
+
+### 01:30 – 02:30 | Khánh (Tổng quan, Công nghệ & Server `poll()`)
+- **Kiến trúc Client–Server lai TCP + UDP**, toàn bộ tầng mạng và Backend viết **100% thuần C11** bằng POSIX Socket / Winsock (không dùng framework mạng cấp cao).
+- **2 kênh song song:** TCP `:5555` cho mọi luồng tin cậy (Auth, Lobby, Nước đi, Chat, Replay, Giải đấu) và UDP `:5556` cho khán giả vãng lai xem trận.
+- **Thư viện chuẩn được phép:** OpenSSL (`-lcrypto` cho PBKDF2 & `RAND_bytes`), `pthread` (tách AI chạy nền), SQLite 3 (`-lsqlite3` với 6 bảng), `cJSON`.
+- **Event loop đơn luồng `poll()` non-blocking** phục vụ tối đa **128 TCP clients / 64 phòng / 128 khán giả UDP**, bảo vệ slow client (`SEND_OVERFLOW`), và chủ động `PING_PROBE` sau 20s im lặng để phát hiện rớt mạng ngầm.
+
+### 02:30 – 03:30 | Việt (Framing TCP, Luật FIDE, SQLite 6 bảng, Elo & AI `pthread`)
+- **Framing TCP:** `[4-byte uint32 big-endian (htonl/ntohl)][N-byte JSON UTF-8]` (`1 ≤ N ≤ 65536`) qua `Stream` 256 KB xử lý trọn vẹn tách gói (split) và gộp gói (coalesced).
+- **Authoritative Server & Copy-then-Commit:** Mọi nước đi kiểm tra luật FIDE trên bản sao `Chess` → commit nguyên tử vào SQLite 6 bảng (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`) → cập nhật Elo K-động rồi mới trả trạng thái để phát đi.
+- **Xử lý song song:** AI Alpha-Beta chạy trên luồng nền `pthread` độc lập (không đụng socket/DB), trả nước đi qua mutex queue để không làm khựng trận PvP khác.
+
+### 03:30 – 04:30 | Lộc (Đồng bộ trận đấu, UDP Spectator & Kiến trúc Client bất đồng bộ)
+- **Đồng bộ 1–1 & UDP Spectator:** Luồng `MOVE`/`STATE`/`GAME_OVER`/`PGN` đảm bảo Idempotency theo `request_id`. Với khán giả vãng lai: `WATCH_JOIN` (TCP) lấy `token` + `udp_port` → gửi `UDP_HELLO` (UDP) keep-alive 5s (server xóa sau 15s im lặng) → nhận `UDP_STATE ≤ 1400B` (không phân mảnh MTU) có `seq` tăng dần chống đảo gói.
+- **Kiến trúc Client:** Cả GTK 4 (`chess-client`, 100% C) và Desktop Kaio PySide6 (`desktop/` giao tiếp qua `QProcess` với `build/chess-bridge` C) đều dùng chung `client/net_worker.c` chạy `poll()` nền trên 2 socket TCP + UDP — **Python không tự mở socket game**.
+- *(Note ngắn minh bạch)*: Nhóm viết thêm `web_gateway/` mỏng (Protocol Adapter WebSocket ↔ raw TCP/UDP) chỉ để cả lớp mở điện thoại vào thử tải trực tiếp cùng server C.
+
+---
+
+## PHẦN 3 — KỊCH BẢN DEMO CHI TIẾT (04:30 – 13:30 | 9 PHÚT)
+
+> **Nguyên tắc vàng:** Giảng viên chọn mục nào thì thành viên phụ trách mục đó trực tiếp thao tác và giải thích. Dưới đây là mạch 6 cảnh liên hoàn nếu thầy để nhóm tự dẫn:
+
+### Cảnh 1 — Đăng ký, Bảo mật, Lobby, RTT & Hàng đợi lời mời (04:30 – 06:00 | **Khánh**)
+1. **Thao tác:**
+   - Cửa sổ 1: Đăng ký `Loc` (`123456`). Cửa sổ 2: Đăng ký `Viet`. Cửa sổ 3: Vào Khách `Khach`.
+   - Nhập sai mật khẩu 1 lần → chỉ báo `AUTH_FAILED`, không đơ nút.
+   - Bấm **Thống kê server** → hiện `3 / 128` kết nối TCP, RTT trung bình.
+   - Cả `Loc` và `Khach` cùng thách đấu `Viet` (chọn `10 phút` / `3 phút + 2s`).
+2. **Bằng chứng chỉ cho thầy:**
+   - **DB Browser (`users`):** `password_hash` dạng `pbkdf2$100000$...` (không lưu plaintext).
+   - **Terminal 1 (Server Log):** `[NET] RECV ... REGISTER` & `[NET] SEND ... AUTH_OK bytes=...` — **không lộ mật khẩu/token**.
+   - **Cửa sổ `Viet`:** danh sách lời mời có thứ tự **`#1 · Loc`**, **`#2 · Khach`** → `Viet` chọn `Loc` bấm **Chấp nhận** → lời mời `Khach` tự đóng (`accepted_other`).
+
+### Cảnh 2 — Đồng bộ 1–1, Điều khiển ván, PGN, Âm thanh & UDP Live (06:00 – 08:30 | **Lộc**)
+1. **Thao tác:**
+   - Ở cửa sổ `Khach`: sang tab **Xem Live & Giải đấu** → nhấp đúp phòng `Loc vs Viet`.
+   - Bật nhanh nút **Nhạc nền: Bật** vài giây để thầy nghe *Kaio Chess Theme* + SFX gỗ đặt quân/chiếu vua (rồi tắt nhạc cho rõ tiếng nói).
+   - `Loc` và `Viet` thử **Chat trận đấu**, thử **Tạm dừng → Tiếp tục**, thử **Mời hòa (từ chối)**, rồi đi nhanh 4 nước Fool's Mate (`f2f3`, `e7e5`, `g2g4`, `d8h4#`).
+   - `Khach` gửi 1 tin chat khán giả (chứng minh tách 2 kênh `match` và `spectator`).
+   - Sau chiếu hết: bấm **Lật bàn**, bấm **PGN** (xem & lưu biên bản), bấm **Tùy chọn → Đấu lại (`Rematch`)** (tự đổi màu quân).
+2. **Bằng chứng chỉ cho thầy:**
+   - **Cửa sổ `Khach`:** badge **`UDP Live · seq #1 → #5 · 1 khán giả`** tự tăng mỗi nước đi.
+   - **Wireshark:** cột Protocol **`CHESS-TCP`** (bung cây `Frame Length 4B`, `Message Type`, `Request ID`, `JSON`) và **`CHESS-UDP`** (`UDP_HELLO`, `UDP_STATE room=#1 seq=2 ply=1 (294B ≤ 1400B)`).
+   - **Bàn cờ:** **vua sáng đỏ**, **EvalBar**, **SFX**, và kết quả **`0-1 · checkmate · Elo 1200 → 1216 (+16)`**.
+
+### Cảnh 3 — Luật FIDE, Elo K-động, Bảng xếp hạng, Biểu đồ Elo, Replay & AI (08:30 – 10:00 | **Việt**)
+1. **Thao tác:**
+   - Sang tab **Bảng xếp hạng**: chỉ bảng 6 cột (Hạng, Kỳ thủ, **Huy hiệu 5 màu bậc Rank**, Elo, W/L/D, Win%). Chọn `Viet` bấm **Xem hồ sơ đã chọn**.
+   - Sang tab **Hồ sơ & Xem lại**: chỉ **Biểu đồ đường biến động Elo**, nhấp đúp ván vừa đấu → kéo **thanh trượt Replay** tua lại từng nước.
+   - Sang tab **Sàn đấu** chọn **Thế cờ mẫu → Phong cấp tốt (`a7-a8`)** → sang **Đấu AI (Medium)** → đi `a7a8` chọn quân phong cấp + bấm **Tùy chọn → Gợi ý (`Hint`)**.
+2. **Bằng chứng chỉ cho thầy:**
+   - **Terminal 1 (Server Log):** `[INFO] AI_THREAD start ...` và `[INFO] AI_THREAD done ...` chứng minh AI chạy `pthread` không chặn event loop.
+   - **DB Browser:** bảng `games`, `moves` (`uci`, `san`, `eval_cp`) và `elo_history`.
+
+### Cảnh 4 — Chứng minh 7 ca tầng mạng không thấy trên GUI (10:00 – 11:45 | **Việt & Khánh**)
+Chạy 1 lệnh trên Terminal 3:
+```powershell
+wsl python3 scripts/demo_network_proof.py
+```
+- **Việt** giải thích mục **1, 4, 6**: Framing 4B big-endian + gửi tách từng **1 byte/lần (95 lần `send()`)** + gửi **gộp 2 frame**; chặn gian lận sai lượt/sai luật; AI `pthread`. *(Lộc bổ sung nhanh 1 câu về Idempotency `request_id` & `UDP_STATE` ở mục 4.)*
+- **Khánh** giải thích mục **2, 3, 5, 7**: Hash PBKDF2 trong SQLite; ngắt riêng client gửi gói **`> 65536B`**; rớt mạng giữa trận + chặn chiếm tên `NAME_TAKEN` + `RESUME` 15s; **Server chủ động `PING_PROBE` khi client im lặng và ngắt client treo không trả `PONG`**.
+
+### Cảnh 5 — Mô phỏng chịu tải 64 client (Cả lớp thử) & Cấu hình phần cứng (11:45 – 13:00 | **Khánh**)
+Chạy 1 lệnh trên Terminal 3:
+```powershell
+wsl python3 tests/stress_test.py --clients 64
+```
+- **Khánh** đọc số liệu thật: **64 client đồng thời** (20 phòng PvP + 16 khán giả UDP + 4 giải đấu + 4 client độ trễ cao), `avg RTT ~32 ms`, `p95 ~55 ms`, `~101 frames/s`, máy `12 cores / 7.6 GB RAM / ulimit -n 10240`, giới hạn `MAX_CLIENTS = 128`, **Peak RSS ~9.6 MB**.
+- *(Tùy chọn cho cả lớp thử)*: chạy `.\scripts\start_public_demo.ps1` lấy link Cloudflare gửi lớp → các bạn mở điện thoại vào Lobby đấu trực tiếp với máy nhóm trong khi Wireshark vẫn bắt gói.
+
+### Cảnh 6 — Tổng kết kiểm thử (13:00 – 13:30 | **Việt**)
+- Biên dịch `-std=c11 -O2 -Wall -Wextra -Wpedantic` **0 warning**, PASS **264/264 unit checks** (`make test`), PASS `make integration`, PASS `test_desktop.py`.
+
+---
+
+## PHẦN 4 — CHUẨN BỊ VẤN ĐÁP CÁ NHÂN (13:30 – 18:30 | 5–6 PHÚT)
+
+### A. Đinh Ngọc Khánh (14đ) — Server `poll()`, Kết nối, Phiên, Log & Chịu tải
+
+| Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
+|---|---|---|
+| **1. Luồng xử lý Server & Lý do chọn `poll()` đơn luồng** | `net_listen()` → `poll(30ms)` theo dõi đồng thời `listener + 128 TCP clients + 1 UDP socket` với `O_NONBLOCK`. Chọn `poll()` đơn luồng để tránh overhead tạo hàng trăm thread và tránh race condition/deadlock trên `clients[]`/`rooms[]`. | `server/main.c` (`main`, vòng `while (running)`) |
+| **2. Xử lý slow client & rớt mạng ngầm (ngoại lệ)** | Socket non-blocking nên `send()` không bao giờ chặn client khác; tràn buffer gửi `256 KB` → ghi `SEND_OVERFLOW` và ngắt riêng slow client đó. Với mất mạng ngầm (không có FIN/RST): im lặng 20s → server gửi `PING_PROBE`; quá 10s không có `PONG` → `HEARTBEAT_TIMEOUT`, ngắt socket và giữ phòng **15s grace** cho `RESUME` (chặn chiếm tên `NAME_TAKEN`). | `server/main.c` (`emit`, heartbeat), `server/auth.c` |
+| **3. Bảo mật & Ghi log 2 chiều** | Mật khẩu băm bằng OpenSSL `PKCS5_PBKDF2_HMAC` (SHA-256, 100.000 vòng + salt ngẫu nhiên 16 byte), token phiên 64-hex từ `RAND_bytes`. Log ghi đồng bộ ra `stderr` + `server.log` đủ 2 chiều `RECV`/`SEND` (kèm số byte khớp Wireshark) và lọc bỏ hoàn toàn password/token. | `server/crypto.c`, `server/log.c` |
+| **4. Hàng đợi thách đấu & Chịu tải** | Mỗi `Client` có mảng `invites[8]` gắn `invite_id`, `queue_pos`, hết hạn 30s; chấp nhận 1 lời mời sẽ đóng tất cả lời mời còn lại (`accepted_other`). Với 128 slot `poll()` rất nhẹ (`Peak RSS 9.6 MB` cho 64 client); nếu mở rộng lên 10.000+ user (C10K) sẽ chuyển sang `epoll` (O(1)) + buffer động + PostgreSQL. | `server/app.h`, `server/main.c`, `tests/stress_test.py` |
+| **5. Khó khăn gặp phải & cách giải quyết** | Đồng bộ trạng thái khi rớt mạng giữa trận (tránh mất ván nhưng vẫn không cho người khác chiếm tên). Giải quyết bằng bảng session token + kiểm tra `auth_name_in_grace()` và phát lại `STATE` ngay khi `RESUME`. | `server/auth.c` |
+
+### B. Tạ Hoàng Việt (13đ) — Framing, Luật FIDE, SQLite 6 bảng, Elo & AI `pthread`
+
+| Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
+|---|---|---|
+| **1. Vì sao cần Framing 4-byte trên TCP? Lỗi khung vs lỗi nghiệp vụ** | TCP là dòng byte không giữ ranh giới bản tin → gói có thể bị tách nhỏ (split) hoặc gộp chung (coalesced). Dùng header 4-byte `uint32` big-endian (`htonl`/`ntohl`) + `Stream` 256 KB để cắt đúng JSON. Lỗi tầng khung (`len == 0`, `> 65536B`, JSON hỏng) → **ngắt kết nối ngay**; lỗi nghiệp vụ (`ILLEGAL_MOVE`, `NOT_YOUR_TURN`) → trả `ERROR` giữ kết nối. | `common/protocol.c` (`stream_feed`, `stream_next`, `stream_queue`) |
+| **2. Kiểm tra luật FIDE & Copy-then-Commit** | Thử `chess_move(&next)` trên bản sao `Chess` → commit SQLite transaction (`storage_move_ex`) → thành công mới cập nhật `rooms[r]` để tránh sai lệch RAM và DB khi lỗi ghi đĩa. | `server/chess.c`, `server/match.c` (`commit_room_move`) |
+| **3. Vì sao vẫn dùng SQLite 6 bảng?** | Đã nâng cấp lên **6 bảng chuẩn hóa** có Foreign Key (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`), 100% Prepared Statement + Atomic Transaction. Vì server là `poll()` đơn luồng tuần tự hóa truy vấn DB nên SQLite3 C API rất gọn và ổn định; toàn bộ truy vấn đã trừu tượng hóa qua `server/storage.h` nên dễ đổi sang PostgreSQL (`libpq`) mà không sửa tầng mạng hay luật cờ. | `server/storage.h`, `server/storage.c` |
+| **4. Phối hợp AI `pthread` không gây Race Condition** | Luồng chính copy struct `Chess` độc lập đưa cho luồng `ai_worker_main` (chỉ tính CPU, không đụng socket/DB). Tính xong worker khóa `pthread_mutex_t` ghi kết quả vào `g_ai_results[]`; event loop chính thu ở `match_tick()` rồi mới commit DB & gửi `STATE`. | `server/match.c` (`ai_worker_main`, `poll_ai_results`), `server/ai.c` |
+| **5. Hệ thống Elo K-động & Khó khăn giải quyết** | Công thức kỳ vọng chuẩn `E = 1 / (1 + 10^((Rb - Ra)/400))` với K-factor động (`K=32` <1600, `K=24` 1600–1999, `K=16` ≥2000) + 5 bậc Rank (`bronze` → `master`), ghi `elo_history` vẽ biểu đồ. Khó khăn lớn nhất là các nước FIDE đặc biệt (en passant hở vua, nhập thành qua ô bị chiếu, hòa 3 lần lặp) — giải quyết bằng 264 unit checks & perft. | `server/rating.c`, `server/chess.c`, `tests/test_core.c` |
+
+### C. Nguyễn Sĩ Lộc (14đ) — Đồng bộ trận, UDP Spectator, Client Socket C, Giao diện Kaio & Âm thanh
+
+| Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
+|---|---|---|
+| **1. Luồng đồng bộ trận đấu, Idempotency & xuất PGN** | Client gửi `MOVE` kèm `request_id` → server kiểm tra `last_game_req_id` chống gửi đúp khi lag → sau khi commit DB mới phát `STATE` cho cả hai bên và `UDP_STATE` cho khán giả; kết thúc ván gửi `GAME_OVER` kèm biến động Elo và hỗ trợ `EXPORT_PGN` sinh biên bản chuẩn SAN. | `server/match.c` (`state`, `end_room`, `handle_export_pgn`), `desktop/main.py` |
+| **2. Luồng hoạt động UDP Spectator & xử lý đặc thù UDP** | Chọn UDP cho khán giả để giảm độ trễ và tránh nghẽn TCP khi đông người xem. Quy trình: gửi `WATCH_JOIN` (TCP) lấy `token` + `udp_port` → gửi `UDP_HELLO` (UDP) mỗi 5s (keep-alive; server xóa sau 15s im lặng) → nhận `UDP_STATE ≤ 1400B` (dưới MTU 1500B, tránh phân mảnh IP). Chống đảo gói bằng số thứ tự `seq` tăng dần (`seq <= last_seq` bị bỏ qua). | `server/udp.c`, `client/net_worker.c`, `scripts/chess_dissector.lua` |
+| **3. Giao diện PySide6 có mở socket bằng Python không?** | **Không.** Trong `desktop/` không có `import socket`. PySide6 giao tiếp bất đồng bộ qua `QProcess` với tiến trình C `build/chess-bridge` (`client/bridge.c`), vốn chạy chính `client/net_worker.c` dùng `poll()` theo dõi đồng thời socket TCP + UDP và tự trả `PONG` cho server. Nhóm cũng có sẵn bản thuần C GTK 4 (`build/chess-client`). | `client/net_worker.c`, `client/bridge.c`, `desktop/core/transport.py` |
+| **4. Tránh đơ GUI, điều khiển ván đấu & Âm thanh** | Luồng mạng C tách khỏi luồng GUI nên `recv()` không làm đơ cửa sổ; client không tự quyết nước đi hay đồng hồ (luôn theo `STATE` server). Hỗ trợ đủ `RESIGN`, `PAUSE`/`RESUME`, `DRAW`, `REMATCH`, đồng hồ 1/3+2/10/20/30p, Chat 2 kênh, giao diện Kaio Light/Dark + nhạc nền Flow Music & 5 SFX ElevenLabs có nút tắt/chỉnh âm lượng riêng. | `desktop/views/match_view.py`, `desktop/core/audio_manager.py`, `desktop/core/theme_manager.py` |
+| **5. Khó khăn gặp phải & cách giải quyết** | Bắt gói Wireshark khi server chạy trong WSL2 (gói đi qua card Linux `lo`/`eth0` nên Wireshark Windows không tự thấy). Giải quyết bằng script `scripts/wireshark_wsl.ps1` pipe trực tiếp `tcpdump -i any` sang Wireshark Windows kết hợp tự viết Lua Dissector `chess_dissector.lua` tách rõ khung `CHESS-TCP` & `CHESS-UDP`. | `scripts/wireshark_wsl.ps1`, `scripts/chess_dissector.lua` |
+
+---
+
+## CHECKLIST 30 GIÂY TRƯỚC KHI LÊN BÀN BẢO VỆ
+
+- [ ] Chơi sẵn 2–3 ván mẫu sạch để tab **Bảng xếp hạng** và **Biểu đồ Elo** có sẵn dữ liệu đẹp ngay khi mở.
+- [ ] Tắt bớt thông báo Windows/Zalo; chỉnh âm lượng loa vừa phải.
+- [ ] Cả 3 thành viên mở sẵn đúng nhóm tab file code của mình trong VS Code.
+- [ ] Bật sẵn Server C (`0.0.0.0:5555`), Wireshark live (`CHESS-TCP`/`CHESS-UDP`), 2–3 cửa sổ Desktop, DB Browser và Terminal 3 chờ chạy `demo_network_proof.py` + `stress_test.py --clients 64`.
