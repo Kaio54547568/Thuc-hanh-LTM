@@ -1,3 +1,16 @@
+﻿# start_public_demo.ps1 - Khởi động Web Gateway và Cloudflare Quick Tunnel trên Windows
+#
+# Mục đích:
+#   Dựng nhanh đường hầm HTTPS công khai (không cần tài khoản Cloudflare) nối trình duyệt
+#   tới chess-server C chạy trong WSL2 qua adapter WebSocket <-> raw TCP/UDP.
+#
+# Luồng xử lý chính:
+#   1. Dò địa chỉ IP WSL2 và kiểm tra chess-server C đang lắng nghe cổng TCP (tự khởi động nếu thiếu).
+#   2. Tìm cổng HTTP trống cục bộ bằng TcpListener và bật web_gateway/server.py.
+#   3. Chờ endpoint /health phản hồi 200 OK để bảo đảm Gateway sẵn sàng trước khi công khai.
+#   4. Mở Cloudflare Quick Tunnel (hoặc dừng ở chế độ local khi truyền -NoTunnel) và dọn tiến trình khi thoát.
+#
+# Người phụ trách: Đinh Ngọc Khánh (STT 17f Demo công khai Cloudflare & kịch bản chứng minh gói tin mạng).
 <#
 .SYNOPSIS
     Khoi dong Web Gateway (WebSocket <-> Raw TCP/UDP) + Cloudflare Quick Tunnel cong khai cho ca lop choi thu.
@@ -20,6 +33,7 @@ $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# Hàm trợ giúp chọn cổng TCP trống trên loopback (thử danh sách ưu tiên trước, sau đó để HĐH tự cấp cổng 0)
 function Find-FreeTcpPort([int]$Preferred) {
     $candidates = @()
     if ($Preferred -gt 0) { $candidates += $Preferred }
@@ -40,7 +54,7 @@ function Find-FreeTcpPort([int]$Preferred) {
     throw "Khong tim duoc cong TCP trong tren 127.0.0.1"
 }
 
-# Buoc 1: Kiem tra chess-server C dang nghe cong TCP hay chua.
+# Bước 1: Dò IP của WSL2 và kiểm tra chess-server C đã mở cổng TCP hay chưa (ưu tiên WSL IP trước loopback).
 $wslRaw = (wsl hostname -I 2>$null)
 $wslIp = if ($wslRaw) { (("$wslRaw").Trim() -split '\s+')[0] } else { "127.0.0.1" }
 if (-not $wslIp) { $wslIp = "127.0.0.1" }
@@ -59,6 +73,7 @@ foreach ($candidateHost in @($wslIp, "127.0.0.1")) {
     }
 }
 
+# Nếu chưa thấy server lắng nghe, tự khởi chạy chess-server trong WSL2 gắn 0.0.0.0 để Gateway truy cập được
 if (-not $serverUp) {
     Write-Host "[INFO] Chua thay chess-server tren cong $TcpPort. Dang tu dong khoi dong trong WSL..." -ForegroundColor Yellow
     Start-Process -FilePath "wsl.exe" -ArgumentList "./build/chess-server", "0.0.0.0", "$TcpPort", "chess.db", "server.log" -WorkingDirectory $root
@@ -67,13 +82,13 @@ if (-not $serverUp) {
 
 Write-Host "[OK] chess-server C san sang tai TCP ${wslIp}:${TcpPort} / UDP ${wslIp}:$($TcpPort + 1)" -ForegroundColor Green
 
-# Buoc 2: Chon cong HTTP trong va khoi dong Web Gateway Python.
+# Bước 2: Chọn cổng HTTP còn trống (tránh đụng cổng phổ biến như 8080) và khởi động Web Gateway Python.
 $WebPort = Find-FreeTcpPort $WebPort
 $gwProc = Start-Process -FilePath "python" `
     -ArgumentList "web_gateway/server.py", "--listen-host", "127.0.0.1", "--listen-port", "$WebPort", "--tcp-host", "$wslIp", "--tcp-port", "$TcpPort" `
     -WorkingDirectory $root -PassThru -NoNewWindow
 
-# Xac nhan /health tra 200 OK truoc khi mo tunnel.
+# Bước 3: Xác nhận endpoint /health trả status='ok' trước khi phơi dịch vụ ra tunnel công khai.
 $ready = $false
 for ($k = 0; $k -lt 30; $k++) {
     if ($gwProc.HasExited) { break }
@@ -96,6 +111,7 @@ if (-not $ready) {
 
 Write-Host "[OK] Web Gateway da san sang tai: http://127.0.0.1:$WebPort" -ForegroundColor Cyan
 
+# Xử lý chế độ chỉ chạy cục bộ (-NoTunnel): giữ Gateway chạy tới khi người dùng nhấn Ctrl+C
 if ($NoTunnel) {
     Write-Host "[INFO] Che do cuc bo (-NoTunnel). Mo http://127.0.0.1:$WebPort tren trinh duyet (Ctrl+C de dung)."
     try { Wait-Process -Id $gwProc.Id } finally {
@@ -104,6 +120,7 @@ if ($NoTunnel) {
     exit 0
 }
 
+# Bước 4: Mở Cloudflare Quick Tunnel và tự trích xuất URL trycloudflare.com từ log đầu tiên
 $cf = Get-Command cloudflared -ErrorAction SilentlyContinue
 if (-not $cf) {
     Write-Warning "Khong tim thay cloudflared. Ban van co the dung tai http://127.0.0.1:$WebPort"

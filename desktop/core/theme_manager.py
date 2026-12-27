@@ -1,6 +1,17 @@
-"""Kaio Material 3 Design System tokens, font loader, and atomic settings persistence.
+"""theme_manager.py - Hệ thống giao diện Kaio Material 3, nạp font chữ và lưu cấu hình JSON an toàn.
 
-No passwords or session tokens are stored on disk.
+Mục đích module:
+    Định nghĩa bảng màu sáng/tối (`KAIO_PALETTES`), bộ màu bàn cờ (`THEMES`),
+    sinh stylesheet Qt (`build_stylesheet`), nạp bộ font chữ đi kèm ứng dụng
+    và quản lý đọc/ghi cấu hình người dùng một cách nguyên tử (atomic).
+
+Luồng xử lý chính:
+    1. Nạp font chữ Be Vietnam Pro / Bricolage Grotesque một lần khi khởi động.
+    2. Áp dụng bảng màu sáng hoặc tối thông qua hàm `build_stylesheet()`.
+    3. Đọc, kiểm tra tính hợp lệ (`validate`) và ghi nguyên tử tệp cấu hình JSON bằng `QSaveFile`.
+       Tuyệt đối không lưu mật khẩu hay session token xuống ổ đĩa.
+
+Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện Kaio PySide6 & chess-bridge).
 """
 import json
 import os
@@ -35,14 +46,21 @@ _FONTS_LOADED = False
 
 
 def load_kaio_fonts():
-    """Load bundled Be Vietnam Pro & Bricolage Grotesque TTF fonts once."""
+    """Nạp một lần các font TTF đi kèm (Be Vietnam Pro & Bricolage Grotesque) cho ứng dụng.
+
+    Sử dụng cờ `_FONTS_LOADED` để tránh đăng ký lặp lại font khi tạo nhiều cửa sổ.
+    Trên Windows, nếu không tìm thấy font nào đã đăng ký thì fallback sang Segoe UI
+    để đảm bảo giao diện luôn hiển thị được tiếng Việt có dấu.
+    """
     global _FONTS_LOADED
     if _FONTS_LOADED:
         return
+    # Bước 1: Quét và nạp toàn bộ tệp TTF nằm trong thư mục assets/fonts.
     fonts_dir = Path(__file__).resolve().parents[1] / "assets" / "fonts"
     if fonts_dir.is_dir():
         for ttf in sorted(fonts_dir.glob("*.ttf")):
             QFontDatabase.addApplicationFont(str(ttf))
+    # Bước 2: Thiết lập font mặc định cho QApplication nếu đã được khởi tạo.
     app = QApplication.instance()
     if app is not None:
         families = set(QFontDatabase.families())
@@ -169,6 +187,15 @@ KAIO_PALETTES = {
 
 
 def build_stylesheet(appearance="light"):
+    """Sinh chuỗi QSS (Qt Style Sheet) theo bảng màu sáng hoặc tối của Kaio Material 3.
+
+    Tham số:
+        appearance (str): Chế độ giao diện ("light" hoặc "dark"). Giá trị lạ sẽ
+            fallback an toàn về bảng màu "light".
+
+    Trả về:
+        str: Toàn bộ stylesheet QSS dùng cho `QMainWindow.setStyleSheet()`.
+    """
     p = KAIO_PALETTES.get(appearance, KAIO_PALETTES["light"])
     return f"""
 QMainWindow, QDialog {{
@@ -525,14 +552,27 @@ STYLE = build_stylesheet("light")
 
 
 class ThemeManager(QObject):
+    """Quản lý cấu hình giao diện, âm thanh, ngôn ngữ và kết nối server với lưu trữ JSON an toàn.
+
+    Phát tín hiệu `changed` mỗi khi cấu hình được cập nhật qua `set()` để toàn bộ
+    cửa sổ, widget và AudioManager đồng bộ lại ngay lập tức.
+    """
     changed = Signal()
 
     def __init__(self, path=None):
+        """Khởi tạo ThemeManager và nạp cấu hình hiện có từ ổ đĩa (nếu có).
+
+        Tham số:
+            path: Đường dẫn tùy chỉnh tới tệp config JSON. Nếu để None sẽ ưu tiên
+                biến môi trường `CHESS_CONFIG`, sau đó đến `AppConfigLocation/config.json`.
+        """
         super().__init__()
+        # Bước 1: Xác định đường dẫn tệp cấu hình và nạp giá trị mặc định.
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
         self.path = Path(path or os.environ.get("CHESS_CONFIG", base / "config.json"))
         self.data = DEFAULTS.copy()
         self.last_error = ""
+        # Bước 2: Đọc cấu hình JSON hiện có, chỉ giữ lại các khóa hợp lệ nằm trong DEFAULTS.
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
@@ -541,9 +581,15 @@ class ThemeManager(QObject):
             pass
         except (OSError, ValueError) as exc:
             self.last_error = str(exc)
+        # Bước 3: Kiểm tra và sửa về mặc định mọi trường bị hỏng kiểu hoặc ngoài phạm vi.
         self.validate()
 
     def validate(self):
+        """Kiểm tra kiểu dữ liệu và miền giá trị hợp lệ cho toàn bộ khóa cấu hình.
+
+        Mọi trường không hợp lệ đều được khôi phục về giá trị mặc định trong `DEFAULTS`
+        để tránh lỗi runtime khi người dùng chỉnh tay tệp JSON.
+        """
         for key, options in {
             "appearance": ("light", "dark"),
             "theme": THEMES,
@@ -553,6 +599,7 @@ class ThemeManager(QObject):
         }.items():
             if not isinstance(self.data[key], str) or self.data[key] not in options:
                 self.data[key] = DEFAULTS[key]
+        # Dùng `type(...) is not bool` vì trong Python `isinstance(True, int)` là True.
         for k in ("coordinates", "sound", "music", "highlights"):
             if type(self.data[k]) is not bool:
                 self.data[k] = DEFAULTS[k]
@@ -565,8 +612,18 @@ class ThemeManager(QObject):
             self.data["port"] = 5555
 
     def set(self, **values):
+        """Cập nhật cấu hình, kiểm tra hợp lệ, ghi nguyên tử xuống JSON và phát tín hiệu `changed`.
+
+        Tham số:
+            **values: Các cặp khóa–giá trị cần thay đổi (chỉ nhận các khóa thuộc `DEFAULTS`).
+
+        Trả về:
+            bool: True nếu ghi tệp thành công không phát sinh lỗi I/O, False nếu ngược lại.
+        """
+        # Bước 1: Gộp khóa hợp lệ và chuẩn hóa dữ liệu trước khi ghi.
         self.data.update({k: v for k, v in values.items() if k in DEFAULTS})
         self.validate()
+        # Bước 2: Dùng QSaveFile ghi ra tệp tạm rồi commit để tránh hỏng config nếu mất điện/crash.
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             f = QSaveFile(str(self.path))
@@ -578,8 +635,18 @@ class ThemeManager(QObject):
             self.last_error = ""
         except OSError as exc:
             self.last_error = str(exc)
+        # Bước 3: Luôn phát tín hiệu để UI cập nhật kể cả khi ghi ổ đĩa thất bại (vd thư mục chỉ đọc).
         self.changed.emit()
         return not self.last_error
 
     def tr(self, vi, en):
+        """Trả về chuỗi tiếng Việt hoặc tiếng Anh theo cài đặt ngôn ngữ hiện tại.
+
+        Tham số:
+            vi (str): Văn bản tiếng Việt.
+            en (str): Văn bản tiếng Anh.
+
+        Trả về:
+            str: Chuỗi phù hợp với `self.data["language"]`.
+        """
         return en if self.data["language"] == "en" else vi

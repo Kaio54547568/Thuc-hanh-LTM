@@ -1,1 +1,1 @@
-"""Native Qt frontend; network transport remains in the C worker."""
+"""desktop/__init__.py - Gói giao diện desktop Qt (PySide6) cho Chess Network Lab; toàn bộ giao tiếp mạng TCP/UDP được ủy quyền cho tiến trình worker C `chess-bridge`. Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện Kaio PySide6 & chess-bridge)."""

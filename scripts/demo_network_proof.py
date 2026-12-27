@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
 """
-demo_network_proof.py - Cong cu trinh dien & chung minh tang mang cho buoi bao ve BTL.
+demo_network_proof.py - Công cụ trình diễn & chứng minh tầng mạng cho buổi bảo vệ BTL.
 
-Chuc nang:
-  Chung minh truc tiep cac tinh nang tang mang khong the hien qua GUI:
-    1. Framing 4-byte Big-Endian (hex dump) + tach 1 byte/lan (split) + gop goi (coalesced)
-    2. Bao mat OpenSSL PBKDF2-HMAC-SHA256 trong SQLite (khong luu plaintext password)
-    3. Kiem tra ngoai le: frame > 65536B chi ngat ke vi pham, sai luot/pham luat, idempotency
-    4. Do do tre RTT (PING/PONG) va giam sat tai SERVER_STATS
-    5. Kenh UDP Spectator: WATCH_JOIN (TCP) + UDP_HELLO -> UDP_STATE (<=1400B, seq tang dan)
-    6. Khoi phuc phien giua tran (RESUME trong grace period 15s) & chan chiem ten
-    7. Xu ly song song AI tren luong nen pthread (khong chan event loop poll)
+Mục đích:
+  Kiểm chứng trực tiếp bằng raw socket TCP/UDP các cơ chế tầng mạng không hiện rõ trên GUI:
+    1. Framing 4-byte Big-Endian (hex dump) + tách gói 1 byte/lần (split) + gộp gói (coalesced).
+    2. Bảo mật mật khẩu OpenSSL PBKDF2-HMAC-SHA256 trong SQLite (không lưu plaintext).
+    3. Đo RTT (PING/PONG), SERVER_STATS và cô lập kẻ gửi frame vượt ngưỡng (> 65536B).
+    4. Kênh UDP Spectator: WATCH_JOIN (TCP) + UDP_HELLO -> UDP_STATE (<= 1400B, seq tăng dần),
+       kèm kiểm tra chặn nước đi phạm luật và tính lũy đẳng (idempotency) qua request_id.
+    5. Khôi phục phiên giữa trận (RESUME trong grace period 15s) và chặn giả mạo tên.
+    6. Xử lý song song AI trên luồng nền pthread (không chặn event loop poll).
+    7. Cơ chế heartbeat chủ động: server tự PING thăm dò và ngắt client zombie không trả PONG.
 
-Cach dung:
-  - Tu chay server tam (khuyen dung khi tu test):
+Luồng xử lý chính:
+  - Nếu có --port: kết nối thẳng tới server đang mở để bắt gói trực tiếp trên Wireshark.
+  - Mặc định (--port 0): tự cấp cổng tạm, chạy chess-server trên DB tạm, thực thi đủ 7 kịch bản.
+
+Cách dùng:
+  - Tự chạy server tạm (khuyên dùng khi tự test):
       python3 scripts/demo_network_proof.py
-  - Ban thang vao server dang mo (de bat truc tiep tren Wireshark filter `tcp.port==5555 || udp.port==5556`):
+  - Bắn thẳng vào server đang mở (để bắt trên Wireshark filter `tcp.port==5555 || udp.port==5556`):
       python3 scripts/demo_network_proof.py --host 127.0.0.1 --port 5555 --db chess.db
+
+Người phụ trách: Đinh Ngọc Khánh (STT 17f Demo công khai Cloudflare & kịch bản chứng minh gói tin mạng).
 """
 
 import argparse
@@ -35,18 +42,44 @@ SERVER_BIN = ROOT / "build" / ("chess-server.exe" if os.name == "nt" else "chess
 
 
 def pack_frame(msg: dict) -> bytes:
+    """Đóng gói bản tin JSON thành khung nhị phân [4-byte uint32 Big-Endian][JSON UTF-8].
+
+    Tham số:
+      msg: Từ điển Python biểu diễn bản tin giao thức.
+
+    Giá trị trả về:
+      Chuỗi byte hoàn chỉnh sẵn sàng gửi qua TCP socket.
+    """
     body = json.dumps(msg, separators=(",", ":")).encode("utf-8")
     return struct.pack("!I", len(body)) + body
 
 
 class RawClient:
+    """Client TCP thô phục vụ kiểm chứng trực tiếp framing, RTT, idempotency và resume."""
+
     def __init__(self, host: str, port: int, tag: str):
+        """Mở kết nối TCP tới server với thời gian chờ cố định 4 giây.
+
+        Tham số:
+          host: Địa chỉ IP hoặc hostname của chess-server.
+          port: Cổng TCP lắng nghe của server.
+          tag: Nhãn ngắn dùng phân biệt log và sinh request_id.
+        """
         self.tag = tag
         self.sock = socket.create_connection((host, port), timeout=4)
         self.sock.settimeout(4)
         self.seq = 0
 
     def send(self, kind: str, **fields) -> str:
+        """Đóng gói và gửi một bản tin có request_id tăng dần duy nhất theo client.
+
+        Tham số:
+          kind: Tên loại bản tin giao thức (trường 'type').
+          **fields: Các trường JSON bổ sung của bản tin.
+
+        Giá trị trả về:
+          Chuỗi request_id đã gắn vào bản tin.
+        """
         self.seq += 1
         rid = f"{self.tag}-{self.seq}"
         frame = pack_frame({"type": kind, "request_id": rid, **fields})
@@ -54,6 +87,14 @@ class RawClient:
         return rid
 
     def _recv_exact(self, n: int) -> bytes:
+        """Đọc đủ đúng n byte từ dòng byte TCP để xử lý trường hợp recv trả về từng mảnh.
+
+        Tham số:
+          n: Số byte bắt buộc phải nhận đủ.
+
+        Giá trị trả về:
+          Chuỗi byte có độ dài đúng bằng n.
+        """
         buf = b""
         while len(buf) < n:
             chunk = self.sock.recv(n - len(buf))
@@ -63,11 +104,25 @@ class RawClient:
         return buf
 
     def recv(self) -> dict:
+        """Đọc một khung TCP hoàn chỉnh (header 4-byte BE + thân JSON) và giải mã thành dict.
+
+        Giá trị trả về:
+          Từ điển JSON tương ứng với bản tin vừa nhận.
+        """
         (size,) = struct.unpack("!I", self._recv_exact(4))
         assert 0 < size <= 65536, f"Kich thuoc frame bat thuong: {size}"
         return json.loads(self._recv_exact(size).decode("utf-8"))
 
     def until(self, kind: str, limit: int = 40) -> dict:
+        """Đọc lần lượt các sự kiện cho tới khi gặp đúng loại bản tin mong muốn.
+
+        Tham số:
+          kind: Giá trị trường 'type' cần chờ.
+          limit: Số bản tin tối đa được phép đọc trước khi báo lỗi.
+
+        Giá trị trả về:
+          Bản tin dict đầu tiên khớp với kind.
+        """
         for _ in range(limit):
             ev = self.recv()
             if ev.get("type") == kind:
@@ -75,6 +130,7 @@ class RawClient:
         raise AssertionError(f"[{self.tag}] Khong nhan duoc su kien {kind}")
 
     def close(self):
+        """Đóng socket TCP an toàn, bỏ qua lỗi hệ điều hành nếu kết nối đã đứt."""
         try:
             self.sock.close()
         except OSError:
@@ -82,10 +138,22 @@ class RawClient:
 
 
 def banner(title: str):
+    """In tiêu đề phân tách từng kịch bản chứng minh trên console.
+
+    Tham số:
+      title: Nội dung tiêu đề cần nhấn mạnh.
+    """
     print(f"\n{'=' * 72}\n  {title}\n{'=' * 72}")
 
 
 def run_demo(host: str, port: int, db_path: Path | None):
+    """Thực thi tuần tự 6 kịch bản chứng minh tầng mạng TCP/UDP/PBKDF2/Resume/AI.
+
+    Tham số:
+      host: Địa chỉ server mục tiêu.
+      port: Cổng TCP của server mục tiêu.
+      db_path: Đường dẫn SQLite DB để kiểm tra password hash PBKDF2 (tùy chọn).
+    """
     peers = []
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_sock.settimeout(3)
@@ -95,7 +163,7 @@ def run_demo(host: str, port: int, db_path: Path | None):
     u_spec = f"DemoSpec_{suffix}"
 
     try:
-        # 1. Raw TCP Framing: Hex 4-byte header + Split frame (1 byte/send) + Coalesced frame
+        # Bước 1: Chứng minh TCP framing 4-byte Big-Endian, gửi tách từng byte và gộp gói trong 1 lần send().
         banner("1. TCP FRAMING 4-BYTE BIG-ENDIAN + SPLIT (1 BYTE) + COALESCED")
         w = RawClient(host, port, "W")
         peers.append(w)
@@ -121,7 +189,7 @@ def run_demo(host: str, port: int, db_path: Path | None):
         pong = b.until("PONG")
         print(f"  [OK] Server tach chuan 2 ban tin -> AUTH_OK ({b_auth['username']}) + PONG (req_id={pong['request_id']})")
 
-        # 2. PBKDF2 password hash check in SQLite
+        # Bước 2: Đối chiếu bản ghi SQLite để xác nhận mật khẩu đã băm bằng PBKDF2-HMAC-SHA256.
         banner("2. BAO MAT MAT KHAU OPENSSL PBKDF2-HMAC-SHA256 TRONG SQLITE")
         if db_path and db_path.exists():
             with sqlite3.connect(db_path) as conn:
@@ -132,7 +200,7 @@ def run_demo(host: str, port: int, db_path: Path | None):
         else:
             print("  (Bo qua doc file DB truc tiep vi khong truyen --db)")
 
-        # 3. RTT & SERVER_STATS + Offender frame isolation
+        # Bước 3: Đo RTT qua PING/PONG, lấy SERVER_STATS và kiểm tra cô lập client gửi header vượt 65536B.
         banner("3. DO DO TRE RTT, SERVER_STATS & CACH LY GOI TIN DOC HAI (> 65536B)")
         t0 = int(time.time() * 1000)
         w.send("PING", ts=t0, last_rtt_ms=5)
@@ -153,7 +221,7 @@ def run_demo(host: str, port: int, db_path: Path | None):
         st = w.until("STATS_DATA")
         print(f"  -> SERVER_STATS: connections={st['connections']}, active_rooms={st['active_rooms']}, avg_rtt_ms={st['avg_rtt_ms']}, uptime={st['uptime_sec']}s")
 
-        # 4. Match + UDP Spectator + Idempotency + Illegal move rejection
+        # Bước 4: Tạo trận 1-1, đăng ký khán giả UDP Spectator, thử nước đi sai luật và kiểm tra idempotency.
         banner("4. TRAN DAU 1-1 + KENH UDP SPECTATOR (<= 1400B, SEQ) + NGOAI LE")
         w.send("CHALLENGE", target=u_black, time_control="10+0")
         w.until("CHALLENGE_SENT")
@@ -180,14 +248,14 @@ def run_demo(host: str, port: int, db_path: Path | None):
         u0 = json.loads(u0_raw.decode("utf-8"))
         print(f"  [OK] UDP_HELLO -> UDP_STATE ban dau: port={udp_port}, seq={u0['seq']}, size={len(u0_raw)}B (<=1400B)")
 
-        # Illegal move & wrong turn
+        # Kiểm tra server từ chối nước đi sai lượt và nước đi phạm luật cờ vua.
         b.send("MOVE", room_id=rid, uci="e7e5")
         err_turn = b.until("ERROR")
         w.send("MOVE", room_id=rid, uci="e2e5")
         err_rule = w.until("ERROR")
         print(f"  [OK] Server chan gian lan: sai luot={err_turn['code']}, pham luat={err_rule['code']} ({err_rule.get('detail','')})")
 
-        # Valid move + Idempotency duplicate request_id
+        # Gửi nước đi hợp lệ kèm kiểm tra gửi trùng request_id (idempotency) không gây thực thi lặp.
         dup_id = w.send("MOVE", room_id=rid, uci="e2e4")
         s1 = w.until("STATE")
         b.until("STATE")
@@ -199,7 +267,7 @@ def run_demo(host: str, port: int, db_path: Path | None):
         dup_ok = w.until("OK")
         print(f"  [OK] Idempotency: gui lai dung request_id='{dup_ok['request_id']}' -> tra OK, khong thuc thi lap!")
 
-        # 5. Reconnect 15s grace period
+        # Bước 5: Giả lập rớt mạng giữa trận, chặn giả mạo tên và khôi phục phiên bằng RESUME token.
         banner("5. ROT MANG GIUA TRAN & KHOI PHUC PHIEN (RESUME 15s)")
         w.close()
         peers.remove(w)
@@ -226,7 +294,7 @@ def run_demo(host: str, port: int, db_path: Path | None):
         b.until("GAME_OVER")
         print(f"  [OK] Ket thuc van: {go['result']} ({go['reason']}), Elo Trang: {go['white_elo_before']} -> {go['white_elo_after']}")
 
-        # 6. AI pthread non-blocking check
+        # Bước 6: Kiểm tra AI chạy trên luồng nền pthread không làm nghẽn vòng lặp poll TCP chính.
         banner("6. XU LY SONG SONG AI TREN PTHREAD (KHONG CHAN EVENT LOOP)")
         w2.send("AI_START", difficulty="medium", color="white", time_control="10+0")
         ai_s0 = w2.until("STATE")
@@ -248,8 +316,9 @@ def run_demo(host: str, port: int, db_path: Path | None):
 
 
 def run_heartbeat_demo():
-    """Kich ban 7: Chung minh server tu dong gui PING tham do khi nguoi choi im lang."""
+    """Kịch bản 7: Chứng minh server chủ động gửi PING thăm dò và ngắt kết nối khi client im lặng."""
     banner("7. SERVER CHU DONG PING LAI KHI NGUOI CHOI KHONG PHAN HOI (HEARTBEAT)")
+    # Bước 1: Xin hệ điều hành cấp một cổng loopback rảnh để khởi chạy server thử nghiệm riêng.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -257,6 +326,7 @@ def run_heartbeat_demo():
     with tempfile.TemporaryDirectory(prefix="chess-hb-") as tmp:
         db_file = Path(tmp) / "hb.db"
         log_file = Path(tmp) / "hb.log"
+        # Rút ngắn ngưỡng idle/timeout qua biến môi trường để hoàn tất kiểm chứng heartbeat trong vài giây.
         env = dict(__import__("os").environ, CHESS_IDLE_PING_SEC="1", CHESS_PONG_TIMEOUT_SEC="2")
         proc = subprocess.Popen(
             [str(SERVER_BIN), "127.0.0.1", str(port), str(db_file), str(log_file)],
@@ -264,6 +334,7 @@ def run_heartbeat_demo():
         )
         alive = zombie = None
         try:
+            # Bước 2: Chờ server mở cổng lắng nghe trước khi kết nối 2 client mô phỏng (alive và zombie).
             for _ in range(60):
                 try:
                     with socket.create_connection(("127.0.0.1", port), 0.2):
@@ -278,16 +349,16 @@ def run_heartbeat_demo():
             zombie.send("HELLO", name="ZombiePlayer")
             zombie.until("WELCOME")
 
-            # Cho 1s im lang -> server tu gui PING tham do xuong ca 2 client.
+            # Bước 3: Chờ 1s im lặng để xác nhận server tự gửi PING thăm dò xuống cả hai client.
             probe_alive = alive.until("PING")
             probe_zombie = zombie.until("PING")
             print(f"  -> Server chu dong gui PING tham do sau 1s im lang: req_id={probe_alive['request_id']}")
 
-            # Client 'alive' phan hoi PONG -> tiep tuc song sot.
+            # Client 'alive' phản hồi PONG để giữ phiên kết nối và cập nhật RTT phía server.
             alive.send("PONG", ts=probe_alive.get("ts", 0))
             print("  [OK] AlivePlayer tra loi PONG -> giu ket noi va cap nhat RTT tren server.")
 
-            # Client 'zombie' gia lap treo mang khong tra PONG -> server ngat sau 2s.
+            # Bước 4: Client 'zombie' giả lập treo mạng không trả PONG; server phải tự ngắt sau 2s.
             zombie.sock.settimeout(4.0)
             disconnected = False
             deadline = time.monotonic() + 4.0
@@ -309,16 +380,19 @@ def run_heartbeat_demo():
 
 
 def main():
+    """Phân tích tham số dòng lệnh và chạy bộ chứng minh tầng mạng trên server sẵn có hoặc server tạm."""
     parser = argparse.ArgumentParser(description="Chung minh tang mang TCP/UDP/PBKDF2/Reconnect/AI cho buoi bao ve.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="Cong server dang chay (0 = tu mo server tam)")
     parser.add_argument("--db", default="", help="Duong dan SQLite DB (tuy chon khi dung --port)")
     args = parser.parse_args()
 
+    # Bước 1: Nếu người dùng chỉ định cổng cụ thể thì kiểm chứng trực tiếp trên server đang mở.
     if args.port > 0:
         run_demo(args.host, args.port, Path(args.db) if args.db else None)
         return
 
+    # Bước 2: Ngược lại, mượn cổng trống tạm từ HĐH và chạy server cô lập trên thư mục tạm.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -331,6 +405,7 @@ def main():
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         try:
+            # Chờ TCP listener sẵn sàng nhận kết nối trước khi bắt đầu kịch bản.
             for _ in range(60):
                 try:
                     with socket.create_connection(("127.0.0.1", port), 0.2):
@@ -345,6 +420,7 @@ def main():
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+    # Bước 3: Chạy thêm kịch bản heartbeat với cấu hình thời gian chờ ngắn trên instance server riêng.
     run_heartbeat_demo()
     banner("HOAN THANH 7/7 KICH BAN CHUNG MINH TANG MANG!")
 
