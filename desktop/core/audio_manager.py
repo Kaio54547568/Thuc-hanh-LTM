@@ -1,4 +1,4 @@
-"""audio_manager.py - Trình quản lý âm thanh cho ứng dụng desktop Kaio PySide6.
+"""audio_manager.py - Trình quản lý âm thanh cho ứng dụng desktop CheckNet PySide6.
 
 Mục đích module:
     Phát nhạc nền (BGM) lặp vô hạn và 5 hiệu ứng âm thanh (SFX) cờ vua gồm

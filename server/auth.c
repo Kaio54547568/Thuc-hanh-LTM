@@ -360,6 +360,14 @@ int auth_name_in_grace(const char *name) {
     return find_grace_session_by_name(name) != NULL;
 }
 
+/**
+ * @brief Ghi nhận biên lai lệnh thay đổi trận (idempotency receipt) gần nhất cho phiên của client.
+ *
+ * @param i Chỉ số slot client đang thực thi lệnh.
+ * @param game_id Mã ván đấu hiện tại.
+ * @param req_id Chuỗi `request_id` của lệnh.
+ * @param type Loại lệnh (ví dụ "MOVE" hoặc "RESIGN").
+ */
 void auth_record_receipt(int i, int game_id, const char *req_id, const char *type) {
     if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return;
     SessionEntry *se = find_session_by_token(clients[i].session_token);
@@ -369,6 +377,15 @@ void auth_record_receipt(int i, int game_id, const char *req_id, const char *typ
     snprintf(se->receipt_type, sizeof(se->receipt_type), "%s", type);
 }
 
+/**
+ * @brief Kiểm tra xem lệnh có cùng `(game_id, request_id, type)` đã được xử lý ở phiên này chưa.
+ *
+ * @param i Chỉ số slot client cần kiểm tra.
+ * @param game_id Mã ván đấu hiện tại.
+ * @param req_id Chuỗi `request_id` cần đối chiếu.
+ * @param type Loại lệnh cần đối chiếu.
+ * @return 1 nếu trùng biên lai đã xử lý, 0 nếu chưa.
+ */
 int auth_has_receipt(int i, int game_id, const char *req_id, const char *type) {
     if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return 0;
     SessionEntry *se = find_session_by_token(clients[i].session_token);

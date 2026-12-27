@@ -15,7 +15,7 @@ Luồng xử lý chính:
     4. Khi ngắt kết nối, gửi `BRIDGE_CLOSE`, đóng stdin và đặt hẹn giờ cưỡng bức
        kết thúc tiến trình sau 2 giây nếu worker chưa tự thoát.
 
-Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện Kaio PySide6 & chess-bridge).
+Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện CheckNet PySide6 & chess-bridge).
 """
 import json
 import os

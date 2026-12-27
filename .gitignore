@@ -6,6 +6,15 @@
 *.db.lock
 *.log
 __pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
 .DS_Store
 *.o
 *.exe
+*.dSYM/
+*.tmp
+*.bak
+*.swp
+~$*
+*.xlsx
