@@ -1,5 +1,5 @@
 """
-elo_chart.py - Biểu đồ biến động điểm Elo và bộ phân loại 5 bậc Rank cho Kaio Chess.
+elo_chart.py - Biểu đồ biến động điểm Elo và bộ phân loại 5 bậc Rank cho CheckNet.
 
 Mục đích: ánh xạ điểm Elo sang tên và cặp màu tương phản cao cho cả Dark/Light mode,
 đồng thời vẽ biểu đồ đường (tối đa 16 ván gần nhất) sắc nét, dễ đọc trên máy chiếu.

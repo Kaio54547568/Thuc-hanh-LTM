@@ -1,5 +1,5 @@
 """
-theme_manager.py - Hệ thống thiết kế Kaio Chess (Dark/Light tokens, typography, QSS và lưu cấu hình).
+theme_manager.py - Hệ thống thiết kế CheckNet (Dark/Light tokens, typography, QSS và lưu cấu hình).
 
 Mục đích:
   - Quy định tập trung toàn bộ bảng màu Dark Mode & Light Mode tối giản theo bản sắc cờ vua
@@ -167,7 +167,7 @@ KAIO_PALETTES = {
 
 
 def build_stylesheet(appearance="dark"):
-    """Sinh chuỗi QSS thống nhất theo bảng màu Dark/Light tối giản của Kaio Chess.
+    """Sinh chuỗi QSS thống nhất theo bảng màu Dark/Light tối giản của CheckNet.
 
     Tham số:
         appearance (str): `"dark"` hoặc `"light"`. Giá trị lạ fallback về `"dark"`.

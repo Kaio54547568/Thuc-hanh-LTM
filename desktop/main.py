@@ -74,7 +74,7 @@ class ChessWindow(QMainWindow):
         super().__init__()
         # Bước 1: Nạp font đi kèm, đặt tiêu đề/kích thước cửa sổ và khởi tạo cài đặt, âm thanh.
         load_kaio_fonts()
-        self.setWindowTitle("Kaio Chess")
+        self.setWindowTitle("CheckNet")
         self.resize(1280, 820)
         self.setMinimumSize(640, 560)
         self.settings = ThemeManager(config_path)
@@ -802,7 +802,7 @@ class ChessWindow(QMainWindow):
     def show_stats_dialog(self, event):
         """Hiển thị hộp thoại thống kê tải máy chủ có cấu trúc rõ ràng để theo dõi & demo mạng."""
         dialog = QDialog(self)
-        dialog.setWindowTitle(self.settings.tr("Thống kê máy chủ · Kaio Chess", "Server Statistics · Kaio Chess"))
+        dialog.setWindowTitle(self.settings.tr("Thống kê máy chủ · CheckNet", "Server Statistics · CheckNet"))
         dialog.setMinimumWidth(440)
         root = QVBoxLayout(dialog)
         root.setContentsMargins(22, 20, 22, 18)

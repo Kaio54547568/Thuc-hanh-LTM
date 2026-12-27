@@ -1,5 +1,5 @@
 """
-settings_dialog.py - Hộp thoại cài đặt giao diện, bàn cờ và âm thanh cho Kaio Chess.
+settings_dialog.py - Hộp thoại cài đặt giao diện, bàn cờ và âm thanh cho CheckNet.
 
 Mục đích: gom các thiết lập hiển thị, bàn cờ SVG và âm lượng nhạc nền/SFX theo nhóm rõ ràng,
 tự lưu tức thì qua `ThemeManager.set()` mà không ảnh hưởng tới kết nối mạng đang chạy.
@@ -18,7 +18,7 @@ class SettingsDialog(QDialog):
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(settings.tr("Cài đặt · Kaio Chess", "Settings · Kaio Chess"))
+        self.setWindowTitle(settings.tr("Cài đặt · CheckNet", "Settings · CheckNet"))
         self.setMinimumWidth(440)
         self.settings = settings
 

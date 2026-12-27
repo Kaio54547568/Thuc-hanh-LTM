@@ -1,5 +1,5 @@
 """
-auth_view.py - Màn hình đăng nhập tối giản, căn giữa có chủ đích cho Kaio Chess.
+auth_view.py - Màn hình đăng nhập tối giản, căn giữa có chủ đích cho CheckNet.
 
 Mục đích:
   - Tạo bố cục hai cột thống nhất (bàn cờ minh họa + form đăng nhập) giới hạn chiều rộng tối đa
@@ -66,7 +66,7 @@ class AuthView(AmbientBackdrop):
         self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.setSpacing(56)
 
-        # Cột trái: Thương hiệu Kaio Chess + bàn cờ minh họa hợp lệ.
+        # Cột trái: Thương hiệu CheckNet + bàn cờ minh họa hợp lệ.
         self.showcase_wrap = QWidget()
         hero = QVBoxLayout(self.showcase_wrap)
         hero.setContentsMargins(0, 0, 0, 0)
@@ -76,7 +76,7 @@ class AuthView(AmbientBackdrop):
         brand_row.setSpacing(12)
         self.logo_icon = make_logo_label(36)
         brand_row.addWidget(self.logo_icon)
-        brand_title = c.lab("Kaio Chess", "Kaio Chess", "hero")
+        brand_title = c.lab("CheckNet", "CheckNet", "hero")
         brand_title.setWordWrap(False)
         brand_row.addWidget(brand_title)
         brand_row.addStretch()
@@ -108,7 +108,7 @@ class AuthView(AmbientBackdrop):
         cb_row.setSpacing(10)
         self.compact_logo = make_logo_label(28)
         cb_row.addWidget(self.compact_logo)
-        cb_row.addWidget(c.lab("Kaio Chess", "Kaio Chess", "brandTitle"))
+        cb_row.addWidget(c.lab("CheckNet", "CheckNet", "brandTitle"))
         cb_row.addStretch()
         self.compact_brand.hide()
         form.addWidget(self.compact_brand)

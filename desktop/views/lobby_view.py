@@ -1,5 +1,5 @@
 """
-lobby_view.py - Sảnh đấu chính của Kaio Chess với sidebar gọn, bảng kỳ thủ và hàng đợi lời mời.
+lobby_view.py - Sảnh đấu chính của CheckNet với sidebar gọn, bảng kỳ thủ và hàng đợi lời mời.
 
 Mục đích:
   - Sidebar phẳng sát cạnh trái (220px, tự thu gọn 184px trên cửa sổ hẹp) với icon vector SVG,
@@ -244,7 +244,7 @@ class LobbyView(AmbientBackdrop):
         brand_row.setSpacing(10)
         self.brand_logo = make_logo_label(28)
         brand_row.addWidget(self.brand_logo)
-        brand_row.addWidget(c.lab("Kaio Chess", "Kaio Chess", "brandTitle"))
+        brand_row.addWidget(c.lab("CheckNet", "CheckNet", "brandTitle"))
         brand_row.addStretch()
         rail.addLayout(brand_row)
 
@@ -741,7 +741,7 @@ class LobbyView(AmbientBackdrop):
 
         create_r1 = QHBoxLayout()
         create_r1.setSpacing(8)
-        self.t_name = QLineEdit("Kaio Cup")
+        self.t_name = QLineEdit("CheckNet Cup")
         self.t_size = combo([
             (c.settings.tr("4 người chơi", "4 players"), 4),
             (c.settings.tr("8 người chơi", "8 players"), 8),

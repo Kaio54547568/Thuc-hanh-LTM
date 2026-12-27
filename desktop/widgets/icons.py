@@ -1,5 +1,5 @@
 """
-icons.py - Thư viện biểu tượng vector SVG tối giản và logo quân mã Kaio Chess.
+icons.py - Thư viện biểu tượng vector SVG tối giản và logo quân mã CheckNet.
 
 Mục đích: cung cấp bộ icon đơn sắc đồng nhất và logo thương hiệu nguyên bản
 (không phụ thuộc emoji hay ảnh bitmap mờ), kèm bộ nhớ đệm theo `(tên, màu, kích thước)`
@@ -11,7 +11,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QLabel
 
 
-# Logo quân mã Kaio Chess tối giản dạng hình học sắc nét (viewBox 0 0 32 32).
+# Logo quân mã CheckNet tối giản dạng hình học sắc nét (viewBox 0 0 32 32).
 _LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="{bg}" stroke="{border}" stroke-width="1.2"/>
   <path d="M9.5 24.5h13v-2.4H9.5v2.4zm1.4-4h10.2c-.3-3.2-1.4-5.4-1.4-7.6 0-2.5 1.1-4.1 1.6-5.2-.9-.5-2.3-.9-3.9-.9-1.2 0-2.4.3-3.4.9l-1.5-1.3-.9 1.4.8 1.5c-1.5 1.1-2.7 2.8-3.3 4.6l2.5 1.2c.6-.8 1.4-1.3 2.5-1.4-.3 1.4-1.3 2.9-2.2 4.3-.4.7-.5 1.6-.4 2.5z" fill="{fg}"/>
@@ -154,7 +154,7 @@ def svg_icon(name, color="#B5B2AC", size=16):
 
 
 def logo_pixmap(size=32, accent="#81A64B", fg="#FFFFFF", border="#6D913B"):
-    """Render logo quân mã Kaio Chess dạng QPixmap sắc nét (có đệm).
+    """Render logo quân mã CheckNet dạng QPixmap sắc nét (có đệm).
 
     Args:
         size: Kích thước cạnh vuông tính bằng pixel.
@@ -184,7 +184,7 @@ def logo_pixmap(size=32, accent="#81A64B", fg="#FFFFFF", border="#6D913B"):
 
 
 def make_logo_label(size=30):
-    """Tạo `QLabel` cố định kích thước hiển thị logo quân mã Kaio Chess."""
+    """Tạo `QLabel` cố định kích thước hiển thị logo quân mã CheckNet."""
     lbl = QLabel()
     lbl.setFixedSize(size, size)
     lbl.setAlignment(Qt.AlignCenter)

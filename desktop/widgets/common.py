@@ -1,5 +1,5 @@
 """
-common.py - Tập hợp widget cơ sở gọn nhẹ và đồng nhất cho Kaio Chess Desktop.
+common.py - Tập hợp widget cơ sở gọn nhẹ và đồng nhất cho CheckNet Desktop.
 
 Mục đích: cung cấp nền phẳng sạch (không gradient pastel), panel bề mặt chuẩn,
 đường kẻ phân tách, nhãn PlainText an toàn, nút bấm, avatar chữ cái và combobox
@@ -16,7 +16,7 @@ from desktop.core.theme_manager import KAIO_PALETTES
 
 
 class AmbientBackdrop(QWidget):
-    """Widget nền trang phẳng đồng nhất theo bảng màu Dark/Light của Kaio Chess."""
+    """Widget nền trang phẳng đồng nhất theo bảng màu Dark/Light của CheckNet."""
 
     def __init__(self, settings):
         super().__init__()

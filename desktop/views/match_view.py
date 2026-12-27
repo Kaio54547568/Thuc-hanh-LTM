@@ -1,5 +1,5 @@
 """
-match_view.py - Màn hình trận đấu, xem trực tiếp (UDP) và xem lại (Replay) của Kaio Chess.
+match_view.py - Màn hình trận đấu, xem trực tiếp (UDP) và xem lại (Replay) của CheckNet.
 
 Mục đích:
   - Đặt bàn cờ là tâm điểm tuyệt đối: `BoardStage` neo hai thanh thông tin người chơi (avatar,
