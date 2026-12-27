@@ -3,8 +3,8 @@
 **Đề tài 4:** *Xây dựng ứng dụng chơi game trực tuyến dạng theo lượt (Cờ vua — Chess Network Lab v1.0)*  
 **Thành viên Nhóm 1 (Tổng điểm phân bổ: 41 / 41đ — Khớp 100% Phiếu nhóm 1 đã nộp):**
 1. **Đinh Ngọc Khánh** — MSSV `20235752` — **14 điểm** *(12đ cơ bản + 2đ nâng cao: TCP Server `poll()`, Heartbeat/RTT, Auth PBKDF2/15s Resume, Lobby & Invite Queue, Logging 2 chiều, Chịu tải 128 clients, Web Gateway)*
-2. **Tạ Hoàng Việt** — MSSV `20235872` — **13 điểm** *(10đ cơ bản + 3đ nâng cao: Framing 4B & Giao thức/Ngoại lệ, Luật FIDE & Xác định kết quả, SQLite 6 bảng & Replay, Elo K-động & BXH/Biểu đồ, Ghép trận Elo, AI `pthread` + Hint + FEN, Giải đấu Knockout)*
-3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **14 điểm** *(9đ cơ bản + 5đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh SFX/BGM + GTK 4)*
+2. **Tạ Hoàng Việt** — MSSV `20235872` — **14 điểm** *(11đ cơ bản + 3đ nâng cao: Framing 4B & Giao thức/Ngoại lệ, Luật FIDE & Xác định kết quả, SQLite 6 bảng & Replay, Elo K-động & BXH/Biểu đồ, Ghép trận Elo, AI `pthread` + Hint + FEN, Giải đấu Knockout)*
+3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **13 điểm** *(9đ cơ bản + 4đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh SFX/BGM + GTK 4)*
 
 ---
 
@@ -12,7 +12,7 @@
 
 | Khung giờ | Giai đoạn | Người nói chính | Người thao tác hỗ trợ |
 |---|---|---|---|
-| **00:00 – 01:30** (1.5p) | **Phần 1:** Giới thiệu đề tài & Bảng phân công (100% *Demo và vấn đáp*, 14/13/14đ) | **Khánh** | Việt mở sẵn file Excel/Bảng phân công |
+| **00:00 – 01:30** (1.5p) | **Phần 1:** Giới thiệu đề tài & Bảng phân công (100% *Demo và vấn đáp*, 14/14/13đ) | **Khánh** | Việt mở sẵn file Excel/Bảng phân công |
 | **01:30 – 04:30** (3.0p) | **Phần 2:** Trình bày Kiến trúc Hệ thống *(tuyệt đối ≤ 3 phút)* | **Khánh** (1p) → **Việt** (1p) → **Lộc** (1p) | Mở sơ đồ `docs/KIEN_TRUC.md` |
 | **04:30 – 13:30** (9.0p) | **Phần 3:** Demo thực tế + Công cụ mạng (Wireshark, Log, SQLite, Proof, Stress) | **Ai phụ trách mục nào thì trực tiếp bấm & giải thích mục đó** | 2 bạn còn lại phối hợp đóng vai đối thủ / khán giả |
 | **13:30 – 18:30** (5.0p) | **Phần 4:** Vấn đáp cá nhân & Mở code theo yêu cầu GV | **Khánh / Việt / Lộc** (từng người trả lời phần mình) | Mở sẵn đúng file nguồn trong VS Code |
@@ -46,13 +46,13 @@ Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-
 
 ## PHẦN 1 — GIỚI THIỆU TÍNH NĂNG & PHÂN CÔNG (00:00 – 01:30 | Khánh nói chính)
 
-> **Lời mở đầu gợi ý (Khánh):** *"Thưa thầy, nhóm 1 chúng em thực hiện Đề tài 4 — Ứng dụng chơi Cờ vua trực tuyến theo lượt bằng C11 thuần socket TCP + UDP. Toàn bộ các hạng mục tính năng (tổng 41/41 điểm) nhóm đã hoàn thiện, phân bổ cân bằng cho 3 thành viên (Khánh 14đ, Việt 13đ, Lộc 14đ) khớp với phiếu đăng ký đầu kỳ, và nhóm xin đăng ký hình thức **Demo và vấn đáp** cho tất cả 100% hạng mục."*
+> **Lời mở đầu gợi ý (Khánh):** *"Thưa thầy, nhóm 1 chúng em thực hiện Đề tài 4 — Ứng dụng chơi Cờ vua trực tuyến theo lượt bằng C11 thuần socket TCP + UDP. Toàn bộ các hạng mục tính năng (tổng 41/41 điểm) nhóm đã hoàn thiện, phân bổ cân bằng cho 3 thành viên (Khánh 14đ, Việt 14đ, Lộc 13đ) khớp với phiếu đăng ký đầu kỳ, và nhóm xin đăng ký hình thức **Demo và vấn đáp** cho tất cả 100% hạng mục."*
 
 ### Bảng Phân công & Hình thức Đánh giá (Đúng mẫu GV — Tổng 41đ)
 
 | STT | Tính năng (theo tiêu chí Đề tài 4) | Điểm | Thành viên phụ trách | Hình thức đánh giá | File nguồn chính |
 |---:|---|---:|---|---|---|
-| 1 | Xử lý truyền dòng TCP (framing 4B big-endian, tách/gộp gói, partial send/recv) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `common/protocol.c/.h` |
+| 1 | Xử lý truyền dòng TCP (framing 4B big-endian, tách/gộp gói, partial send/recv) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `common/protocol.c/.h` |
 | 2 | Cài đặt cơ chế vào/ra socket server (`poll()` non-blocking 128 clients, RTT, Heartbeat) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `common/net.c`, `server/main.c` |
 | 3 | Đăng ký và quản lý tài khoản (OpenSSL PBKDF2-HMAC-SHA256 + salt ngẫu nhiên) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/auth.c`, `server/crypto.c` |
 | 4 | Đăng nhập, quản lý phiên & khôi phục kết nối (token 64-hex, grace 15s, chống chiếm tên) | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/auth.c`, `server/main.c` |
@@ -68,12 +68,12 @@ Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-
 | 14 | Hệ thống tính điểm Elo (K-factor động 32/24/16, 5 bậc Rank, `elo_history`, BXH, Biểu đồ) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/rating.c/.h`, `desktop/widgets/elo_chart.py` |
 | 15 | Xin ngừng ván cờ / tạm dừng / mời hòa (`RESIGN`, `PAUSE`/`RESUME`, `DRAW_*`) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/views/match_view.py` |
 | 16 | Xin đấu lại người chơi vừa chơi (`REMATCH`, tự đổi màu quân & giữ cấu hình giờ) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/main.py` |
-| 17a | **Nâng cao — Kênh UDP Spectator (`≤1400B`, `seq`, `UDP_HELLO`) + Wireshark Dissector + Đồng hồ 1/3+2/10/20/30p + Chat 2 kênh + Nhạc nền/SFX** | 5đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/udp.c`, `server/clock.c`, `scripts/chess_dissector.lua`, `desktop/core/audio_manager.py` |
+| 17a | **Nâng cao — Kênh UDP Spectator (`≤1400B`, `seq`, `UDP_HELLO`) + Wireshark Dissector + Đồng hồ 1/3+2/10/20/30p + Chat 2 kênh + Nhạc nền/SFX** | 4đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/udp.c`, `server/clock.c`, `scripts/chess_dissector.lua`, `desktop/core/audio_manager.py` |
 | 17b | **Nâng cao — AI Alpha-Beta `pthread` + Hint + `EvalBar` + Custom FEN + Ghép trận Elo + Giải đấu Knockout** | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/ai.c`, `server/matchmake.c`, `server/tournament.c` |
 | 17c | **Nâng cao — Chịu tải 128 clients (`stress_test` 64 clients) + Server Heartbeat `PING_PROBE` + Web Gateway cho lớp thử tải** | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c`, `tests/stress_test.py`, `web_gateway/` |
 | 18 | **Giao diện đồ họa** (Kaio Desktop PySide6 Light/Dark + SVG + C bridge + GTK 4 thuần C) | 3đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `desktop/*`, `client/bridge.c`, `client/*` |
 
-**Tổng điểm theo thành viên:** **Đinh Ngọc Khánh = 14đ** · **Tạ Hoàng Việt = 13đ** · **Nguyễn Sĩ Lộc = 14đ** (**Tổng = 41 / 41đ**, mỗi thành viên đều vượt mốc 10đ tối đa).
+**Tổng điểm theo thành viên:** **Đinh Ngọc Khánh = 14đ** · **Tạ Hoàng Việt = 14đ** · **Nguyễn Sĩ Lộc = 13đ** (**Tổng = 41 / 41đ**, mỗi thành viên đều vượt mốc 10đ tối đa).
 
 ---
 
@@ -168,7 +168,7 @@ wsl python3 tests/stress_test.py --clients 64
 | **4. Hàng đợi thách đấu & Chịu tải** | Mỗi `Client` có mảng `invites[8]` gắn `invite_id`, `queue_pos`, hết hạn 30s; chấp nhận 1 lời mời sẽ đóng tất cả lời mời còn lại (`accepted_other`). Với 128 slot `poll()` rất nhẹ (`Peak RSS 9.6 MB` cho 64 client); nếu mở rộng lên 10.000+ user (C10K) sẽ chuyển sang `epoll` (O(1)) + buffer động + PostgreSQL. | `server/app.h`, `server/main.c`, `tests/stress_test.py` |
 | **5. Khó khăn gặp phải & cách giải quyết** | Đồng bộ trạng thái khi rớt mạng giữa trận (tránh mất ván nhưng vẫn không cho người khác chiếm tên). Giải quyết bằng bảng session token + kiểm tra `auth_name_in_grace()` và phát lại `STATE` ngay khi `RESUME`. | `server/auth.c` |
 
-### B. Tạ Hoàng Việt (13đ) — Framing, Luật FIDE, SQLite 6 bảng, Elo & AI `pthread`
+### B. Tạ Hoàng Việt (14đ) — Framing, Luật FIDE, SQLite 6 bảng, Elo & AI `pthread`
 
 | Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
 |---|---|---|
@@ -178,7 +178,7 @@ wsl python3 tests/stress_test.py --clients 64
 | **4. Phối hợp AI `pthread` không gây Race Condition** | Luồng chính copy struct `Chess` độc lập đưa cho luồng `ai_worker_main` (chỉ tính CPU, không đụng socket/DB). Tính xong worker khóa `pthread_mutex_t` ghi kết quả vào `g_ai_results[]`; event loop chính thu ở `match_tick()` rồi mới commit DB & gửi `STATE`. | `server/match.c` (`ai_worker_main`, `poll_ai_results`), `server/ai.c` |
 | **5. Hệ thống Elo K-động & Khó khăn giải quyết** | Công thức kỳ vọng chuẩn `E = 1 / (1 + 10^((Rb - Ra)/400))` với K-factor động (`K=32` <1600, `K=24` 1600–1999, `K=16` ≥2000) + 5 bậc Rank (`bronze` → `master`), ghi `elo_history` vẽ biểu đồ. Khó khăn lớn nhất là các nước FIDE đặc biệt (en passant hở vua, nhập thành qua ô bị chiếu, hòa 3 lần lặp) — giải quyết bằng 264 unit checks & perft. | `server/rating.c`, `server/chess.c`, `tests/test_core.c` |
 
-### C. Nguyễn Sĩ Lộc (14đ) — Đồng bộ trận, UDP Spectator, Client Socket C, Giao diện Kaio & Âm thanh
+### C. Nguyễn Sĩ Lộc (13đ) — Đồng bộ trận, UDP Spectator, Client Socket C, Giao diện Kaio & Âm thanh
 
 | Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
 |---|---|---|
