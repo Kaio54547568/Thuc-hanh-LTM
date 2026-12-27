@@ -95,6 +95,8 @@ class ClientBridgeSession:
         self.writer = None
         self.udp_transport = None
         self.udp_keepalive_task = None
+        self.watching_room_id = 0
+        self.rejoin_seq = 0
         self.closed = False
 
     async def start(self):
@@ -177,11 +179,28 @@ class ClientBridgeSession:
                     await self.send_tcp(pong)
                     continue
 
+                if obj.get("type") == "UDP_EXPIRED":
+                    rid = int(obj.get("room_id") or 0)
+                    if rid > 0 and rid == self.watching_room_id:
+                        self.rejoin_seq += 1
+                        await self.send_tcp({
+                            "type": "WATCH_JOIN",
+                            "request_id": f"gw-udp-rejoin-{rid}-{self.rejoin_seq}",
+                            "room_id": rid,
+                        })
+                    continue
+
+                if obj.get("type") == "GAME_OVER":
+                    if int(obj.get("room_id") or 0) == self.watching_room_id:
+                        self.watching_room_id = 0
+                        await self.stop_udp()
+
                 if obj.get("type") == "WATCH_OK":
                     rid = obj.get("room_id")
                     uport = obj.get("udp_port")
                     tok = obj.get("token")
                     if rid and uport and tok:
+                        self.watching_room_id = int(rid)
                         try:
                             await self.start_udp(int(rid), int(uport), str(tok))
                         except OSError as exc:
@@ -233,6 +252,7 @@ async def handle_ws(request):
                     obj = json.loads(msg.data)
                     if isinstance(obj, dict):
                         if obj.get("type") == "WATCH_LEAVE":
+                            session.watching_room_id = 0
                             await session.stop_udp()
                         await session.send_tcp(obj)
                 except (ValueError, OSError):

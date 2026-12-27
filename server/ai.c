@@ -248,6 +248,15 @@ static void sort_moves(const Chess *g, char moves[][6], int count, int only_nois
  */
 static int quiescence(const Chess *g, int alpha, int beta, int qply, int ply, int *nodes) {
     (*nodes)++;
+
+    /* Luon uu tien xet chieu het / stalemate truoc khi cat nhanh stand_pat hoac luat 50 nuoc. */
+    char moves[256][6];
+    int total = chess_legal_moves(g, moves, 256);
+    if (total == 0) {
+        return chess_in_check(g, g->turn) ? -(AI_MATE_SCORE - ply) : 0;
+    }
+    if (chess_is_insufficient_material(g) || chess_is_fifty_move_draw(g)) return 0;
+
     int sign = (g->turn == 0) ? 1 : -1;
     int stand_pat = sign * ai_eval(g);
 
@@ -255,12 +264,6 @@ static int quiescence(const Chess *g, int alpha, int beta, int qply, int ply, in
     /* Stand-pat cutoff: nếu không làm gì đã vượt beta thì đối thủ sẽ không để đi tới nhánh này. */
     if (stand_pat >= beta) return beta;
     if (stand_pat > alpha) alpha = stand_pat;
-
-    char moves[256][6];
-    int total = chess_legal_moves(g, moves, 256);
-    if (total == 0) {
-        return chess_in_check(g, g->turn) ? -(AI_MATE_SCORE - ply) : 0;
-    }
 
     int noisy = 0;
     sort_moves(g, moves, total, 1, &noisy);
@@ -291,6 +294,13 @@ static int quiescence(const Chess *g, int alpha, int beta, int qply, int ply, in
  * @return Điểm tốt nhất theo góc nhìn bên đang đến lượt.
  */
 static int negamax(const Chess *g, int depth, int ply, int alpha, int beta, int use_qsearch, int *nodes) {
+    /* Buoc 1: Uu tien chieu het/stalemate truoc hoa 50 nuoc (khop thu tu xu ly tren server). */
+    char moves[256][6];
+    int count = chess_legal_moves(g, moves, 256);
+    if (count == 0) {
+        (*nodes)++;
+        return chess_in_check(g, g->turn) ? -(AI_MATE_SCORE - ply) : 0;
+    }
     if (chess_is_insufficient_material(g) || chess_is_fifty_move_draw(g)) return 0;
 
     if (depth <= 0 || *nodes >= AI_MAX_NODES) {
@@ -300,13 +310,6 @@ static int negamax(const Chess *g, int depth, int ply, int alpha, int beta, int 
         (*nodes)++;
         int sign = (g->turn == 0) ? 1 : -1;
         return sign * ai_eval(g);
-    }
-
-    char moves[256][6];
-    int count = chess_legal_moves(g, moves, 256);
-    if (count == 0) {
-        (*nodes)++;
-        return chess_in_check(g, g->turn) ? -(AI_MATE_SCORE - ply) : 0;
     }
 
     sort_moves(g, moves, count, 0, NULL);

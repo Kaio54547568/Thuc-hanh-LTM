@@ -12,8 +12,81 @@
  */
 
 #include "storage.h"
+#include "rating.h"
 #include <stdio.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+/* Chiếm khóa độc quyền trên file <path>.lock trước khi mở DB để chặn instance thứ 2. */
+static int storage_acquire_lock(Storage *s, const char *path) {
+    s->lock_fd = -1;
+    s->lock_handle = NULL;
+    if (!path || !*path || strcmp(path, ":memory:") == 0 ||
+        strncmp(path, "file::memory:", 13) == 0) {
+        return 1;
+    }
+
+    char lock_path[512];
+    int written = snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+    if (written <= 0 || (size_t)written >= sizeof(lock_path)) return 0;
+
+#ifdef _WIN32
+    HANDLE h = CreateFileA(lock_path, GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof(ov));
+    if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                    0, 1, 0, &ov)) {
+        CloseHandle(h);
+        fprintf(stderr, "SQLite: database '%s' is already locked by another server instance\n", path);
+        return 0;
+    }
+    s->lock_handle = h;
+    return 1;
+#else
+    int fd = open(lock_path, O_CREAT | O_RDWR, 0644);
+    if (fd < 0) return 0;
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    fl.l_start = 0;
+    fl.l_len = 0;
+    if (fcntl(fd, F_SETLK, &fl) < 0) {
+        close(fd);
+        fprintf(stderr, "SQLite: database '%s' is already locked by another server instance\n", path);
+        return 0;
+    }
+    s->lock_fd = fd;
+    return 1;
+#endif
+}
+
+static void storage_release_lock(Storage *s) {
+#ifdef _WIN32
+    if (s->lock_handle) {
+        OVERLAPPED ov;
+        memset(&ov, 0, sizeof(ov));
+        UnlockFileEx((HANDLE)s->lock_handle, 0, 1, 0, &ov);
+        CloseHandle((HANDLE)s->lock_handle);
+        s->lock_handle = NULL;
+    }
+#else
+    if (s->lock_fd >= 0) {
+        close(s->lock_fd);
+        s->lock_fd = -1;
+    }
+#endif
+}
 
 /**
  * @brief Thực thi một câu lệnh SQL không trả về tập kết quả (DDL/DML nội bộ cố định).
@@ -84,6 +157,14 @@ static int ensure_column(Storage *s, const char *table, const char *column, cons
  */
 int storage_open(Storage *s, const char *path) {
     s->db = NULL;
+    s->lock_fd = -1;
+    s->lock_handle = NULL;
+
+    /* Bước 0: Chiếm quyền sở hữu độc quyền theo instance TRƯỚC khi mở DB/recovery. */
+    if (!storage_acquire_lock(s, path)) {
+        return 0;
+    }
+
     /* Bước 1: Mở kết nối SQLite và đặt busy_timeout 1000ms để tránh lỗi khóa tạm thời. */
     if (sqlite3_open(path, &s->db) != SQLITE_OK) {
         storage_close(s);
@@ -208,6 +289,7 @@ int storage_open(Storage *s, const char *path) {
 void storage_close(Storage *s) {
     if (s->db) sqlite3_close(s->db);
     s->db = NULL;
+    storage_release_lock(s);
 }
 
 /**
@@ -361,26 +443,124 @@ int storage_finish(Storage *s, int game, const char *result, const char *reason)
     return ok;
 }
 
+/* Thực hiện chốt kết quả + cập nhật Elo/W-L-D/elo_history cho cả hai bên BÊN TRONG transaction đang mở. */
+static int settle_in_tx(Storage *s, int game, const char *result, const char *reason,
+                        StorageSettlement *settle) {
+    /* Bước 1: Chốt dòng games (chỉ thành công nếu result vẫn là '*' -> chống cộng trùng). */
+    if (!storage_finish(s, game, result, reason)) return 0;
+    if (!settle || !settle->ranked || settle->white_id <= 0 || settle->black_id <= 0) return 1;
+
+    double w_score = -1.0;
+    int ww = 0, wl = 0, wd = 0, bw = 0, bl = 0, bd = 0;
+    if (strcmp(result, "1-0") == 0) {
+        w_score = 1.0; ww = 1; bl = 1;
+    } else if (strcmp(result, "0-1") == 0) {
+        w_score = 0.0; wl = 1; bw = 1;
+    } else if (strcmp(result, "1/2-1/2") == 0) {
+        w_score = 0.5; wd = 1; bd = 1;
+    } else {
+        return 1;
+    }
+
+    int uids[2] = {settle->white_id, settle->black_id};
+    int old_elos[2] = {ELO_DEFAULT, ELO_DEFAULT};
+    for (int side = 0; side < 2; side++) {
+        sqlite3_stmt *q = NULL;
+        int found = 0;
+        if (sqlite3_prepare_v2(s->db, "SELECT elo FROM users WHERE id=?", -1, &q, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(q, 1, uids[side]);
+            if (sqlite3_step(q) == SQLITE_ROW) {
+                old_elos[side] = sqlite3_column_int(q, 0);
+                found = 1;
+            }
+        }
+        sqlite3_finalize(q);
+        if (!found) return 0;
+    }
+
+    int new_w = old_elos[0], new_b = old_elos[1];
+    rating_calc_elo_dynamic(old_elos[0], old_elos[1], w_score, &new_w, &new_b);
+    int new_elos[2] = {new_w, new_b};
+    int dw[2] = {ww, bw}, dl[2] = {wl, bl}, dd[2] = {wd, bd};
+
+    for (int side = 0; side < 2; side++) {
+        sqlite3_stmt *q = NULL;
+        int ok = 0;
+        if (sqlite3_prepare_v2(s->db,
+                "UPDATE users SET elo=?, wins=wins+?, losses=losses+?, draws=draws+? WHERE id=?",
+                -1, &q, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(q, 1, new_elos[side]);
+            sqlite3_bind_int(q, 2, dw[side]);
+            sqlite3_bind_int(q, 3, dl[side]);
+            sqlite3_bind_int(q, 4, dd[side]);
+            sqlite3_bind_int(q, 5, uids[side]);
+            ok = (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) == 1);
+        }
+        sqlite3_finalize(q);
+        if (!ok) return 0;
+
+        q = NULL;
+        ok = 0;
+        if (sqlite3_prepare_v2(s->db,
+                "INSERT INTO elo_history(user_id, game_id, old_elo, new_elo, delta) VALUES(?, ?, ?, ?, ?)",
+                -1, &q, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(q, 1, uids[side]);
+            sqlite3_bind_int(q, 2, game);
+            sqlite3_bind_int(q, 3, old_elos[side]);
+            sqlite3_bind_int(q, 4, new_elos[side]);
+            sqlite3_bind_int(q, 5, new_elos[side] - old_elos[side]);
+            ok = (sqlite3_step(q) == SQLITE_DONE);
+        }
+        sqlite3_finalize(q);
+        if (!ok) return 0;
+    }
+
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    if (sqlite3_prepare_v2(s->db,
+            "UPDATE games SET white_elo_before=?, white_elo_after=?, "
+            "black_elo_before=?, black_elo_after=? WHERE id=?",
+            -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(q, 1, old_elos[0]);
+        sqlite3_bind_int(q, 2, new_elos[0]);
+        sqlite3_bind_int(q, 3, old_elos[1]);
+        sqlite3_bind_int(q, 4, new_elos[1]);
+        sqlite3_bind_int(q, 5, game);
+        ok = (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) == 1);
+    }
+    sqlite3_finalize(q);
+    if (!ok) return 0;
+
+    settle->white_elo_before = old_elos[0];
+    settle->white_elo_after = new_elos[0];
+    settle->black_elo_before = old_elos[1];
+    settle->black_elo_after = new_elos[1];
+    settle->white_w = ww; settle->white_l = wl; settle->white_d = wd;
+    settle->black_w = bw; settle->black_l = bl; settle->black_d = bd;
+    return 1;
+}
+
+int storage_settle_game(Storage *s, int game, const char *result, const char *reason,
+                        StorageSettlement *settle) {
+    if (!s || !s->db || game <= 0 || !result || !reason) return 0;
+    if (!exec_sql(s, "BEGIN IMMEDIATE")) return 0;
+    if (settle_in_tx(s, game, result, reason, settle) && exec_sql(s, "COMMIT")) {
+        return 1;
+    }
+    exec_sql(s, "ROLLBACK");
+    return 0;
+}
+
 /**
- * @brief Lưu nước đi mở rộng và tùy chọn kết thúc ván trong 1 transaction nguyên tử.
- * @param s Con trỏ Storage.
- * @param game ID ván đấu cần ghi.
- * @param ply Thứ tự nửa nước (1, 2, 3...).
- * @param uci Ký hiệu nước đi dạng UCI.
- * @param san Ký hiệu đại số SAN (có thể NULL).
- * @param fen Trạng thái FEN sau nước đi.
- * @param time_left_ms Thời gian còn lại của bên vừa đi (ms).
- * @param eval_cp Điểm đánh giá thế cờ (centipawn).
- * @param result Kết quả kết thúc ván (NULL nếu ván còn tiếp diễn).
- * @param reason Lý do kết thúc ván (cần khác NULL khi result khác NULL).
- * @return 1 nếu commit thành công, 0 nếu lỗi và đã rollback toàn bộ.
+ * @brief Lưu nước đi mở rộng và tùy chọn chốt kết quả + Elo cả hai bên trong 1 transaction nguyên tử.
  */
-int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *san,
-                    const char *fen, int time_left_ms, int eval_cp,
-                    const char *result, const char *reason) {
+int storage_move_and_settle(Storage *s, int game, int ply, const char *uci, const char *san,
+                            const char *fen, int time_left_ms, int eval_cp,
+                            const char *result, const char *reason,
+                            StorageSettlement *settle) {
     if (!s || !s->db || !uci || !fen) return 0;
 
-    /* Bước 1: Mở transaction BEGIN IMMEDIATE để khóa ghi và đảm bảo moves, games luôn đồng bộ nguyên tử. */
+    /* Bước 1: Mở transaction BEGIN IMMEDIATE để khóa ghi và đảm bảo moves, games, users luôn đồng bộ nguyên tử. */
     if (!exec_sql(s, "BEGIN IMMEDIATE")) return 0;
 
     /* Bước 2: Chèn bản ghi nước đi mới vào bảng moves bằng prepared statement. */
@@ -415,13 +595,20 @@ int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *
 
     /* Bước 4: Nếu nước đi làm ván kết thúc thì cập nhật result/reason ngay trong cùng transaction. */
     if (ok && result) {
-        ok = storage_finish(s, game, result, reason);
+        ok = settle_in_tx(s, game, result, reason, settle);
     }
     /* Bước 5: Chỉ COMMIT khi mọi bước đều thành công; nếu không thì ROLLBACK để không lệch dữ liệu. */
     if (ok && exec_sql(s, "COMMIT")) return 1;
 
     exec_sql(s, "ROLLBACK");
     return 0;
+}
+
+int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *san,
+                    const char *fen, int time_left_ms, int eval_cp,
+                    const char *result, const char *reason) {
+    return storage_move_and_settle(s, game, ply, uci, san, fen,
+                                   time_left_ms, eval_cp, result, reason, NULL);
 }
 
 /**
@@ -583,6 +770,35 @@ static void read_game_row(sqlite3_stmt *q, StorageGame *out) {
     out->black_elo_after = sqlite3_column_int(q, 12);
     copy_col_text(q, 13, out->started_at, sizeof(out->started_at));
     copy_col_text(q, 14, out->ended_at, sizeof(out->ended_at));
+}
+
+/**
+ * @brief Lấy lịch sử các ván đấu gần nhất của một tài khoản theo user_id (có phân trang).
+ */
+int storage_user_games_by_id_paged(Storage *s, int user_id, int offset,
+                                   StorageGame *out, int max_count) {
+    if (!s || !s->db || user_id <= 0 || offset < 0 || !out || max_count <= 0) return -1;
+
+    sqlite3_stmt *q = NULL;
+    const char *sql =
+        "SELECT id, white, black, mode, time_control, initial_fen, current_fen, "
+        "result, reason, white_elo_before, white_elo_after, black_elo_before, "
+        "black_elo_after, started_at, COALESCE(ended_at, '') "
+        "FROM games WHERE white_id=? OR black_id=? ORDER BY id DESC LIMIT ? OFFSET ?";
+    if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) != SQLITE_OK) return -1;
+
+    sqlite3_bind_int(q, 1, user_id);
+    sqlite3_bind_int(q, 2, user_id);
+    sqlite3_bind_int(q, 3, max_count);
+    sqlite3_bind_int(q, 4, offset);
+
+    int n = 0;
+    while (n < max_count && sqlite3_step(q) == SQLITE_ROW) {
+        read_game_row(q, &out[n]);
+        n++;
+    }
+    sqlite3_finalize(q);
+    return n;
 }
 
 /**
@@ -876,6 +1092,21 @@ int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, 
         if (winner_id > 0) sqlite3_bind_int(q, 7, winner_id); else sqlite3_bind_null(q, 7);
         sqlite3_bind_text(q, 8, status, -1, SQLITE_TRANSIENT);
         ok = (sqlite3_step(q) == SQLITE_DONE);
+    }
+    sqlite3_finalize(q);
+    return ok;
+}
+
+int storage_tournament_set_status(Storage *s, int tournament_id, const char *status) {
+    if (!s || !s->db || tournament_id <= 0 || !status) return 0;
+
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    const char *sql = "UPDATE tournaments SET status=? WHERE id=?";
+    if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, status, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(q, 2, tournament_id);
+        ok = (sqlite3_step(q) == SQLITE_DONE && sqlite3_changes(s->db) == 1);
     }
     sqlite3_finalize(q);
     return ok;

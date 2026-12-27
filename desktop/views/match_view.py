@@ -281,7 +281,8 @@ class MatchView(AmbientBackdrop):
             ("white", self.top_clock if self.board.flipped else self.bottom_clock),
             ("black", self.bottom_clock if self.board.flipped else self.top_clock),
         ]:
-            active = self.c.playing and not self.state.get("paused") and self.state.get("turn") == side
+            running = (self.c.playing or self.c.watching) and not self.state.get("paused") and not self.state.get("terminal") and not self.state.get("result")
+            active = running and self.state.get("turn") == side
             want_role = "clockActive" if active else "clockIdle"
             if clock.objectName() != want_role:
                 clock.setObjectName(want_role)

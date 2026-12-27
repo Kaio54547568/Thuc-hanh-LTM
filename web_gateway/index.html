@@ -555,6 +555,7 @@
       rtt: 0, pingSent: 0, room: -1, state: null, playing: false, watching: false, replaying: false,
       flipped: false, selected: -1, legal: [], hint: "", udpSeq: 0, udpViewers: 0,
       invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null,
+      pendingExitRoom: -1, pendingExitSide: "", pendingSyncMovesRoom: -1, lastLegalReqId: "",
       musicOn: false
     };
 
@@ -728,6 +729,9 @@
         return;
       }
       if (t === "ERROR") {
+        if (ev.code === "NOT_IN_GAME" && ev.request_id && ev.request_id === S.lastLegalReqId && !S.playing) {
+          return;
+        }
         const msg = `${ev.code || "ERROR"}${ev.detail ? ": " + ev.detail : ""}`;
         toast(msg);
         if (!S.connected) {
@@ -780,17 +784,32 @@
         toast("Gợi ý nước đi: " + S.hint);
         return;
       }
-      if (t === "GAME_OVER" && ev.room_id === S.room) {
+      if (t === "GAME_OVER") {
+        if (ev.room_id === S.pendingExitRoom && S.pendingExitSide) {
+          const a = ev[S.pendingExitSide + "_elo_after"] ?? S.elo;
+          S.elo = a;
+          S.pendingExitRoom = -1;
+          S.pendingExitSide = "";
+          updateHeader();
+          return;
+        }
+        if (ev.room_id !== S.room) return;
+        const isSpec = Boolean(ev.spectator) || S.watching;
         S.playing = false; S.selected = -1; S.legal = [];
-        const side = S.state && S.state.white === S.username ? "white" : "black";
-        const b = ev[side + "_elo_before"] ?? S.elo;
-        const a = ev[side + "_elo_after"] ?? S.elo;
-        S.elo = a;
-        const delta = a !== b ? ` · Elo ${b} → ${a} (${a - b >= 0 ? "+" : ""}${a - b})` : "";
+        if (S.state) { S.state.terminal = true; S.state.result = ev.result || ""; }
+        let delta = "";
+        if (!isSpec) {
+          const side = S.state && S.state.white === S.username ? "white" : "black";
+          const b = ev[side + "_elo_before"] ?? S.elo;
+          const a = ev[side + "_elo_after"] ?? S.elo;
+          S.elo = a;
+          delta = a !== b ? ` · Elo ${b} → ${a} (${a - b >= 0 ? "+" : ""}${a - b})` : "";
+        }
         $("matchResult").textContent = `${ev.result} · ${ev.reason}${delta}`;
         $("matchResult").classList.remove("hidden");
         playSfx("gameover");
         updateHeader();
+        tickClocks();
         renderBoard($("matchBoard"), S.state, S.flipped);
         return;
       }
@@ -859,7 +878,10 @@
       }
       if (t === "TOURNAMENT_STATE") {
         const lines = [`${ev.name || "Tournament"} · ${ev.status} · Round ${ev.round || ""}`];
-        for (const m of ev.matches || []) lines.push(`  ${m.white || "—"} vs ${m.black || "—"}  ${m.result || ""}`);
+        for (const m of ev.matches || []) {
+          const wTxt = m.winner ? ` → ${m.winner}` : "";
+          lines.push(`  R${m.round || ""} · ${m.white || "—"} vs ${m.black || "—"}  [${m.status || ""}]${wTxt}`);
+        }
         if (ev.winner) lines.push(`Winner: ${ev.winner}`);
         $("tourneyBracket").textContent = lines.join("\n");
         return;
@@ -891,6 +913,18 @@
         return;
       }
       if (t === "REPLAY_DATA") {
+        if (ev.game_id === S.pendingSyncMovesRoom && (S.playing || S.watching) && ev.game_id === S.room) {
+          S.pendingSyncMovesRoom = -1;
+          const byPly = new Map();
+          for (const m of ev.moves || []) {
+            const p = Number(m.ply || 0);
+            if (p > 0) byPly.set(p, m.san || m.uci || "");
+          }
+          const sorted = [...byPly.keys()].sort((a, b) => a - b);
+          $("movesLog").textContent = sorted.map(p => `${Math.ceil(p / 2)}${p % 2 ? "." : "…"} ${byPly.get(p)}`).join("\n") + (sorted.length ? "\n" : "");
+          $("movesLog").scrollTop = $("movesLog").scrollHeight;
+          return;
+        }
         S.playing = false; S.watching = false; S.replaying = true;
         S.room = ev.game_id;
         const base = {
@@ -1002,13 +1036,17 @@
         $("movesLog").scrollTop = $("movesLog").scrollHeight;
         playSfx(ev.check ? "check" : (captured ? "capture" : "move"));
       }
+      if (isNew && (ev.ply || 0) > 1) {
+        S.pendingSyncMovesRoom = S.room;
+        send("REPLAY", { game_id: S.room });
+      }
       showSection("match");
       updateMatchMeta();
       renderBoard($("matchBoard"), S.state, S.flipped);
       updateHeader();
       const mySide = ev.white === S.username ? "white" : "black";
-      if (S.playing && !ev.paused && ev.turn === mySide) {
-        send("LEGAL_MOVES", { room_id: S.room });
+      if (S.playing && !ev.paused && !ev.game_over && ev.turn === mySide) {
+        S.lastLegalReqId = send("LEGAL_MOVES", { room_id: S.room });
       } else {
         S.legal = [];
       }
@@ -1104,8 +1142,9 @@
 
     function tickClocks() {
       if (!S.state || S.replaying) return;
+      const running = (S.playing || S.watching) && !S.state.paused && !S.state.terminal && !S.state.result;
       for (const [side, el] of [["white", S.flipped ? $("topClock") : $("botClock")], ["black", S.flipped ? $("botClock") : $("topClock")]]) {
-        const active = S.playing && !S.state.paused && S.state.turn === side;
+        const active = running && S.state.turn === side;
         el.classList.toggle("active", active);
         if ((S.state.time_control || "untimed") === "untimed") { el.textContent = "∞"; continue; }
         let ms = S.state[side + "_time_ms"] || 0;
@@ -1165,6 +1204,8 @@
       if (S.watching) send("WATCH_LEAVE", { room_id: S.room });
       else if (S.playing) {
         if (!confirm("Thoát trận sẽ tính đầu hàng. Tiếp tục?")) return;
+        S.pendingExitRoom = S.room;
+        S.pendingExitSide = S.state && S.state.white === S.username ? "white" : "black";
         send("RESIGN", { room_id: S.room });
       }
       S.playing = S.watching = S.replaying = false; S.room = -1; S.state = null;

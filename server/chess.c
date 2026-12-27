@@ -325,16 +325,28 @@ int chess_legal_moves(const Chess *g, char out[][6], int max_moves) {
     return count;
 }
 
-/**
- * @brief Xuất 4 trường đầu của FEN làm khóa định danh thế cờ để phát hiện hòa lặp lại 3 lần.
- *
- * Bỏ qua halfmove và fullmove vì luật lặp lại FIDE chỉ xét vị trí quân, lượt đi,
- * quyền nhập thành và ô bắt tốt qua đường.
- *
- * @param g Trạng thái bàn cờ hiện tại.
- * @param out Bộ đệm nhận chuỗi khóa (ít nhất 96 byte).
- */
-void chess_position_key(const Chess *g, char out[96]) {
+/* Kiểm tra bên đến lượt có thực sự sở hữu nước bắt tốt qua đường hợp lệ (an toàn Vua) hay không. */
+static int has_legal_ep_capture(const Chess *g) {
+    if (g->ep < 0 || g->ep >= 64) return 0;
+    int ep_r = g->ep / 8;
+    int ep_c = g->ep % 8;
+    int who = g->turn;
+    int pawn_r = ep_r + (who ? -1 : 1);
+    if (pawn_r < 0 || pawn_r > 7) return 0;
+    char my_pawn = who ? 'p' : 'P';
+
+    for (int dc = -1; dc <= 1; dc += 2) {
+        int c = ep_c + dc;
+        if (c < 0 || c > 7) continue;
+        int from = pawn_r * 8 + c;
+        if (g->board[from] != my_pawn) continue;
+        Chess copy = *g;
+        if (apply(&copy, from, g->ep, 0, NULL, 0)) return 1;
+    }
+    return 0;
+}
+
+static void format_position_fields(const Chess *g, char out[96], int ep_only_if_legal) {
     char *p = out;
     for (int r = 0; r < 8; r++) {
         int empty = 0;
@@ -364,7 +376,8 @@ void chess_position_key(const Chess *g, char out[96]) {
         }
     }
     *p++ = ' ';
-    if (g->ep < 0) {
+    int show_ep = (g->ep >= 0) && (!ep_only_if_legal || has_legal_ep_capture(g));
+    if (!show_ep) {
         *p++ = '-';
     } else {
         *p++ = (char)('a' + g->ep % 8);
@@ -374,13 +387,25 @@ void chess_position_key(const Chess *g, char out[96]) {
 }
 
 /**
+ * @brief Xuất 4 trường đầu của FEN làm khóa định danh thế cờ để phát hiện hòa lặp lại 3 lần.
+ *
+ * Chỉ giữ ô en passant trong khóa lặp khi thực sự có nước bắt tốt qua đường hợp lệ an toàn Vua.
+ *
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param out Bộ đệm nhận chuỗi khóa (ít nhất 96 byte).
+ */
+void chess_position_key(const Chess *g, char out[96]) {
+    format_position_fields(g, out, 1);
+}
+
+/**
  * @brief Xuất trạng thái bàn cờ đầy đủ ra chuỗi FEN chuẩn 6 trường.
  * @param g Trạng thái bàn cờ hiện tại.
  * @param out Bộ đệm nhận chuỗi FEN (ít nhất 128 byte).
  */
 void chess_fen(const Chess *g, char out[128]) {
     char key[96];
-    chess_position_key(g, key);
+    format_position_fields(g, key, 0);
     snprintf(out, 128, "%s %d %d", key, g->halfmove, g->fullmove);
 }
 
@@ -468,14 +493,22 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
     }
     if (*p != ' ') return fail(error, error_size, "Missing FEN en passant field");
 
-    /* Bước 4: Đọc ô bắt tốt qua đường ('-' hoặc ô hàng 3/6). */
+    /* Bước 4: Đọc và kiểm tra ô bắt tốt qua đường ('-' hoặc ô đúng hàng theo lượt đi). */
     while (*p == ' ') p++;
     if (*p == '-') {
         p++;
     } else {
         int sq = chess_square(p);
-        if (sq < 0 || (sq / 8 != 2 && sq / 8 != 5)) {
+        int expected_rank = parsed.turn ? 5 : 2; /* Den di -> hang 3 (row 5), Trang di -> hang 6 (row 2) */
+        if (sq < 0 || sq / 8 != expected_rank) {
             return fail(error, error_size, "Invalid FEN en passant square");
+        }
+        int origin_sq = parsed.turn ? (sq + 8) : (sq - 8);
+        int victim_sq = parsed.turn ? (sq - 8) : (sq + 8);
+        char expected_pawn = parsed.turn ? 'P' : 'p';
+        if (parsed.board[sq] != '.' || parsed.board[origin_sq] != '.' ||
+            parsed.board[victim_sq] != expected_pawn) {
+            return fail(error, error_size, "Inconsistent FEN en passant square");
         }
         parsed.ep = sq;
         p += 2;
@@ -544,12 +577,25 @@ int chess_is_insufficient_material(const Chess *g) {
         }
     }
 
+    /* Neu chi con Vua (va 0 Ma + bao nhieu Tuong cung 1 mau o, hoac 1 Ma khong Tuong) -> the chet. */
     int total_bishops = white_bishops + black_bishops;
-    if (knights == 0 && total_bishops == 0) return 1; /* K vs K */
+    if (knights == 0) return 1; /* K vs K, hoac chi con Vua va cac Tuong cung 1 mau o (moi so luong/phe) */
     if (knights == 1 && total_bishops == 0) return 1; /* K+N vs K */
-    if (knights == 0 && total_bishops == 1) return 1; /* K+B vs K */
-    if (knights == 0 && white_bishops == 1 && black_bishops == 1) return 1; /* K+B vs K+B cùng màu ô */
     return 0;
+}
+
+/**
+ * @brief Kiểm tra phe side có khả năng chiếu hết đối phương hay không (FIDE 6.9 khi đối thủ hết giờ).
+ */
+int chess_side_can_mate(const Chess *g, int side) {
+    if (!g || (side != 0 && side != 1)) return 0;
+    if (chess_is_insufficient_material(g)) return 0;
+    for (int i = 0; i < 64; i++) {
+        char p = g->board[i];
+        if (piece_side(p) != side) continue;
+        if (tolower((unsigned char)p) != 'k') return 1;
+    }
+    return 0; /* Chỉ còn Vua đơn độc -> không thể chiếu hết bằng bất kỳ chuỗi nước nào */
 }
 
 /**

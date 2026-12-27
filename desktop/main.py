@@ -62,6 +62,9 @@ class ChessWindow(QMainWindow):
         self.udp_seq = 0
         self.udp_viewers = 0
         self.legal_request = ""
+        self.pending_exit_room = -1
+        self.pending_exit_side = ""
+        self.pending_sync_moves_room = -1
         self.auth_failed = False
         self.pending_close = False
         self.transport = Transport(self)
@@ -317,21 +320,35 @@ class ChessWindow(QMainWindow):
             self.match.board.update()
             self.notice(self.settings.tr("Gợi ý: ", "Hint: ") + event.get("best_uci", ""))
         elif kind == "GAME_OVER":
-            if event.get("room_id") != self.room:
+            gid = event.get("room_id")
+            if gid == self.pending_exit_room and self.pending_exit_side:
+                after = event.get(self.pending_exit_side + "_elo_after", self.elo)
+                self.elo = after
+                self.pending_exit_room = -1
+                self.pending_exit_side = ""
+                self.update_identity()
                 return
+            if gid != self.room:
+                return
+            is_spec = bool(event.get("spectator")) or self.watching
             self.playing = False
+            self.state["terminal"] = True
+            self.state["result"] = event.get("result", "")
             self.match.board.interactive = False
             self.match.board.selected = -1
             self.match.board.legal = []
             self.match.board.update()
             self.match.update_controls()
-            side = "white" if self.state.get("white") == self.username else "black"
-            before = event.get(side + "_elo_before", self.elo)
-            after = event.get(side + "_elo_after", self.elo)
-            self.elo = after
-            elo_txt = f" · Elo {before} → {after} ({after - before:+d})" if after != before else ""
+            elo_txt = ""
+            if not is_spec:
+                side = "white" if self.state.get("white") == self.username else "black"
+                before = event.get(side + "_elo_before", self.elo)
+                after = event.get(side + "_elo_after", self.elo)
+                self.elo = after
+                elo_txt = f" · Elo {before} → {after} ({after - before:+d})" if after != before else ""
             self.match.result.setText(f"{event.get('result')} · {event.get('reason')}{elo_txt}")
             self.match.result.show()
+            self.match.tick()
             self.audio.play_sfx("gameover")
             self.update_identity()
         elif kind in ("DRAW_OFFERED", "PAUSE_OFFERED", "REMATCH_OFFERED"):
@@ -413,6 +430,18 @@ class ChessWindow(QMainWindow):
                     tbl.setItem(row_idx, col_idx, item)
             tbl.resizeColumnsToContents()
         elif kind == "REPLAY_DATA":
+            if (event.get("game_id") == self.pending_sync_moves_room
+                    and (self.playing or self.watching)
+                    and event.get("game_id") == self.room):
+                self.pending_sync_moves_room = -1
+                seen = {}
+                for m in event.get("moves", []):
+                    ply = int(m.get("ply", 0))
+                    if ply > 0:
+                        seen[ply] = m.get("san") or m.get("uci") or ""
+                lines = [f"{(p + 1) // 2}{'.' if p % 2 else '…'}  {seen[p]}" for p in sorted(seen)]
+                self.match.moves.setPlainText("\n".join(lines))
+                return
             self.start_replay(event)
         elif kind == "ROOMS_LIST":
             self.lobby.rooms.clear()
@@ -449,7 +478,11 @@ class ChessWindow(QMainWindow):
         elif kind == "TOURNAMENT_STATE":
             lines = [f"{event.get('name', 'Tournament')} · {event.get('status', '')} · Round {event.get('round', '')}"]
             for game in event.get("matches", []):
-                lines.append(f"{game.get('white', '—')}  vs  {game.get('black', '—')}   {game.get('result', '')}")
+                w_txt = f" → {game['winner']}" if game.get("winner") else ""
+                lines.append(
+                    f"R{game.get('round', '')} · {game.get('white', '—')}  vs  {game.get('black', '—')}   "
+                    f"[{game.get('status', '')}]{w_txt}"
+                )
             if event.get("winner"):
                 lines.append("Winner: " + event["winner"])
             self.lobby.bracket.setPlainText("\n".join(lines))
@@ -483,7 +516,7 @@ class ChessWindow(QMainWindow):
             self.playing = True
             self.watching = self.replaying = False
         ours = event.get("turn") == ("white" if event.get("white") == self.username else "black")
-        interactive = self.playing and ours and not event.get("paused") and not spectator
+        interactive = self.playing and ours and not event.get("paused") and not event.get("game_over") and not spectator
         self.match.set_state(event, interactive)
         if event.get("last_move") and event.get("ply", 0) > prior:
             ply = event.get("ply", 0)
@@ -494,6 +527,9 @@ class ChessWindow(QMainWindow):
                 self.audio.play_sfx("capture")
             else:
                 self.audio.play_sfx("move")
+        if new_game and event.get("ply", 0) > 1:
+            self.pending_sync_moves_room = self.room
+            self.send("REPLAY", game_id=self.room)
         self.match.replay_slider.hide()
         self.switch_view(self.match)
         if interactive:
@@ -519,6 +555,8 @@ class ChessWindow(QMainWindow):
         elif self.playing:
             if QMessageBox.question(self, "Leave match", self.settings.tr("Thoát trận sẽ tính đầu hàng. Tiếp tục?", "Leaving counts as resignation. Continue?")) != QMessageBox.Yes:
                 return
+            self.pending_exit_room = self.room
+            self.pending_exit_side = "white" if self.state.get("white") == self.username else "black"
             self.send("RESIGN", room_id=self.room)
         self.playing = self.watching = self.replaying = False
         self.match.board.interactive = False

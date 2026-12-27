@@ -57,4 +57,15 @@ void auth_clear_room_sessions(int game_id);
  */
 int auth_name_in_grace(const char *name);
 
+/**
+ * @brief Luu bien nhan lenh da commit (MOVE/RESIGN) theo phien + game_id + request_id
+ *        de phat lai idempotent ngay ca sau khi RESUME hoac sau khi van ket thuc.
+ */
+void auth_record_receipt(int i, int game_id, const char *req_id, const char *type);
+
+/**
+ * @brief Kiem tra lenh (game_id, req_id, type) co khop bien nhan da commit trong phien hien tai khong.
+ */
+int auth_has_receipt(int i, int game_id, const char *req_id, const char *type);
+
 #endif

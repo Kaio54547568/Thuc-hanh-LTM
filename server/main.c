@@ -250,6 +250,9 @@ static void disconnect_client(int i) {
 
     if (r >= 0 && rooms[r].active) {
         int side = (rooms[r].players[0] == i) ? 0 : 1;
+        /* Huy de nghi tam dung/hoa do chinh nguoi vua rot mang gui de tranh ket phong. */
+        if (rooms[r].pause_offer_side == side) rooms[r].pause_offer_side = -1;
+        if (rooms[r].draw_offer_side == side) rooms[r].draw_offer_side = -1;
         if (grace > 0) {
             auth_on_disconnect(i, r, rooms[r].game, side);
             rooms[r].players[side] = -1;
@@ -257,10 +260,13 @@ static void disconnect_client(int i) {
         } else {
             auth_on_disconnect(i, -1, 0, -1);
             const char *res = (side == 0) ? "0-1" : "1-0";
-            if (!storage_finish(&db, rooms[r].game, res, "disconnect")) {
-                log_write(LOG_ERROR, "Failed to persist disconnect result for game %d", rooms[r].game);
+            if (!match_settle_and_end_room(r, res, "disconnect")) {
+                /* Khong dong phong hay cong Elo gia neu luu DB that bai; giu de match_tick thu lai. */
+                log_write(LOG_ERROR, "Failed to persist disconnect result for game %d; keeping room for retry",
+                          rooms[r].game);
+                rooms[r].players[side] = -1;
+                rooms[r].disconnect_at[side] = time(NULL);
             }
-            end_room(r, res, "disconnect");
         }
     } else {
         auth_on_disconnect(i, -1, 0, -1);
@@ -473,7 +479,7 @@ static void handle_request(int i, cJSON *req) {
 
     /* Bước 3: Thách đấu người chơi khác (hỗ trợ hàng đợi nhiều lời mời theo thứ tự). */
     if (strcmp(type, "CHALLENGE") == 0) {
-        if (c->room >= 0 || matchmake_is_queued(i)) {
+        if (c->room >= 0 || matchmake_is_queued(i) || tournament_is_playing(i)) {
             error(i, "BUSY", req);
             return;
         }
@@ -490,7 +496,7 @@ static void handle_request(int i, cJSON *req) {
             error(i, "BAD_TARGET", req);
             return;
         }
-        if (clients[target].room >= 0 || matchmake_is_queued(target)) {
+        if (clients[target].room >= 0 || matchmake_is_queued(target) || tournament_is_playing(target)) {
             error(i, "TARGET_BUSY", req);
             return;
         }
@@ -522,6 +528,16 @@ static void handle_request(int i, cJSON *req) {
                 cJSON *err = message("ERROR");
                 cJSON_AddStringToObject(err, "code", "INVALID_FEN");
                 cJSON_AddStringToObject(err, "detail", why);
+                cJSON_AddStringToObject(err, "request_id", id);
+                emit(i, err);
+                cJSON_Delete(err);
+                return;
+            }
+            if (!chess_has_moves(&tmp) || chess_is_insufficient_material(&tmp) ||
+                chess_is_fifty_move_draw(&tmp)) {
+                cJSON *err = message("ERROR");
+                cJSON_AddStringToObject(err, "code", "INVALID_FEN");
+                cJSON_AddStringToObject(err, "detail", "FEN position is already finished");
                 cJSON_AddStringToObject(err, "request_id", id);
                 emit(i, err);
                 cJSON_Delete(err);
@@ -597,7 +613,8 @@ static void handle_request(int i, cJSON *req) {
             reply(i, "OK", req, NULL);
             return;
         }
-        if (c->room >= 0 || clients[other].room >= 0 || matchmake_is_queued(other)) {
+        if (c->room >= 0 || clients[other].room >= 0 || matchmake_is_queued(other) ||
+            tournament_is_playing(i) || tournament_is_playing(other)) {
             close_invite_slot(i, slot, "accepted_other");
             error(i, "BUSY", req);
             return;
@@ -676,17 +693,24 @@ int main(int argc, char **argv) {
 
     /* Bước 1: Khởi tạo hệ thống log, socket platform và cơ sở dữ liệu SQLite. */
     log_init(log_path);
-    if (net_init() != 0 || !storage_open(&db, db_path)) {
-        log_write(LOG_ERROR, "Network or database initialization failed");
+    if (net_init() != 0) {
+        log_write(LOG_ERROR, "Network initialization failed");
         log_close();
         return 1;
     }
 
-    /* Bước 2: Mở socket TCP lắng nghe non-blocking qua net_listen(). */
+    /* Bước 2: Mở socket TCP lắng nghe non-blocking trước khi mở DB/recovery để tránh khởi động trùng làm hỏng DB. */
     socket_t listener = net_listen(host, (unsigned short)port);
     if (listener == NET_INVALID) {
         log_write(LOG_ERROR, "Failed to listen on %s:%ld", host, port);
-        storage_close(&db);
+        log_close();
+        return 1;
+    }
+
+    /* Buoc 2: Chiem khoa doc quyen DB theo instance roi moi mo SQLite & recovery. */
+    if (!storage_open(&db, db_path)) {
+        log_write(LOG_ERROR, "Database initialization or lock acquisition failed (db=%s)", db_path);
+        net_close(listener);
         log_close();
         return 1;
     }
@@ -837,6 +861,7 @@ int main(int argc, char **argv) {
         time_t now = time(NULL);
         match_tick();
         matchmake_tick(now);
+        tournament_tick();
         udp_hub_prune_stale(&udp_hub, now);
     }
 

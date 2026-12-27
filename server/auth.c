@@ -18,6 +18,7 @@
 #include "app.h"
 #include "crypto.h"
 #include "rating.h"
+#include "tournament.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -40,6 +41,9 @@ typedef struct {
     int room_idx;           /* >= 0 nếu đang giữ chỗ reconnect vào phòng trong rooms[] */
     int game_id;            /* Mã games.id của phòng đang chờ reconnect (tránh khôi phục nhầm phòng tái sử dụng slot) */
     int side;               /* Phe trong phòng: 0 = Trắng, 1 = Đen */
+    int receipt_game_id;    /* Biên nhận idempotency: game_id gần nhất đã commit */
+    char receipt_req_id[65];/* request_id gần nhất đã commit (giữ qua RESUME & GAME_OVER) */
+    char receipt_type[16];  /* Loại lệnh đã commit ("MOVE" hoặc "RESIGN") */
     time_t disconnected_at; /* Mốc thời gian rớt mạng (0 nếu đang online) */
     time_t expires_at;      /* Mốc hết hạn tuyệt đối của session_token */
 } SessionEntry;
@@ -175,6 +179,11 @@ static SessionEntry *alloc_session_for_user(const char *username, int user_id,
     se->room_idx = keep_room ? preserved.room_idx : -1;
     se->game_id = keep_room ? preserved.game_id : 0;
     se->side = keep_room ? preserved.side : -1;
+    if (preserved.active && strcmp(preserved.username, username) == 0) {
+        se->receipt_game_id = preserved.receipt_game_id;
+        snprintf(se->receipt_req_id, sizeof(se->receipt_req_id), "%s", preserved.receipt_req_id);
+        snprintf(se->receipt_type, sizeof(se->receipt_type), "%s", preserved.receipt_type);
+    }
     se->expires_at = now + SESSION_TTL_SEC;
     return se;
 }
@@ -227,6 +236,7 @@ static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
 
     /* Bước 2: Nếu phiên còn liên kết với phòng hợp lệ và ghế đó đang trống thì nối lại. */
     int resumed_room = -1;
+    int resumed_side = -1;
     int active_room_id = -1;
     if (se->room_idx >= 0 && se->room_idx < MAX_ROOMS) {
         int r = se->room_idx;
@@ -243,6 +253,7 @@ static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
             c->last_side = se->side;
             snprintf(c->last_time_control, sizeof(c->last_time_control), "%s", room->time_control);
             resumed_room = r;
+            resumed_side = se->side;
             active_room_id = room->game;
         }
     }
@@ -254,11 +265,30 @@ static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
     se->disconnected_at = 0;
     se->expires_at = time(NULL) + SESSION_TTL_SEC;
 
+    /* Đồng bộ lại client_slot trong các giải đấu đang chạy khi người chơi RESUME/LOGIN. */
+    tournament_on_client_resume(i, c->user_id, c->name);
+
     /* Bước 4: Phản hồi AUTH_OK, cập nhật sảnh và phát STATE nếu vừa khôi phục ván đấu. */
     send_auth_ok(i, req, active_room_id);
     lobby();
     if (resumed_room >= 0) {
-        state(resumed_room, rooms[resumed_room].last_move, json_string(req, "request_id"));
+        Room *room = &rooms[resumed_room];
+        state(resumed_room, room->last_move, json_string(req, "request_id"));
+        /* Phat lai loi de nghi tam dung / hoa dang cho (neu co) de tranh bi ket sau RESUME. */
+        if (room->pause_offer_side == 1 - resumed_side) {
+            cJSON *pev = message("PAUSE_OFFERED");
+            cJSON_AddNumberToObject(pev, "room_id", room->game);
+            cJSON_AddStringToObject(pev, "from", room->player_names[1 - resumed_side]);
+            emit(i, pev);
+            cJSON_Delete(pev);
+        }
+        if (room->draw_offer_side == 1 - resumed_side) {
+            cJSON *dev = message("DRAW_OFFERED");
+            cJSON_AddNumberToObject(dev, "room_id", room->game);
+            cJSON_AddStringToObject(dev, "from", (1 - resumed_side) ? "black" : "white");
+            emit(i, dev);
+            cJSON_Delete(dev);
+        }
     }
     return 1;
 }
@@ -328,6 +358,24 @@ void auth_clear_room_sessions(int game_id) {
  */
 int auth_name_in_grace(const char *name) {
     return find_grace_session_by_name(name) != NULL;
+}
+
+void auth_record_receipt(int i, int game_id, const char *req_id, const char *type) {
+    if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return;
+    SessionEntry *se = find_session_by_token(clients[i].session_token);
+    if (!se) return;
+    se->receipt_game_id = game_id;
+    snprintf(se->receipt_req_id, sizeof(se->receipt_req_id), "%s", req_id);
+    snprintf(se->receipt_type, sizeof(se->receipt_type), "%s", type);
+}
+
+int auth_has_receipt(int i, int game_id, const char *req_id, const char *type) {
+    if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return 0;
+    SessionEntry *se = find_session_by_token(clients[i].session_token);
+    if (!se) return 0;
+    return (se->receipt_game_id == game_id &&
+            strcmp(se->receipt_req_id, req_id) == 0 &&
+            strcmp(se->receipt_type, type) == 0);
 }
 
 /**

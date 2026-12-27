@@ -49,4 +49,14 @@ int tournament_is_playing(int client_idx);
  */
 void tournament_remove_client(int client_idx);
 
+/**
+ * @brief Gan lai client_slot cua nguoi choi vao cac giai dau dang hoat dong sau khi RESUME/LOGIN.
+ */
+void tournament_on_client_resume(int client_idx, int user_id, const char *name);
+
+/**
+ * @brief Thu khoi chay lai cac cap dau bi tam hoan do loi tai nguyen (khong bao gio xu thang gia).
+ */
+void tournament_tick(void);
+
 #endif

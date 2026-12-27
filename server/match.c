@@ -319,6 +319,11 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
 
     if (custom_fen && *custom_fen) {
         if (!chess_from_fen(&room.chess, custom_fen, NULL, 0)) return -3;
+        if (!chess_has_moves(&room.chess) ||
+            chess_is_insufficient_material(&room.chess) ||
+            chess_is_fifty_move_draw(&room.chess)) {
+            return -3;
+        }
     } else {
         chess_init(&room.chess);
     }
@@ -417,7 +422,11 @@ void state(int r, const char *last, const char *request_id) {
     cJSON_AddNumberToObject(j, "white_time_ms", (double)w_ms);
     cJSON_AddNumberToObject(j, "black_time_ms", (double)b_ms);
     cJSON_AddBoolToObject(j, "paused", room->paused != 0);
+    cJSON_AddStringToObject(j, "pause_offer_from", offer_side_str(room->pause_offer_side));
     cJSON_AddStringToObject(j, "draw_offer_from", offer_side_str(room->draw_offer_side));
+    cJSON_AddBoolToObject(j, "game_over",
+                          (!chess_has_moves(g) || chess_is_insufficient_material(g) ||
+                           chess_is_fifty_move_draw(g)) ? 1 : 0);
     cJSON_AddNumberToObject(j, "eval_cp", room->last_eval_cp);
     if (request_id && *request_id) {
         cJSON_AddStringToObject(j, "request_id", request_id);
@@ -431,101 +440,68 @@ void state(int r, const char *last, const char *request_id) {
 }
 
 /**
- * @brief Tính toán và lưu biến động điểm Elo sau ván xếp hạng cho hai tài khoản.
- *
- * Luồng xử lý:
- *   - Bước 1: Gán mặc định `before == after` và bỏ qua nếu không phải chế độ xếp hạng
- *     (`pvp`/`tournament`) hoặc một trong hai bên là khách/AI (`user_id <= 0`).
- *   - Bước 2: Quy đổi kết quả `"1-0"`, `"0-1"`, `"1/2-1/2"` sang điểm thực tế `w_score`.
- *   - Bước 3: Đọc lại Elo mới nhất từ DB để tránh dùng giá trị cache cũ trong phòng.
- *   - Bước 4: Gọi `rating_calc_elo_dynamic()`, ghi DB hai người chơi rồi mới cập nhật RAM.
- *
- * @param r Chỉ số phòng đấu vừa kết thúc.
- * @param result Chuỗi kết quả (`"1-0"`, `"0-1"`, `"1/2-1/2"`).
- * @param w_before Đầu ra Elo trắng trước trận.
- * @param w_after Đầu ra Elo trắng sau trận.
- * @param b_before Đầu ra Elo đen trước trận.
- * @param b_after Đầu ra Elo đen sau trận.
+ * @brief Chuẩn bị cấu trúc chốt kết quả & xếp hạng nguyên tử cho giao dịch SQLite.
  */
-static void apply_match_rating(int r, const char *result,
-                               int *w_before, int *w_after,
-                               int *b_before, int *b_after) {
-    /* Bước 1: Khởi tạo giá trị mặc định và kiểm tra điều kiện ván xếp hạng. */
-    Room *room = &rooms[r];
-    int w_idx = room->players[0];
-    int b_idx = room->players[1];
-
-    int w_elo = (room->player_elos[0] > 0) ? room->player_elos[0] : ELO_DEFAULT;
-    int b_elo = (room->player_elos[1] > 0) ? room->player_elos[1] : ELO_DEFAULT;
-    *w_before = *w_after = w_elo;
-    *b_before = *b_after = b_elo;
+static void prepare_settlement(const Room *room, const char *result, StorageSettlement *out) {
+    memset(out, 0, sizeof(*out));
+    out->white_id = room->player_user_ids[0];
+    out->black_id = room->player_user_ids[1];
+    out->white_elo_before = out->white_elo_after =
+        (room->player_elos[0] > 0) ? room->player_elos[0] : ELO_DEFAULT;
+    out->black_elo_before = out->black_elo_after =
+        (room->player_elos[1] > 0) ? room->player_elos[1] : ELO_DEFAULT;
 
     int ranked_mode = (strcmp(room->mode, "pvp") == 0 || strcmp(room->mode, "tournament") == 0);
-    if (!ranked_mode || room->player_user_ids[0] <= 0 || room->player_user_ids[1] <= 0) return;
+    int rated_result = result &&
+                       (strcmp(result, "1-0") == 0 || strcmp(result, "0-1") == 0 ||
+                        strcmp(result, "1/2-1/2") == 0);
+    out->ranked = (ranked_mode && rated_result && out->white_id > 0 && out->black_id > 0) ? 1 : 0;
+}
 
-    /* Bước 2: Ánh xạ chuỗi kết quả sang điểm số thực tế và bộ đếm thắng/thua/hòa. */
-    double w_score = -1.0;
-    int w_win = 0, w_loss = 0, w_draw = 0;
-    int b_win = 0, b_loss = 0, b_draw = 0;
-    if (strcmp(result, "1-0") == 0) {
-        w_score = 1.0; w_win = 1; b_loss = 1;
-    } else if (strcmp(result, "0-1") == 0) {
-        w_score = 0.0; w_loss = 1; b_win = 1;
-    } else if (strcmp(result, "1/2-1/2") == 0) {
-        w_score = 0.5; w_draw = 1; b_draw = 1;
+/**
+ * @brief Xác định kết quả khi phe flagged_side hết giờ theo FIDE 6.9 (xét khả năng chiếu hết của đối phương).
+ */
+static void adjudicate_timeout(const Room *room, int flagged_side,
+                               const char **out_res, const char **out_reason) {
+    int opponent = 1 - flagged_side;
+    if (!chess_side_can_mate(&room->chess, opponent)) {
+        *out_res = "1/2-1/2";
+        *out_reason = "timeout_insufficient_material";
     } else {
-        return;
-    }
-
-    /* Bước 3: Lấy lại Elo hiện hành từ SQLite rồi tính Elo mới. */
-    StorageUser wu, bu;
-    if (storage_find_user(&db, room->player_names[0], &wu)) w_elo = wu.elo;
-    if (storage_find_user(&db, room->player_names[1], &bu)) b_elo = bu.elo;
-
-    int next_w = w_elo, next_b = b_elo;
-    rating_calc_elo_dynamic(w_elo, b_elo, w_score, &next_w, &next_b);
-
-    /* Bước 4: Ghi kết quả Elo xuống DB thành công rồi mới đồng bộ lên bộ nhớ `clients[]`. */
-    if (storage_record_elo(&db, room->game, room->player_user_ids[0], next_w, w_win, w_loss, w_draw) &&
-        storage_record_elo(&db, room->game, room->player_user_ids[1], next_b, b_win, b_loss, b_draw)) {
-        if (w_idx >= 0) {
-            clients[w_idx].elo = next_w;
-            clients[w_idx].wins += w_win;
-            clients[w_idx].losses += w_loss;
-            clients[w_idx].draws += w_draw;
-        }
-        if (b_idx >= 0) {
-            clients[b_idx].elo = next_b;
-            clients[b_idx].wins += b_win;
-            clients[b_idx].losses += b_loss;
-            clients[b_idx].draws += b_draw;
-        }
-        *w_before = w_elo;
-        *w_after = next_w;
-        *b_before = b_elo;
-        *b_after = next_b;
+        *out_res = (flagged_side == 0) ? "0-1" : "1-0";
+        *out_reason = "timeout";
     }
 }
 
 /**
- * @brief Kết thúc phòng đấu, cập nhật Elo, phát `GAME_OVER` và dọn tài nguyên liên quan.
- *
- * Luồng xử lý:
- *   - Bước 1: Tính và lưu Elo mới qua `apply_match_rating()`.
- *   - Bước 2: Đóng gói và gửi `GAME_OVER` cho hai người chơi, đồng thời trả `clients[i].room = -1`.
- *   - Bước 3: Xóa phiên reconnect gắn với phòng, phát `UDP_STATE` kết thúc tới khán giả,
- *     báo giải đấu (`tournament_on_game_finish`), tắt `room->active` và cập nhật `LOBBY`.
- *
- * @param r Chỉ số phòng đấu trong `rooms[]`.
- * @param result Kết quả ván (`"1-0"`, `"0-1"`, `"1/2-1/2"`).
- * @param reason Nguyên nhân kết thúc (`"checkmate"`, `"timeout"`, `"resign"`, `"disconnect"`, ...).
+ * @brief Hoàn tất đóng phòng sau khi giao dịch SQLite (kết quả + Elo) đã COMMIT thành công.
  */
-void end_room(int r, const char *result, const char *reason) {
-    /* Bước 1: Cập nhật Elo nếu đủ điều kiện xếp hạng. */
+static void finish_room_after_commit(int r, const char *result, const char *reason,
+                                     const StorageSettlement *committed) {
     Room *room = &rooms[r];
-    int w_before = ELO_DEFAULT, w_after = ELO_DEFAULT;
-    int b_before = ELO_DEFAULT, b_after = ELO_DEFAULT;
-    apply_match_rating(r, result, &w_before, &w_after, &b_before, &b_after);
+    int w_before = committed ? committed->white_elo_before :
+                   ((room->player_elos[0] > 0) ? room->player_elos[0] : ELO_DEFAULT);
+    int w_after  = committed ? committed->white_elo_after  : w_before;
+    int b_before = committed ? committed->black_elo_before :
+                   ((room->player_elos[1] > 0) ? room->player_elos[1] : ELO_DEFAULT);
+    int b_after  = committed ? committed->black_elo_after  : b_before;
+
+    if (committed && committed->ranked) {
+        if (room->players[0] >= 0) {
+            int wi = room->players[0];
+            clients[wi].elo = w_after;
+            clients[wi].wins += committed->white_w;
+            clients[wi].losses += committed->white_l;
+            clients[wi].draws += committed->white_d;
+        }
+        if (room->players[1] >= 0) {
+            int bi = room->players[1];
+            clients[bi].elo = b_after;
+            clients[bi].wins += committed->black_w;
+            clients[bi].losses += committed->black_l;
+            clients[bi].draws += committed->black_d;
+        }
+    }
 
     /* Bước 2: Gửi bản tin GAME_OVER kèm Elo trước/sau cho cả hai người chơi. */
     cJSON *j = message("GAME_OVER");
@@ -544,6 +520,20 @@ void end_room(int r, const char *result, const char *reason) {
             clients[i].room = -1;
         }
     }
+
+    /* Gui GAME_OVER qua kenh TCP tin cay cho moi khan gia dang dang ky xem phong nay. */
+    cJSON *sj = cJSON_Duplicate(j, 1);
+    if (sj) {
+        cJSON_AddBoolToObject(sj, "spectator", 1);
+        for (int k = 0; k < MAX_CLIENTS; k++) {
+            if (clients[k].fd != NET_INVALID && !clients[k].closing &&
+                clients[k].watching_room == room->game) {
+                emit(k, sj);
+                udp_remove_client(k, &udp_hub);
+            }
+        }
+        cJSON_Delete(sj);
+    }
     cJSON_Delete(j);
 
     /* Bước 3: Xóa session reconnect, phát kết quả qua kênh UDP, thông báo giải đấu và cập nhật lobby. */
@@ -554,6 +544,26 @@ void end_room(int r, const char *result, const char *reason) {
               r, room->game, result, reason);
     room->active = 0;
     lobby();
+}
+
+int match_settle_and_end_room(int r, const char *result, const char *reason) {
+    if (r < 0 || r >= MAX_ROOMS || !rooms[r].active) return 0;
+    Room *room = &rooms[r];
+    StorageSettlement settle;
+    prepare_settlement(room, result, &settle);
+    if (!storage_settle_game(&db, room->game, result, reason, &settle)) {
+        return 0;
+    }
+    finish_room_after_commit(r, result, reason, &settle);
+    return 1;
+}
+
+void end_room(int r, const char *result, const char *reason) {
+    if (r < 0 || r >= MAX_ROOMS || !rooms[r].active) return;
+    StorageSettlement empty;
+    prepare_settlement(&rooms[r], result, &empty);
+    empty.ranked = 0;
+    finish_room_after_commit(r, result, reason, &empty);
 }
 
 /**
@@ -605,9 +615,7 @@ void match_tick(void) {
         }
         if (expired_side >= 0) {
             const char *res = (expired_side == 0) ? "0-1" : "1-0";
-            if (storage_finish(&db, room->game, res, "disconnect")) {
-                end_room(r, res, "disconnect");
-            }
+            match_settle_and_end_room(r, res, "disconnect");
             continue;
         }
 
@@ -618,10 +626,13 @@ void match_tick(void) {
         int64_t rem = room->time_left_ms[turn] - (now_ms - room->last_turn_ms);
         if (rem <= 0) {
             room->time_left_ms[turn] = 0;
-            const char *res = (turn == 0) ? "0-1" : "1-0";
-            if (storage_finish(&db, room->game, res, "timeout")) {
+            const char *res = NULL, *reason = NULL;
+            adjudicate_timeout(room, turn, &res, &reason);
+            StorageSettlement settle;
+            prepare_settlement(room, res, &settle);
+            if (storage_settle_game(&db, room->game, res, reason, &settle)) {
                 state(r, "", "");
-                end_room(r, res, "timeout");
+                finish_room_after_commit(r, res, reason, &settle);
             }
         }
     }
@@ -728,12 +739,14 @@ static void handle_draw(int i, const char *type, const cJSON *req) {
         return;
     }
 
-    if (!storage_finish(&db, room->game, "1/2-1/2", "draw_agreed")) {
+    StorageSettlement settle;
+    prepare_settlement(room, "1/2-1/2", &settle);
+    if (!storage_settle_game(&db, room->game, "1/2-1/2", "draw_agreed", &settle)) {
         error(i, "STORAGE_ERROR", req);
         return;
     }
     reply(i, "OK", req, NULL);
-    end_room(r, "1/2-1/2", "draw_agreed");
+    finish_room_after_commit(r, "1/2-1/2", "draw_agreed", &settle);
 }
 
 /**
@@ -827,7 +840,7 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
  */
 static void handle_rematch(int i, const char *type, const cJSON *req) {
     Client *c = &clients[i];
-    if (c->room >= 0) {
+    if (c->room >= 0 || tournament_is_playing(i)) {
         error(i, "BUSY", req);
         return;
     }
@@ -841,7 +854,8 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
     if (strcmp(type, "REMATCH_REQ") == 0) {
         int other = c->last_opponent;
         if (c->last_game_id != game_id || other < 0 || clients[other].fd == NET_INVALID ||
-            clients[other].room >= 0 || clients[other].last_game_id != game_id) {
+            clients[other].room >= 0 || tournament_is_playing(other) ||
+            clients[other].last_game_id != game_id) {
             error(i, "BAD_TARGET", req);
             return;
         }
@@ -859,7 +873,7 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
 
     int other = c->rematch_from;
     if (other < 0 || c->rematch_game != game_id || clients[other].fd == NET_INVALID ||
-        clients[other].room >= 0) {
+        clients[other].room >= 0 || tournament_is_playing(other)) {
         error(i, "NO_INVITE", req);
         return;
     }
@@ -1032,6 +1046,8 @@ static void handle_export_pgn(int i, const cJSON *req) {
     Chess sim;
     if (!chess_from_fen(&sim, game.initial_fen, NULL, 0)) chess_init(&sim);
     for (int k = 0; k < n && pos < 16000; k++) {
+        int move_num = sim.fullmove;
+        int turn_before = sim.turn;
         char san[16];
         const char *label = moves[k].san[0] ? moves[k].san : moves[k].uci;
         if (!moves[k].san[0] && chess_move_san(&sim, moves[k].uci, san)) {
@@ -1039,13 +1055,17 @@ static void handle_export_pgn(int i, const cJSON *req) {
         }
         chess_move(&sim, moves[k].uci, NULL, 0);
 
-        if (k % 2 == 0) {
-            pos += snprintf(pgn + pos, (size_t)(16384 - pos), "%d. %s", (k / 2) + 1, label);
+        if (turn_before == 0) {
+            pos += snprintf(pgn + pos, (size_t)(16384 - pos), "%s%d. %s",
+                            (k > 0) ? " " : "", move_num, label);
+        } else if (k == 0) {
+            pos += snprintf(pgn + pos, (size_t)(16384 - pos), "%d... %s",
+                            move_num, label);
         } else {
-            pos += snprintf(pgn + pos, (size_t)(16384 - pos), " %s ", label);
+            pos += snprintf(pgn + pos, (size_t)(16384 - pos), " %s", label);
         }
     }
-    snprintf(pgn + pos, (size_t)(16384 - pos), "%s%s\n", (n > 0 && n % 2 == 1) ? " " : "", game.result);
+    snprintf(pgn + pos, (size_t)(16384 - pos), "%s%s\n", (n > 0) ? " " : "", game.result);
 
     /* Bước 5: Lưu cache PGN xuống SQLite, trả phản hồi PGN_DATA và giải phóng bộ nhớ tạm. */
     storage_set_pgn(&db, gid->valueint, pgn);
@@ -1166,8 +1186,9 @@ static void handle_leaderboard(int i, const cJSON *req) {
  * @param req Bản tin JSON `HISTORY` chứa `username`, `page` và `limit` (1..50).
  */
 static void handle_history(int i, const cJSON *req) {
-    const char *uname = json_string(req, "username");
-    if (!uname || !*uname) uname = clients[i].name;
+    const char *req_uname = json_string(req, "username");
+    int is_self = (!req_uname || !*req_uname || strcmp(req_uname, clients[i].name) == 0);
+    const char *uname = is_self ? clients[i].name : req_uname;
     if (!*uname) {
         error(i, "BAD_TARGET", req);
         return;
@@ -1186,7 +1207,22 @@ static void handle_history(int i, const cJSON *req) {
         return;
     }
 
-    int n = storage_user_games_paged(&db, uname, (page - 1) * limit, games, limit);
+    /* Tai khoan da dang ky loc lich su theo user_id bat bien de khong ke thua tran cua guest cung ten. */
+    int n = -1;
+    int filter_uid = 0;
+    if (is_self && clients[i].user_id > 0) {
+        filter_uid = clients[i].user_id;
+    } else if (!is_self) {
+        StorageUser target_user;
+        if (storage_find_user(&db, uname, &target_user)) {
+            filter_uid = target_user.id;
+        }
+    }
+    if (filter_uid > 0) {
+        n = storage_user_games_by_id_paged(&db, filter_uid, (page - 1) * limit, games, limit);
+    } else {
+        n = storage_user_games_paged(&db, uname, (page - 1) * limit, games, limit);
+    }
     if (n < 0) {
         free(games);
         error(i, "STORAGE_ERROR", req);
@@ -1312,13 +1348,16 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
         int64_t rem = room->time_left_ms[side] - (now_ms - room->last_turn_ms);
         if (rem <= 0) {
             room->time_left_ms[side] = 0;
-            const char *t_res = (side == 0) ? "0-1" : "1-0";
-            if (!storage_finish(&db, room->game, t_res, "timeout")) {
+            const char *t_res = NULL, *t_reason = NULL;
+            adjudicate_timeout(room, side, &t_res, &t_reason);
+            StorageSettlement settle;
+            prepare_settlement(room, t_res, &settle);
+            if (!storage_settle_game(&db, room->game, t_res, t_reason, &settle)) {
                 if (req_for_err && actor_idx >= 0) error(actor_idx, "STORAGE_ERROR", req_for_err);
                 return 0;
             }
             state(r, "", req_id);
-            end_room(r, t_res, "timeout");
+            finish_room_after_commit(r, t_res, t_reason, &settle);
             if (out_ended) *out_ended = 1;
             return 1;
         }
@@ -1374,11 +1413,14 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
         eval_cp = ai_eval(&next);
     }
 
-    /* Bước 4: Ghi transaction DB trước (kèm SAN, đồng hồ và eval_cp), thành công mới cập nhật `Room`. */
+    /* Bước 4: Ghi DB trước (1 transaction gồm nước đi + kết quả + Elo cả 2 bên nếu ván kết thúc), thành công mới cập nhật `Room`. */
     char fen[128];
     chess_fen(&next, fen);
-    if (!storage_move_ex(&db, room->game, room->ply + 1, uci, san, fen,
-                         (int)next_time_ms, eval_cp, res, reason)) {
+    StorageSettlement settle;
+    if (res) prepare_settlement(room, res, &settle);
+    if (!storage_move_and_settle(&db, room->game, room->ply + 1, uci, san, fen,
+                                 (int)next_time_ms, eval_cp, res, reason,
+                                 res ? &settle : NULL)) {
         if (req_for_err && actor_idx >= 0) error(actor_idx, "STORAGE_ERROR", req_for_err);
         return 0;
     }
@@ -1386,6 +1428,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     if (actor_idx >= 0 && req_id && *req_id) {
         snprintf(clients[actor_idx].last_game_req_id,
                  sizeof(clients[actor_idx].last_game_req_id), "%s", req_id);
+        auth_record_receipt(actor_idx, room->game, req_id, "MOVE");
     }
     if (room->timed) {
         room->time_left_ms[side] = next_time_ms;
@@ -1396,6 +1439,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     snprintf(room->last_move, sizeof(room->last_move), "%s", uci);
     room->last_eval_cp = eval_cp;
     room->draw_offer_side = -1;
+    room->pause_offer_side = -1;
     if (next.halfmove == 0) {
         room->pos_count = 0;
     }
@@ -1408,7 +1452,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
 
     state(r, uci, req_id);
     if (res) {
-        end_room(r, res, reason);
+        finish_room_after_commit(r, res, reason, &settle);
         if (out_ended) *out_ended = 1;
     }
     return 1;
@@ -1498,7 +1542,7 @@ void match_bind_ai(int r, int ai_difficulty, int ai_side) {
  */
 static void handle_ai_start(int i, const cJSON *req) {
     Client *c = &clients[i];
-    if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i)) {
+    if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i) || tournament_is_playing(i)) {
         error(i, "BUSY", req);
         return;
     }
@@ -1659,6 +1703,14 @@ void handle_game(int i, cJSON *req) {
         return;
     }
 
+    /* Kiem tra bien nhan idempotency theo phien + game_id + req_id TRUOC khi kiem tra phong/luot. */
+    const cJSON *rid_pre = cJSON_GetObjectItemCaseSensitive(req, "room_id");
+    int req_gid = cJSON_IsNumber(rid_pre) ? rid_pre->valueint : 0;
+    if (*id && req_gid > 0 && auth_has_receipt(i, req_gid, id, type)) {
+        reply(i, "OK", req, NULL);
+        return;
+    }
+
     int r = -1, side = 0;
     if (!require_active_room(i, req, &r, &side)) return;
     Room *room = &rooms[r];
@@ -1675,13 +1727,17 @@ void handle_game(int i, cJSON *req) {
 
     if (strcmp(type, "RESIGN") == 0) {
         const char *res = (side == 0) ? "0-1" : "1-0";
-        if (!storage_finish(&db, room->game, res, "resign")) {
+        int gid = room->game;
+        StorageSettlement settle;
+        prepare_settlement(room, res, &settle);
+        if (!storage_settle_game(&db, gid, res, "resign", &settle)) {
             error(i, "STORAGE_ERROR", req);
             return;
         }
         snprintf(c->last_game_req_id, sizeof(c->last_game_req_id), "%s", id);
+        auth_record_receipt(i, gid, id, "RESIGN");
         reply(i, "OK", req, NULL);
-        end_room(r, res, "resign");
+        finish_room_after_commit(r, res, "resign", &settle);
         return;
     }
 

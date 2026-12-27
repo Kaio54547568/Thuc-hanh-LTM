@@ -111,8 +111,14 @@ int chess_is_fifty_move_draw(const Chess *g);
 /**
  * @brief Kiểm tra điều kiện hòa do hai bên không đủ lực lượng chiếu hết.
  * @param g Trạng thái bàn cờ.
- * @return 1 nếu thiếu lực lượng (K vs K, K+N vs K, K+B vs K, K+B vs K+B cùng màu ô), 0 nếu đủ.
+ * @return 1 nếu thiếu lực lượng (K vs K, K+N vs K, hoặc chỉ còn Vua + các Tượng cùng màu ô), 0 nếu đủ.
  */
 int chess_is_insufficient_material(const Chess *g);
+
+/**
+ * @brief Kiem tra phe 'side' (0=Trang, 1=Den) co kha nang chieu het doi phuong khong (FIDE 6.9 khi doi thu het gio).
+ * @return 0 neu phe 'side' chi con Vua don doc hoac toan ban thieu luc luong; 1 neu co the chieu het.
+ */
+int chess_side_can_mate(const Chess *g, int side);
 
 #endif
