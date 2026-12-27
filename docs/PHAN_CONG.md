@@ -1,6 +1,6 @@
 # Phân công hoàn thiện v1.0 & Bảo vệ BTL Lập trình mạng
 
-Tài liệu này đồng bộ phân công sở hữu module, điểm quy đổi (**`40,5 / 41đ`**, **3 thành viên bằng điểm tuyệt đối `13,5 / 13,5 / 13,5`**, chuẩn 100% trần từng dòng khung Đề tài 4 trong `ThongTin_BTL.pdf`, khớp đồng bộ giữa `docs/BAO_VE.md`, `Thực hành lập trình mạng.xlsx`, Google Sheet `BTL_Nhom1_BoSung`, Google Doc `ChiTietCongViec_BTL_Nhom1` và `Kịch bản bảo vệ LTM`).
+Tài liệu này đồng bộ phân công sở hữu module, điểm quy đổi (**`40,5 / 41đ`**, **3 thành viên bằng điểm tuyệt đối `13,5 / 13,5 / 13,5`**, chuẩn 100% trần từng dòng khung Đề tài 4 trong `ThongTin_BTL.pdf`, khớp đồng bộ giữa `docs/BAO_VE.md`, `Thực hành lập trình mạng.xlsx` *(bản lưu ngoài Git trên Google Drive/local)*, Google Sheet `BTL_Nhom1_BoSung`, Google Doc `ChiTietCongViec_BTL_Nhom1` và `Kịch bản bảo vệ LTM`).
 
 Mỗi thành viên nắm trọn **1 trụ cột Lập trình mạng độc lập**:
 - **Đinh Ngọc Khánh (`13,5đ`):** TCP Server `poll()` non-blocking 128 clients, DNS `getaddrinfo`/Winsock, slow client, Heartbeat `PING_PROBE`, Auth PBKDF2/Reconnect 15s, Log 2 chiều, Chịu tải 64 client, `SERVER_STATS`, Web Gateway & Cloudflare Public Demo.
@@ -60,4 +60,4 @@ Mỗi thành viên nắm trọn **1 trụ cột Lập trình mạng độc lập
 
 ## 4. Quy tắc phối hợp & kiểm thử bắt buộc
 - `docs/GIAO_THUC.md` và `server/app.h` là hợp đồng tích hợp chung; mọi thay đổi tên lệnh/trường JSON phải cập nhật đồng thời giao thức và test.
-- Trước khi bảo vệ hoặc merge: chạy sạch `make clean && make all && make test && make integration && make stress-test` (và `tests/test_desktop.py` khi sửa giao diện PySide6).
+- Trước khi bảo vệ hoặc merge: chạy sạch `make clean && make all && make test && make integration && python3 tests/regression_astra.py && make stress-test` (và `tests/test_desktop.py` khi sửa giao diện PySide6).

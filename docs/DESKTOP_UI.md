@@ -1,9 +1,9 @@
-# Desktop Python / Qt
+# Desktop Python / Qt — CheckNet (PySide6)
 
 ## Kiến trúc
 
-Frontend trước đây là GTK 4/C. Frontend mới tại `desktop/` dùng PySide6 chạy
-trực tiếp trên Windows, không cần WSLg để hiển thị. Server và giao thức C giữ nguyên.
+Frontend trước đây là GTK 4/C. Frontend chính hiện tại tại `desktop/` (**CheckNet**) dùng PySide6 chạy
+trực tiếp trên Windows, macOS và Linux, không cần WSLg để hiển thị. Server và giao thức C giữ nguyên.
 Client GTK được giữ để tương thích, entry point mới là `python -m desktop.main`.
 
 ```text
@@ -32,8 +32,11 @@ nước đi, đồng hồ, Elo và mọi quyền thao tác.
 - `desktop/widgets/pieces.py`: 2 bộ SVG Classic/Ivory, Neo/Arctic tự viết, không
   dùng glyph font hay asset của Chess.com. Hình dáng và màu khác nhau.
 - `desktop/widgets/eval_bar.py`, `captured_pieces.py`, `settings_dialog.py`:
-  ưu thế dọc, quân đã ăn SVG, cài đặt tức thì.
-- `desktop/core/theme_manager.py`: đọc/ghi config nguyên tử, xác thực giá trị.
+  ưu thế dọc, quân đã ăn SVG, cài đặt tức thì (kèm thanh trượt âm lượng BGM/SFX).
+- `desktop/widgets/icons.py`, `common.py`, `elo_chart.py`:
+  bộ icon vector SVG & logo quân mã CheckNet, component dùng chung Dark/Light, biểu đồ lịch sử Elo.
+- `desktop/core/theme_manager.py`: mặc định Dark Mode CheckNet (hỗ trợ Dark/Light, 4 màu bàn cờ Xanh cổ điển / Gỗ tự nhiên / Ngà trầm / Đá xám), đọc/ghi config nguyên tử, xác thực giá trị.
+- `desktop/core/audio_manager.py`: nhạc nền MP3 (BGM) + 5 hiệu ứng âm thanh (SFX) với 2 nút bật/tắt độc lập đồng bộ trên cả 3 màn Auth/Lobby/Match.
 - `desktop/core/transport.py`: QProcess IPC có giới hạn buffer/hàng đợi.
 - `client/bridge.c`, `bridge.h`: adapter GLib không phụ thuộc GTK.
 - `client/net_worker.c`: conditional header và wrapper để dùng cùng worker với GTK.
@@ -78,20 +81,20 @@ cài requirements bằng pip, chạy `make core python-ui`, mở server và
 
 1. **Auth → Lobby:** Đăng ký rồi Đăng nhập, hoặc hai tên guest khác nhau.
    IPv4/Port nằm trong Cấu hình nâng cao, không xuất hiện ở Match.
-2. **Lobby → Match:** chọn người chơi và thời gian 10, 20 hoặc 30 phút mỗi bên
+2. **Lobby → Match:** chọn người chơi và 1 trong 6 mức thời gian (`10+0`, `20+0`, `30+0`, `3+2`, `1+0`, `untimed`)
    rồi bấm Thách đấu. Đối thủ thấy thời gian trong lời mời trước khi chấp nhận.
-   Đấu AI và tạo giải có ô chọn thời gian riêng. Mặc định là 10 phút mỗi bên,
-   không cộng giờ sau mỗi nước. Tìm trận theo Elo ghép hai người chọn cùng mức.
+   Đấu AI và tạo giải có ô chọn thời gian riêng. Mặc định là 10 phút mỗi bên.
+   Tìm trận theo Elo ghép hai người chọn cùng mức.
 3. **Match:** click quân → đích. Server C xác nhận mới đổi bàn. Bàn tự xoay
    theo màu; Lật bàn chỉ thay góc nhìn. Chat hiển thị plain text.
-4. **Settings:** đổi Green/Wood/Slate, Classic/Neo, tọa độ, âm thanh,
+4. **Settings:** đổi Dark/Light, Xanh cổ điển/Gỗ tự nhiên/Ngà trầm/Đá xám, Classic/Neo, tọa độ, âm thanh BGM/SFX & âm lượng,
    highlight, VI/EN trong trận. Socket/worker/room không bị tải lại.
 5. **Vua đỏ:** đi `f2f3 e7e5 g2g4 d8h4`. Vua e1 có radial gradient đỏ,
    viền đỏ; checkmate hiện kết quả và khóa bàn. Góc nhìn Đen vẫn đúng e1.
 6. **Phong cấp:** nhập FEN `7k/P7/8/8/8/8/7p/7K w - - 0 1`, đấu AI cầm
    Trắng, đi a7→a8; popup chọn Hậu/Xe/Tượng/Mã ngay trên bàn.
 7. **PGN & replay:** PGN mở hộp thoại có Lưu; history nhấp đúp ván mở replay,
-   slider duyệt các thế cờ. Pause/resume/rematch/hint trong Tùy chọn; quyền do
+   slider kèm 2 nút `←`/`→` và phím mũi tên trái/phải duyệt từng thế cờ. Pause/resume/rematch/hint trong Tùy chọn; quyền do
    server kiểm tra. Rời trận đang đấu cần xác nhận đầu hàng.
 8. **Live & giải:** nhấp đúp phòng để WATCH_JOIN TCP và nhận UDP_STATE.
    Spectator không gửi MOVE, thoát gửi WATCH_LEAVE. Các nút tạo/join/start/leave
@@ -104,7 +107,7 @@ tạo một con số ping UDP giả khi server chưa có lệnh đo đó.
 
 `config.json` nằm trong `QStandardPaths.AppConfigLocation`. Biến `CHESS_CONFIG`
 chỉ định file khác. Chỉ lưu tùy chọn, host/port; không lưu password/token.
-File hỏng dùng mặc định, lỗi ghi hiển thị trong Settings. Âm thanh dùng system beep.
+File hỏng dùng mặc định, lỗi ghi hiển thị trong Settings. Âm thanh dùng `audio_manager.py` (nhạc nền MP3 + 5 SFX qua `QMediaPlayer`/`QSoundEffect`, có nút bật/tắt riêng trên cả 3 màn hình).
 
 ```powershell
 python -m unittest discover -s tests -p test_desktop.py -v

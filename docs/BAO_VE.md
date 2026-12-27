@@ -12,7 +12,7 @@
 
 | Khung giờ | Giai đoạn | Người nói chính | Người thao tác hỗ trợ |
 |---|---|---|---|
-| **00:00 – 01:30** (1.5p) | **Phần 1:** Giới thiệu đề tài & Bảng phân công (100% *Demo và vấn đáp*, 13,5/13,5/13,5đ) | **Khánh** | Việt mở sẵn file Excel/Bảng phân công |
+| **00:00 – 01:30** (1.5p) | **Phần 1:** Giới thiệu đề tài & Bảng phân công (100% *Demo và vấn đáp*, 13,5/13,5/13,5đ) | **Khánh** | Việt mở sẵn file Excel/Bảng phân công (trên Google Drive/local) |
 | **01:30 – 04:30** (3.0p) | **Phần 2:** Trình bày Kiến trúc Hệ thống *(tuyệt đối ≤ 3 phút)* | **Khánh** (1p) → **Việt** (1p) → **Lộc** (1p) | Mở sơ đồ `docs/KIEN_TRUC.md` |
 | **04:30 – 13:30** (9.0p) | **Phần 3:** Demo thực tế + Công cụ mạng (Wireshark, Log, SQLite, Proof, Stress) | **Ai phụ trách mục nào thì trực tiếp bấm & giải thích mục đó** | 2 bạn còn lại phối hợp đóng vai đối thủ / khán giả |
 | **13:30 – 18:30** (5.0p) | **Phần 4:** Vấn đáp cá nhân & Mở code theo yêu cầu GV | **Khánh / Việt / Lộc** (từng người trả lời phần mình) | Mở sẵn đúng file nguồn trong VS Code |
@@ -132,7 +132,7 @@ Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giâ
 ### Cảnh 3 — Luật FIDE, Elo K-động, Ghép trận Elo, Replay, AI `pthread` & Custom FEN (08:30 – 10:00 | **Việt**)
 1. **Thao tác:**
    - Sang tab **Bảng xếp hạng**: chỉ bảng 6 cột (Hạng, Kỳ thủ, **Huy hiệu 5 màu bậc Rank**, Elo, W/L/D, Win%). Chọn `Viet` bấm **Xem hồ sơ đã chọn**.
-   - Sang tab **Hồ sơ & Xem lại**: chỉ **Biểu đồ đường biến động Elo**, nhấp đúp ván vừa đấu → kéo **thanh trượt Replay** tua lại từng nước.
+   - Sang tab **Hồ sơ & Xem lại**: chỉ **Biểu đồ đường biến động Elo**, nhấp đúp ván vừa đấu → kéo **thanh trượt Replay** hoặc bấm 2 nút/phím mũi tên `←`/`→` tua lại từng nước.
    - *(Nếu thầy hỏi **Ghép trận Elo**)*: Việt thao tác `MATCHMAKE_JOIN` trên 2 cửa sổ để chứng minh ghép cặp tự động theo Elo (`server/matchmake.c`).
    - Sang tab **Sàn đấu** chọn **Thế cờ mẫu → Phong cấp tốt (`a7-a8`)** → sang **Đấu AI (Medium)** → đi `a7a8` chọn quân phong cấp + bấm **Tùy chọn → Gợi ý (`Hint`)** và chỉ thanh **`EvalBar`**.
 2. **Bằng chứng chỉ cho thầy:**
@@ -156,7 +156,7 @@ wsl python3 tests/stress_test.py --clients 64
 - *(Tùy chọn cho cả lớp thử)*: chạy `.\scripts\start_public_demo.ps1` lấy link Cloudflare gửi lớp → các bạn mở điện thoại vào Lobby đấu trực tiếp với máy nhóm trong khi Wireshark vẫn bắt gói.
 
 ### Cảnh 6 — Tổng kết kiểm thử (13:00 – 13:30 | **Việt**)
-- Biên dịch `-std=c11 -O2 -Wall -Wextra -Wpedantic` **0 warning**, PASS **264/264 unit checks** (`make test`), PASS `make integration`, PASS `test_desktop.py`.
+- Biên dịch `-std=c11 -O2 -Wall -Wextra -Wpedantic` **0 warning**, PASS **264/264 unit checks** (`make test`), PASS `make integration`, PASS `tests/regression_astra.py` (`5/5`), PASS `test_desktop.py`.
 
 ---
 
