@@ -255,7 +255,8 @@
       <div class="row">
         <span id="topIdentity" class="pill elo hidden"></span>
         <span id="topRtt" class="pill good">Offline</span>
-        <button id="btnMusic" type="button">Nhạc: Tắt</button>
+        <button id="btnMusic" type="button" title="Bật / tắt nhạc nền">Nhạc nền: Tắt</button>
+        <button id="btnSound" type="button" title="Bật / tắt hiệu ứng âm thanh">Tiếng: Bật</button>
         <button id="btnTheme" type="button">Sáng / Tối</button>
         <button id="btnStats" type="button" class="hidden">Thống kê server</button>
         <button id="btnSignOut" type="button" class="danger hidden">Ngắt kết nối</button>
@@ -556,12 +557,14 @@
       flipped: false, selected: -1, legal: [], hint: "", udpSeq: 0, udpViewers: 0,
       invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null,
       pendingExitRoom: -1, pendingExitSide: "", pendingSyncMovesRoom: -1, lastLegalReqId: "",
-      musicOn: false
+      musicOn: false,
+      soundOn: localStorage.getItem("chess_sfx") !== "off"
     };
 
     const bgmAudio = new Audio("/audio/bgm_kaio_chess.mp3");
     bgmAudio.loop = true;
     bgmAudio.volume = 0.28;
+    const activeSfx = new Set();
     const sfxMap = {
       move: "/audio/sfx_move.mp3",
       capture: "/audio/sfx_capture.mp3",
@@ -570,13 +573,28 @@
       invite: "/audio/sfx_invite.mp3",
     };
     function playSfx(name) {
+      if (!S.soundOn) return;
       const src = sfxMap[name];
       if (!src) return;
       try {
         const a = new Audio(src);
         a.volume = 0.78;
-        a.play().catch(() => {});
+        activeSfx.add(a);
+        const cleanup = () => activeSfx.delete(a);
+        a.onended = cleanup;
+        a.onerror = cleanup;
+        a.play().catch(cleanup);
       } catch {}
+    }
+    function stopAllSfx() {
+      for (const a of activeSfx) {
+        try { a.pause(); a.currentTime = 0; } catch {}
+      }
+      activeSfx.clear();
+    }
+    function syncAudioButtons() {
+      $("btnMusic").textContent = S.musicOn ? "Nhạc nền: Bật" : "Nhạc nền: Tắt";
+      $("btnSound").textContent = S.soundOn ? "Tiếng: Bật" : "Tiếng: Tắt";
     }
     function tierLabel(elo) {
       if (elo >= 1700) return "Đại Kiện Tướng";
@@ -1161,11 +1179,18 @@
     }
 
     // Bind UI actions
+    syncAudioButtons();
     $("btnMusic").onclick = () => {
       S.musicOn = !S.musicOn;
-      $("btnMusic").textContent = S.musicOn ? "Nhạc: Bật" : "Nhạc: Tắt";
+      syncAudioButtons();
       if (S.musicOn) bgmAudio.play().catch(() => {});
       else bgmAudio.pause();
+    };
+    $("btnSound").onclick = () => {
+      S.soundOn = !S.soundOn;
+      try { localStorage.setItem("chess_sfx", S.soundOn ? "on" : "off"); } catch {}
+      if (!S.soundOn) stopAllSfx();
+      syncAudioButtons();
     };
     $("btnTheme").onclick = () => {
       const cur = document.documentElement.dataset.theme;

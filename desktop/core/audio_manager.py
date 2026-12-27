@@ -63,6 +63,7 @@ class AudioManager(QObject):
         if not self.enabled:
             return
         music_on = bool(self.settings.data.get("music", True))
+        sound_on = bool(self.settings.data.get("sound", True))
         music_vol = max(0, min(100, int(self.settings.data.get("music_volume", 30)))) / 100.0
         sfx_vol = max(0, min(100, int(self.settings.data.get("sfx_volume", 80)))) / 100.0
 
@@ -75,8 +76,10 @@ class AudioManager(QObject):
                 if self.bgm_player.playbackState() == QMediaPlayer.PlayingState:
                     self.bgm_player.pause()
 
-        for _, out in self.sfx_pool:
+        for player, out in self.sfx_pool:
             out.setVolume(sfx_vol)
+            if not sound_on and player.playbackState() == QMediaPlayer.PlayingState:
+                player.stop()
 
     def play_sfx(self, name):
         if not self.enabled or not self.settings.data.get("sound", True):

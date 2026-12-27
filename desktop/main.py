@@ -83,6 +83,7 @@ class ChessWindow(QMainWindow):
         self.ping_timer.timeout.connect(self.ping)
         self.ping_timer.start(5000)
         self.apply_appearance()
+        self.update_audio_labels()
         self.statusBar().showMessage(self.settings.tr("Sẵn sàng", "Ready"))
         self.lobby_timer = QTimer(self)
         self.lobby_timer.timeout.connect(self.refresh_live)
@@ -102,16 +103,39 @@ class ChessWindow(QMainWindow):
         cur = bool(self.settings.data.get("music", True))
         self.settings.set(music=not cur)
 
-    def update_music_labels(self):
-        on = bool(self.settings.data.get("music", True))
-        self.lobby.music_btn.setText(self.settings.tr(
-            "Nhạc nền: Bật" if on else "Nhạc nền: Tắt",
-            "Music: On" if on else "Music: Off",
-        ))
-        self.match.music_btn.setText(self.settings.tr(
-            "Nhạc: Bật" if on else "Nhạc: Tắt",
-            "Music: On" if on else "Music: Off",
-        ))
+    def toggle_sound(self):
+        cur = bool(self.settings.data.get("sound", True))
+        self.settings.set(sound=not cur)
+
+    def update_audio_labels(self):
+        music_on = bool(self.settings.data.get("music", True))
+        sound_on = bool(self.settings.data.get("sound", True))
+        auth_music = self.settings.tr(
+            "Nhạc nền: Bật" if music_on else "Nhạc nền: Tắt",
+            "BGM: On" if music_on else "BGM: Off",
+        )
+        short_music = self.settings.tr(
+            "Nhạc: Bật" if music_on else "Nhạc: Tắt",
+            "BGM: On" if music_on else "BGM: Off",
+        )
+        sound_text = self.settings.tr(
+            "Tiếng: Bật" if sound_on else "Tiếng: Tắt",
+            "SFX: On" if sound_on else "SFX: Off",
+        )
+        music_tip = self.settings.tr("Bật / tắt nhạc nền", "Toggle background music")
+        sound_tip = self.settings.tr("Bật / tắt hiệu ứng âm thanh (SFX)", "Toggle sound effects (SFX)")
+
+        self.auth.music_btn.setText(auth_music)
+        self.lobby.music_btn.setText(short_music)
+        self.match.music_btn.setText(short_music)
+        for btn in (self.auth.music_btn, self.lobby.music_btn, self.match.music_btn):
+            btn.setToolTip(music_tip)
+
+        for btn in (self.auth.sound_btn, self.lobby.sound_btn, self.match.sound_btn):
+            btn.setText(sound_text)
+            btn.setToolTip(sound_tip)
+
+    update_music_labels = update_audio_labels
 
     def switch_view(self, widget):
         if self.stack.currentWidget() is widget:

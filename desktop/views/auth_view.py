@@ -106,6 +106,14 @@ class AuthView(AmbientBackdrop):
         self.advanced.hide()
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
 
+        audio_row = QHBoxLayout()
+        audio_row.setSpacing(10)
+        self.music_btn = c.btn("Nhạc nền: Bật", "BGM: On", c.toggle_music)
+        self.sound_btn = c.btn("Tiếng: Bật", "SFX: On", c.toggle_sound)
+        audio_row.addWidget(self.music_btn, 1)
+        audio_row.addWidget(self.sound_btn, 1)
+        form.addLayout(audio_row)
+
         util_row = QHBoxLayout()
         util_row.setSpacing(10)
         util_row.addWidget(c.btn("Sáng / Tối", "Light / Dark", c.toggle_appearance), 1)
