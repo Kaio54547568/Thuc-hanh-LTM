@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Regression test suite verifying all P1 and P2/P3 fixes from Astra's 27/12/2026 audit."""
+"""regression_astra.py - Bộ kiểm thử hồi quy P1/P2/P3 sau đợt audit ngày 27/12/2026.
+
+Mục đích:
+  Kiểm chứng 5 nhóm sửa lỗi quan trọng trên `chess-server` C:
+    1. P1-1: Chống chạy trùng 2 server mở cùng tệp SQLite (`*.db.lock`).
+    2. P1-2: Cập nhật Elo & kết quả ván nguyên tử (atomic transaction + rollback khi lỗi DB).
+    3. P1-3/P1-4: Giải đấu Knockout (khôi phục trận chung kết khi `RESUME`, rollback DB lỗi, chặn `BUSY`).
+    4. P2 Giao thức: Idempotency qua `RESUME`/`GAME_OVER`, khôi phục `PAUSE_OFFERED`, khán giả TCP nhận
+       `GAME_OVER`, cách ly lịch sử ván theo `user_id`.
+    5. P2 Luật cờ, AI, FEN, PGN: Hòa lặp lại 3 lần có ô en passant không ăn được, từ chối FEN sai/thế chết,
+       đánh số nước PGN từ Custom FEN, hết giờ gặp Vua đơn độc → hòa, AI ở `halfmove=99` chọn `Qg7#`.
+
+Người phụ trách: Đinh Ngọc Khánh & cả nhóm (Khánh, Việt, Lộc — kiểm thử hồi quy sau audit).
+"""
 
 from __future__ import annotations
 
@@ -19,6 +32,7 @@ SERVER_BIN = ROOT / "build" / "chess-server"
 
 
 def free_port_pair() -> int:
+    """Tìm cặp cổng `(TCP, TCP + 1 UDP)` còn trống trên loopback `127.0.0.1`."""
     for _ in range(100):
         s1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s1.bind(("127.0.0.1", 0))
@@ -37,13 +51,17 @@ def free_port_pair() -> int:
 
 
 class Peer:
+    """Client TCP kiểm thử giao tiếp với `chess-server` theo framing 4-byte độ dài BE + JSON."""
+
     def __init__(self, port: int):
+        """Mở kết nối TCP tới `127.0.0.1:port` và khởi tạo bộ đệm đọc dòng byte."""
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5.0)
         self.sock.settimeout(5.0)
         self.buf = bytearray()
         self.seq = 0
 
     def send(self, msg_type: str, req_id: str | None = None, **fields) -> str:
+        """Đóng gói và gửi một bản tin JSON kèm tiền tố độ dài 4-byte network byte order."""
         self.seq += 1
         rid = req_id or f"r-{self.seq}"
         payload = json.dumps({"type": msg_type, "request_id": rid, **fields}).encode("utf-8")
@@ -51,6 +69,7 @@ class Peer:
         return rid
 
     def recv(self, timeout: float = 4.0) -> dict:
+        """Đọc và giải mã đúng một khung bản tin JSON hoàn chỉnh từ bộ đệm TCP."""
         self.sock.settimeout(timeout)
         while True:
             if len(self.buf) >= 4:
@@ -65,6 +84,7 @@ class Peer:
             self.buf.extend(chunk)
 
     def wait_for(self, wanted_types: set[str], timeout: float = 4.0) -> dict:
+        """Đọc liên tiếp các bản tin cho tới khi gặp `type` thuộc `wanted_types` hoặc hết giờ."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             ev = self.recv(max(0.2, deadline - time.monotonic()))
@@ -73,6 +93,7 @@ class Peer:
         raise TimeoutError(f"Timed out waiting for {wanted_types}")
 
     def close(self) -> None:
+        """Đóng socket TCP an toàn, bỏ qua lỗi nếu socket đã đóng trước đó."""
         try:
             self.sock.close()
         except OSError:
@@ -80,6 +101,7 @@ class Peer:
 
 
 def start_server(port: int, db_path: Path, extra_env: dict[str, str] | None = None) -> subprocess.Popen:
+    """Khởi chạy `chess-server` tạm trên `127.0.0.1:port` và chờ cổng TCP sẵn sàng."""
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
@@ -104,6 +126,7 @@ def start_server(port: int, db_path: Path, extra_env: dict[str, str] | None = No
 
 
 def stop_server(proc: subprocess.Popen) -> None:
+    """Dừng tiến trình `chess-server` tạm (terminate trước, quá 3 giây thì kill)."""
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -114,6 +137,7 @@ def stop_server(proc: subprocess.Popen) -> None:
 
 
 def test_p1_1_duplicate_launch():
+    """P1-1: Đảm bảo khởi chạy trùng server cùng DB bị chặn và không làm hỏng ván đang đấu."""
     with tempfile.TemporaryDirectory() as tmp:
         dbp = Path(tmp) / "dup.db"
         p1 = free_port_pair()
@@ -129,15 +153,15 @@ def test_p1_1_duplicate_launch():
             st = a.wait_for({"STATE"})
             gid = st["room_id"]
 
-            # 1a. Duplicate server on SAME port + SAME DB
+            # 1a. Khởi chạy trùng trên CÙNG cổng + CÙNG DB.
             dup1 = subprocess.run([str(SERVER_BIN), "127.0.0.1", str(p1), str(dbp)], capture_output=True, timeout=5)
             assert dup1.returncode != 0, "Duplicate server (same port) should fail"
 
-            # 1b. Duplicate server on DIFFERENT port + SAME DB (lockfile protection!)
+            # 1b. Khởi chạy trùng trên KHÁC cổng + CÙNG DB (bảo vệ bằng lockfile `*.db.lock`).
             dup2 = subprocess.run([str(SERVER_BIN), "127.0.0.1", str(p2), str(dbp)], capture_output=True, timeout=5)
             assert dup2.returncode != 0, "Duplicate server (different port, same DB) should fail"
 
-            # Verify ongoing game is STILL '*' in DB and legal move succeeds!
+            # Xác nhận ván đang đấu vẫn có result='*' trong DB và đi nước tiếp theo bình thường.
             con = sqlite3.connect(str(dbp))
             row = con.execute("SELECT result, reason FROM games WHERE id=?", (gid,)).fetchone()
             con.close()
@@ -152,6 +176,7 @@ def test_p1_1_duplicate_launch():
 
 
 def test_p1_2_atomic_elo_settlement():
+    """P1-2: Đảm bảo chốt kết quả ván + cập nhật Elo + lịch sử là giao dịch nguyên tử (rollback toàn bộ khi lỗi)."""
     with tempfile.TemporaryDirectory() as tmp:
         dbp = Path(tmp) / "elo.db"
         port = free_port_pair()
@@ -168,7 +193,7 @@ def test_p1_2_atomic_elo_settlement():
             st = a.wait_for({"STATE"})
             gid = st["room_id"]
 
-            # Inject failure on 2nd player's elo_history insert
+            # Gây lỗi nhân tạo khi ghi dòng elo_history của người chơi thứ 2.
             con = sqlite3.connect(str(dbp))
             con.execute(
                 f"CREATE TRIGGER fail_second_elo BEFORE INSERT ON elo_history "
@@ -181,7 +206,7 @@ def test_p1_2_atomic_elo_settlement():
             err = b.wait_for({"ERROR", "GAME_OVER"})
             assert err["type"] == "ERROR" and err["code"] == "STORAGE_ERROR", f"Expected STORAGE_ERROR, got {err}"
 
-            # Verify ALL-OR-NOTHING rollback in SQLite!
+            # Xác nhận SQLite đã rollback toàn bộ (không rò rỉ Elo/lịch sử/kết quả một phần).
             u_rows = con.execute("SELECT username, elo, wins, losses FROM users ORDER BY id").fetchall()
             h_cnt = con.execute("SELECT COUNT(*) FROM elo_history").fetchone()[0]
             g_row = con.execute("SELECT result FROM games WHERE id=?", (gid,)).fetchone()
@@ -189,7 +214,7 @@ def test_p1_2_atomic_elo_settlement():
             assert h_cnt == 0, f"Partial elo_history leak: {h_cnt}"
             assert g_row == ("*",), f"Game result committed despite Elo rollback: {g_row}"
 
-            # Drop trigger and retry -> clean atomic commit!
+            # Gỡ trigger và thử lại → commit nguyên tử thành công cả 2 dòng elo_history.
             con.execute("DROP TRIGGER fail_second_elo;")
             con.commit()
             b.send("RESIGN", room_id=gid)
@@ -204,12 +229,13 @@ def test_p1_2_atomic_elo_settlement():
 
 
 def test_p1_3_and_p1_4_tournament_fixes():
+    """P1-3/P1-4: Kiểm tra rollback khi bắt đầu giải lỗi DB, chính sách `BUSY` và mở trận chung kết sau `RESUME`."""
     with tempfile.TemporaryDirectory() as tmp:
         dbp = Path(tmp) / "tour.db"
         port = free_port_pair()
         srv = start_server(port, dbp)
         try:
-            # --- P1-4: DB failure on TOURNAMENT_START must NOT fabricate winner/champion ---
+            # --- P1-4: Lỗi DB khi TOURNAMENT_START không được bịa ra người thắng/vô địch ---
             host = Peer(port)
             host.send("REGISTER", username="thost", password="password123")
             host.wait_for({"AUTH_OK"})
@@ -218,7 +244,7 @@ def test_p1_3_and_p1_4_tournament_fixes():
             tid_fail = tstate["tournament_id"]
             host.send("TOURNAMENT_JOIN", tournament_id=tid_fail); host.wait_for({"OK"})
 
-            # Availability policy check: enrolled player cannot start AI game!
+            # Kiểm tra chính sách bận: người đã đăng ký giải không được mở ván đấu AI.
             host.send("AI_START", difficulty="easy", color="white")
             busy_ev = host.wait_for({"ERROR", "OK"})
             assert busy_ev["type"] == "ERROR" and busy_ev["code"] == "BUSY", f"Expected BUSY during tournament: {busy_ev}"
@@ -236,7 +262,7 @@ def test_p1_3_and_p1_4_tournament_fixes():
             host.send("TOURNAMENT_LEAVE", tournament_id=tid_fail); host.wait_for({"OK"})
             host.close()
 
-            # --- P1-3: RESUME in semifinal + win semifinal -> plays REAL Final (game_id > 0) ---
+            # --- P1-3: Người chơi RESUME ở bán kết rồi thắng → phải mở trận Chung kết thật (game_id > 0) ---
             peers = []
             tokens = []
             for uname in ("tpA", "tpB", "tpC", "tpD"):
@@ -255,7 +281,7 @@ def test_p1_3_and_p1_4_tournament_fixes():
             peers[0].send("TOURNAMENT_START", tournament_id=tid)
             peers[0].wait_for({"OK"})
 
-            # Verify DB status is 'running' immediately after START (P2 fix)
+            # Xác nhận trạng thái giải trong DB chuyển sang 'running' ngay sau START.
             st_db = con.execute("SELECT status FROM tournaments WHERE id=?", (tid,)).fetchone()
             assert st_db == ("running",), f"Tournament DB status mismatch: {st_db}"
 
@@ -264,7 +290,7 @@ def test_p1_3_and_p1_4_tournament_fixes():
             g_ad = st_a["room_id"]
             g_bc = st_b["room_id"]
 
-            # Player A disconnects & RESUMEs within grace!
+            # Người chơi A ngắt kết nối và RESUME trong cửa sổ grace 15s.
             peers[0].close()
             time.sleep(0.25)
             peers[0] = Peer(port)
@@ -273,7 +299,7 @@ def test_p1_3_and_p1_4_tournament_fixes():
             assert resumed["active_room_id"] == g_ad, f"Expected active_room_id={g_ad}, got {resumed}"
             peers[0].wait_for({"STATE"})
 
-            # D resigns to A, C resigns to B -> Final A vs B MUST open with game_id > 0!
+            # D đầu hàng A, C đầu hàng B → trận Chung kết A vs B phải mở với game_id > 0.
             peers[3].send("RESIGN", room_id=g_ad); peers[3].wait_for({"GAME_OVER"})
             peers[2].send("RESIGN", room_id=g_bc); peers[2].wait_for({"GAME_OVER"})
 
@@ -282,7 +308,7 @@ def test_p1_3_and_p1_4_tournament_fixes():
             assert final_gid > 0 and final_gid not in (g_ad, g_bc), f"Final room did not open: {final_st}"
             assert {final_st["white"], final_st["black"]} == {"tpA", "tpB"}, f"Unexpected finalists: {final_st}"
 
-            # Play a real move in the Final!
+            # Đi một nước thật trong trận Chung kết.
             mover = peers[0] if final_st["white"] == "tpA" else peers[1]
             mover.send("MOVE", room_id=final_gid, uci="e2e4")
             st_after = mover.wait_for({"STATE"})
@@ -296,12 +322,13 @@ def test_p1_3_and_p1_4_tournament_fixes():
 
 
 def test_p2_protocol_udp_offers_history():
+    """P2 Giao thức: Cách ly lịch sử theo `user_id`, idempotency qua `RESUME`/`GAME_OVER`, khôi phục `PAUSE_OFFERED` và khán giả TCP."""
     with tempfile.TemporaryDirectory() as tmp:
         dbp = Path(tmp) / "proto.db"
         port = free_port_pair()
         srv = start_server(port, dbp)
         try:
-            # --- Account history isolation: guest plays, then new account of same name has 0 games ---
+            # --- Cách ly lịch sử tài khoản: khách chơi trước, tài khoản mới trùng tên vẫn có 0 ván ---
             g1, g2 = Peer(port), Peer(port)
             g1.send("HELLO", name="sharedName"); g1.wait_for({"WELCOME"})
             g2.send("HELLO", name="oppGuest"); g2.wait_for({"WELCOME"})
@@ -321,7 +348,7 @@ def test_p2_protocol_udp_offers_history():
             assert len(hist["games"]) == 0, f"New account inherited guest games: {hist['games']}"
             reg.close()
 
-            # --- Idempotency across RESUME & post-RESIGN + Pending PAUSE_OFFERED on RESUME + TCP watcher GAME_OVER ---
+            # --- Idempotency qua RESUME & sau RESIGN + khôi phục PAUSE_OFFERED + khán giả TCP nhận GAME_OVER ---
             w, b, spec = Peer(port), Peer(port), Peer(port)
             w.send("REGISTER", username="idempW", password="password123"); wt = w.wait_for({"AUTH_OK"})["session_token"]
             b.send("REGISTER", username="idempB", password="password123"); bt = b.wait_for({"AUTH_OK"})["session_token"]
@@ -333,16 +360,16 @@ def test_p2_protocol_udp_offers_history():
             st = w.wait_for({"STATE"})
             gid = st["room_id"]
 
-            # Watcher joins via TCP WATCH_JOIN (deliberately does NOT send UDP_HELLO)
+            # Khán giả tham gia qua TCP WATCH_JOIN (cố tình không gửi UDP_HELLO).
             spec.send("WATCH_JOIN", room_id=gid)
             wok = spec.wait_for({"WATCH_OK"})
             assert wok["state"]["paused"] is False and wok["state"]["terminal"] is False
 
-            # White commits e2e4 with req_id='move-1'
+            # Trắng đi e2e4 với request_id='move-1'.
             w.send("MOVE", req_id="move-1", room_id=gid, uci="e2e4")
             w.wait_for({"STATE"})
 
-            # White disconnects & RESUMEs -> re-sends MOVE req_id='move-1' -> must get OK (not NOT_YOUR_TURN)!
+            # Trắng ngắt kết nối rồi RESUME và gửi lại MOVE 'move-1' → phải trả OK thay vì NOT_YOUR_TURN.
             w.close(); time.sleep(0.2)
             w = Peer(port)
             w.send("RESUME", session_token=wt); w.wait_for({"AUTH_OK"}); w.wait_for({"STATE"})
@@ -350,7 +377,7 @@ def test_p2_protocol_udp_offers_history():
             rep_m = w.wait_for({"OK", "ERROR"})
             assert rep_m["type"] == "OK", f"Idempotent MOVE after RESUME failed: {rep_m}"
 
-            # Now White sends PAUSE_REQ, then recipient Black disconnects & RESUMEs -> must restore PAUSE_OFFERED!
+            # Trắng xin tạm dừng, Đen ngắt kết nối rồi RESUME → phải khôi phục lại PAUSE_OFFERED.
             w.send("PAUSE_REQ", room_id=gid); w.wait_for({"OK"})
             b.wait_for({"PAUSE_OFFERED"})
             b.close(); time.sleep(0.2)
@@ -361,13 +388,13 @@ def test_p2_protocol_udp_offers_history():
             poff = b.wait_for({"PAUSE_OFFERED"})
             assert poff["room_id"] == gid
 
-            # White resigns with req_id='resign-1' -> Watcher gets TCP GAME_OVER (even without UDP bind!)
+            # Trắng đầu hàng với req_id='resign-1' → khán giả TCP vẫn nhận GAME_OVER dù không bind UDP.
             w.send("RESIGN", req_id="resign-1", room_id=gid)
             w.wait_for({"GAME_OVER"})
             sgo = spec.wait_for({"GAME_OVER"})
             assert sgo["room_id"] == gid and sgo.get("spectator") is True, f"Spectator missed TCP GAME_OVER: {sgo}"
 
-            # White retries RESIGN req_id='resign-1' AFTER room closed -> must get OK (not NOT_IN_GAME)!
+            # Trắng gửi lại RESIGN 'resign-1' sau khi phòng đã đóng → phải trả OK thay vì NOT_IN_GAME.
             w.send("RESIGN", req_id="resign-1", room_id=gid)
             rep_r = w.wait_for({"OK", "ERROR"})
             assert rep_r["type"] == "OK", f"Idempotent RESIGN after GAME_OVER failed: {rep_r}"
@@ -378,6 +405,7 @@ def test_p2_protocol_udp_offers_history():
 
 
 def test_p2_chess_rules_ai_fen_pgn():
+    """P2 Luật cờ/AI/FEN/PGN: Kiểm tra FEN lỗi, hòa lặp 3 lần (EP ảo), PGN từ Custom FEN, hết giờ Vua đơn độc và AI `halfmove=99`."""
     with tempfile.TemporaryDirectory() as tmp:
         dbp = Path(tmp) / "chess_rules.db"
         port = free_port_pair()
@@ -387,59 +415,68 @@ def test_p2_chess_rules_ai_fen_pgn():
             a.send("HELLO", name="ruleW"); a.wait_for({"WELCOME"})
             b.send("HELLO", name="ruleB"); b.wait_for({"WELCOME"})
 
-            # 1. Terminal custom FEN rejected
+            # 1. Từ chối Custom FEN đã ở trạng thái kết thúc ván.
             a.send("CHALLENGE", target="ruleB", fen="7k/6Q1/5K2/8/8/8/8/8 b - - 0 32")
             err = a.wait_for({"ERROR", "CHALLENGE_SENT"})
             assert err["type"] == "ERROR" and err["code"] == "INVALID_FEN", f"Terminal FEN accepted: {err}"
 
-            # 2. Invalid en passant FEN rejected
+            # 2. Từ chối FEN có ô en passant không hợp lệ.
             a.send("CHALLENGE", target="ruleB", fen="7k/8/8/8/8/8/2Pp4/7K w - d3 0 2")
             err_ep = a.wait_for({"ERROR", "CHALLENGE_SENT"})
             assert err_ep["type"] == "ERROR" and err_ep["code"] == "INVALID_FEN", f"Bad EP FEN accepted: {err_ep}"
 
-            # 3. Same-color two bishops insufficient material rejected as already dead position
+            # 3. Từ chối FEN thế chết (chỉ còn Vua và 2 Tượng cùng màu ô).
             a.send("CHALLENGE", target="ruleB", fen="4k3/8/8/8/8/8/8/2B1K1B1 w - - 0 1")
             err_bb = a.wait_for({"ERROR", "CHALLENGE_SENT"})
             assert err_bb["type"] == "ERROR" and err_bb["code"] == "INVALID_FEN", f"Dead 2-bishop FEN accepted: {err_bb}"
 
-            # 4. Threefold repetition after initial e2e4 (ep e3 not legally capturable)
+            # 4. Hòa lặp lại 3 lần sau nước e2e4 (ô ep e3 không thể bắt hợp lệ nên khóa lặp bỏ qua ep).
             a.send("CHALLENGE", target="ruleB")
             inv = b.wait_for({"INVITE"})
             b.send("ACCEPT", invite_id=inv["invite_id"])
             st = a.wait_for({"STATE"}); gid = st["room_id"]
+            # Xả STATE khởi đầu ở phía b để các nước sau không đọc nhầm khung cũ còn tồn trong buffer.
+            b.wait_for({"STATE"})
             seq_moves = ["e2e4", "g8f6", "g1f3", "f6g8", "f3g1", "g8f6", "g1f3", "f6g8", "f3g1"]
             for idx, uci in enumerate(seq_moves):
                 p = a if idx % 2 == 0 else b
                 p.send("MOVE", room_id=gid, uci=uci)
-                p.wait_for({"STATE"})
+                # Chờ đồng bộ STATE ở cả hai phía trước khi gửi nước kế tiếp để tránh lệch thứ tự trên loopback.
+                a.wait_for({"STATE"})
+                b.wait_for({"STATE"})
             go3 = a.wait_for({"GAME_OVER"})
+            b.wait_for({"GAME_OVER"})
             assert go3["result"] == "1/2-1/2" and go3["reason"] == "threefold_repetition", f"3-fold missed on ply 9: {go3}"
 
-            # 5. Custom FEN PGN move number & Black-to-move '...' notation
+            # 5. Xuất PGN từ Custom FEN giữ đúng số nước khởi đầu và ký hiệu '...' khi Đen đi trước.
             fen_b23 = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 23"
             a.send("CHALLENGE", target="ruleB", fen=fen_b23)
             inv = b.wait_for({"INVITE"})
             b.send("ACCEPT", invite_id=inv["invite_id"])
             st = b.wait_for({"STATE"}); gid_pgn = st["room_id"]
-            b.send("MOVE", room_id=gid_pgn, uci="e7e5"); b.wait_for({"STATE"})
-            a.send("RESIGN", room_id=gid_pgn); a.wait_for({"GAME_OVER"})
+            a.wait_for({"STATE"})
+            b.send("MOVE", room_id=gid_pgn, uci="e7e5")
+            a.wait_for({"STATE"}); b.wait_for({"STATE"})
+            a.send("RESIGN", room_id=gid_pgn)
+            a.wait_for({"GAME_OVER"}); b.wait_for({"GAME_OVER"})
             a.send("EXPORT_PGN", game_id=gid_pgn)
             pgn = a.wait_for({"PGN_DATA"})["pgn"]
             assert "23... e5 0-1" in pgn, f"Bad custom-FEN PGN: {pgn!r}"
 
-            # 6. Timeout vs bare King -> DRAW (timeout_insufficient_material)
+            # 6. Hết giờ gặp đối thủ chỉ còn Vua đơn độc → xử hòa (timeout_insufficient_material).
             fen_bk = "7k/8/8/8/8/8/4R3/4K3 w - - 0 42"
             a.send("CHALLENGE", target="ruleB", time_control="0+0", fen=fen_bk)
-            # Use 1-second custom clock (sec:1)
+            # Dùng đồng hồ kiểm thử nhanh 1 giây (sec:1).
             a.wait_for({"ERROR", "CHALLENGE_SENT"})
             a.send("CHALLENGE", target="ruleB", time_control="sec:1", fen=fen_bk)
             inv = b.wait_for({"INVITE"})
             b.send("ACCEPT", invite_id=inv["invite_id"])
-            a.wait_for({"STATE"})
+            a.wait_for({"STATE"}); b.wait_for({"STATE"})
             go_to = a.wait_for({"GAME_OVER"}, timeout=4.0)
+            b.wait_for({"GAME_OVER"}, timeout=4.0)
             assert go_to["result"] == "1/2-1/2" and go_to["reason"] == "timeout_insufficient_material", f"Bare king won on time: {go_to}"
 
-            # 7. AI/HINT at halfmove 99 must choose Qg7# (g6g7), NOT stalemate f6e7!
+            # 7. AI/HINT ở halfmove=99 phải ưu tiên chiếu hết Qg7# (g6g7), không chọn hòa pat f6e7.
             fen_hm99 = "7k/8/5KQ1/8/8/8/8/8 w - - 99 23"
             a.send("AI_START", difficulty="medium", color="white", fen=fen_hm99)
             a.wait_for({"OK"})
@@ -454,6 +491,7 @@ def test_p2_chess_rules_ai_fen_pgn():
 
 
 def main() -> int:
+    """Chạy tuần tự cả 5 bộ kiểm thử hồi quy Astra và trả về mã thoát 0 nếu đạt toàn bộ."""
     tests = [
         ("P1-1 Duplicate server launch DB isolation", test_p1_1_duplicate_launch),
         ("P1-2 Atomic Elo settlement & rollback", test_p1_2_atomic_elo_settlement),
