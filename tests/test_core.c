@@ -387,6 +387,20 @@ static void test_ai_and_rating(void) {
     rating_calc_elo(105, 1600, 0.0, 32, &nw, &nb);
     CHECK(nw >= ELO_FLOOR);
 
+    /* Kiem tra K-factor dong va bac hang Rank theo Elo */
+    CHECK(rating_k_factor(1200) == 32);
+    CHECK(rating_k_factor(1650) == 24);
+    CHECK(rating_k_factor(2100) == 16);
+    rating_calc_elo_dynamic(1200, 1200, 1.0, &nw, &nb);
+    CHECK(nw == 1216 && nb == 1184);
+    rating_calc_elo_dynamic(2000, 2000, 1.0, &nw, &nb);
+    CHECK(nw == 2008 && nb == 1992);
+    CHECK(strcmp(rating_tier_name(1050), "bronze") == 0);
+    CHECK(strcmp(rating_tier_name(1200), "silver") == 0);
+    CHECK(strcmp(rating_tier_name(1350), "gold") == 0);
+    CHECK(strcmp(rating_tier_name(1550), "platinum") == 0);
+    CHECK(strcmp(rating_tier_name(1750), "master") == 0);
+
     /* Kiem tra bien do Elo mo rong theo thoi gian cho ghep tran */
     CHECK(rating_match_window(0) == 100);
     CHECK(rating_match_window(5) == 150);

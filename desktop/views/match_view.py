@@ -44,6 +44,8 @@ class MatchView(AmbientBackdrop):
         header.addStretch()
         self.connection = c.lab("", "", "rttGood")
         header.addWidget(self.connection)
+        self.music_btn = c.btn("Nhạc: Bật", "Music: On", c.toggle_music)
+        header.addWidget(self.music_btn)
         header.addWidget(c.btn("Sáng / Tối", "Theme", c.toggle_appearance))
         header.addWidget(c.btn("Cài đặt", "Settings", c.open_settings))
         header.addWidget(c.btn("Thoát trận", "Leave match", c.leave_match, role="danger"))

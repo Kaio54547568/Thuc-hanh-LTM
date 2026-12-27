@@ -22,6 +22,9 @@ DEFAULTS = dict(
     renderer="2d",
     coordinates=True,
     sound=True,
+    music=True,
+    music_volume=30,
+    sfx_volume=80,
     highlights=True,
     language="vi",
     host="127.0.0.1",
@@ -446,6 +449,21 @@ QListWidget::item:selected {{
     color: {p['on_secondary_container']};
     font-weight: 600;
 }}
+QTableWidget {{
+    gridline-color: {p['surface_container']};
+    alternate-background-color: {p['surface_low']};
+}}
+QTableWidget::item {{
+    padding: 8px 10px;
+}}
+QHeaderView::section {{
+    background: {p['surface_container']};
+    color: {p['ink']};
+    border: 0;
+    border-bottom: 1px solid {p['outline_variant']};
+    padding: 9px 10px;
+    font-weight: 700;
+}}
 QMenu {{
     background: {p['surface_lowest']};
     color: {p['on_surface']};
@@ -535,8 +553,11 @@ class ThemeManager(QObject):
         }.items():
             if not isinstance(self.data[key], str) or self.data[key] not in options:
                 self.data[key] = DEFAULTS[key]
-        for k in ("coordinates", "sound", "highlights"):
+        for k in ("coordinates", "sound", "music", "highlights"):
             if type(self.data[k]) is not bool:
+                self.data[k] = DEFAULTS[k]
+        for k in ("music_volume", "sfx_volume"):
+            if type(self.data[k]) is not int or not 0 <= self.data[k] <= 100:
                 self.data[k] = DEFAULTS[k]
         if not isinstance(self.data["host"], str):
             self.data["host"] = DEFAULTS["host"]

@@ -9,15 +9,17 @@ import sys
 import time
 import os
 from pathlib import Path
-from PySide6.QtGui import QFontDatabase, QFont
+from PySide6.QtGui import QFontDatabase, QFont, QColor
 from shiboken6 import isValid
 from PySide6.QtCore import Qt, QTimer, QProcess, QPropertyAnimation, QEasingCurve
 from PySide6.QtWidgets import (QApplication, QMainWindow, QStackedWidget, QMessageBox,
-    QListWidgetItem, QDialog, QVBoxLayout, QPlainTextEdit, QFileDialog, QGraphicsOpacityEffect)
+    QListWidgetItem, QTableWidgetItem, QDialog, QVBoxLayout, QPlainTextEdit, QFileDialog, QGraphicsOpacityEffect)
 from desktop.core.theme_manager import ThemeManager, load_kaio_fonts, build_stylesheet
+from desktop.core.audio_manager import AudioManager
 from desktop.core.transport import Transport
 from desktop.widgets.common import label, button
 from desktop.widgets.board_2d import INITIAL, square
+from desktop.widgets.elo_chart import elo_tier_label, elo_tier_color
 from desktop.widgets.settings_dialog import SettingsDialog
 from desktop.views.auth_view import AuthView
 from desktop.views.lobby_view import LobbyView
@@ -42,6 +44,7 @@ class ChessWindow(QMainWindow):
         self.resize(1360, 860)
         self.setMinimumSize(1024, 700)
         self.settings = ThemeManager(config_path)
+        self.audio = AudioManager(self.settings, self)
         self._last_appearance = ""
         self._fade_anim = None
         self.translations = []
@@ -92,6 +95,21 @@ class ChessWindow(QMainWindow):
         cur = self.settings.data.get("appearance", "light")
         self.settings.set(appearance="dark" if cur == "light" else "light")
 
+    def toggle_music(self):
+        cur = bool(self.settings.data.get("music", True))
+        self.settings.set(music=not cur)
+
+    def update_music_labels(self):
+        on = bool(self.settings.data.get("music", True))
+        self.lobby.music_btn.setText(self.settings.tr(
+            "Nhạc nền: Bật" if on else "Nhạc nền: Tắt",
+            "Music: On" if on else "Music: Off",
+        ))
+        self.match.music_btn.setText(self.settings.tr(
+            "Nhạc: Bật" if on else "Nhạc: Tắt",
+            "Music: On" if on else "Music: Off",
+        ))
+
     def switch_view(self, widget):
         if self.stack.currentWidget() is widget:
             return
@@ -125,6 +143,7 @@ class ChessWindow(QMainWindow):
         self.translations = [(w, vi, en) for w, vi, en in self.translations if isValid(w)]
         for widget, vi, en in self.translations:
             widget.setText(self.settings.tr(vi, en))
+        self.update_music_labels()
         self.update_identity()
         if self.state:
             self.match.update_names()
@@ -180,7 +199,9 @@ class ChessWindow(QMainWindow):
 
     def update_identity(self):
         self.lobby.avatar.setText(self.username[:1].upper() if self.username else "?")
-        self.lobby.identity.setText(f"{self.username} · Elo {self.elo}")
+        tier = elo_tier_label(self.elo, self.settings.data.get("language", "vi"))
+        self.lobby.identity.setText(f"{self.username} · {self.elo} · {tier}")
+        self.update_music_labels()
         rtt_role = self._rtt_role()
         ping = f"RTT TCP · {self.rtt} ms" if self.connected else "Offline"
         self.lobby.ping.setObjectName(rtt_role)
@@ -279,6 +300,7 @@ class ChessWindow(QMainWindow):
             item.setData(Qt.UserRole, event["invite_id"])
             self.lobby.invites.addItem(item)
             self.lobby.invites.setCurrentItem(item)
+            self.audio.play_sfx("invite")
         elif kind == "INVITE_CLOSED":
             for row in range(self.lobby.invites.count() - 1, -1, -1):
                 if self.lobby.invites.item(row).data(Qt.UserRole) == event.get("invite_id"):
@@ -310,6 +332,7 @@ class ChessWindow(QMainWindow):
             elo_txt = f" · Elo {before} → {after} ({after - before:+d})" if after != before else ""
             self.match.result.setText(f"{event.get('result')} · {event.get('reason')}{elo_txt}")
             self.match.result.show()
+            self.audio.play_sfx("gameover")
             self.update_identity()
         elif kind in ("DRAW_OFFERED", "PAUSE_OFFERED", "REMATCH_OFFERED"):
             self.offer(event)
@@ -319,8 +342,16 @@ class ChessWindow(QMainWindow):
         elif kind == "PGN_DATA":
             self.show_pgn(event.get("pgn", ""))
         elif kind == "PROFILE_DATA":
-            self.lobby.profile.setText(f"{event.get('username')} · {event.get('elo')} Elo · W {event.get('wins')} / L {event.get('losses')} / D {event.get('draws')}")
+            elo = int(event.get("elo", 1200))
+            tier = elo_tier_label(elo, self.settings.data.get("language", "vi"))
+            w, l, d = int(event.get("wins", 0)), int(event.get("losses", 0)), int(event.get("draws", 0))
+            tot = w + l + d
+            wr = int(event.get("win_rate", (w * 100 // tot) if tot else 0))
+            self.lobby.profile.setText(
+                f"{event.get('username')} · {elo} Elo ({tier}) · W {w} / L {l} / D {d} · {wr}%"
+            )
             hist = event.get("elo_history", [])
+            self.lobby.elo_chart.set_history(elo, hist)
             if hist:
                 parts = [f"#{h.get('game_id', 0)}: {h.get('old_elo')}→{h.get('new_elo')} ({h.get('delta', 0):+d})" for h in hist[-6:]]
                 prefix = self.settings.tr("Biến động Elo gần nhất: ", "Recent Elo history: ")
@@ -346,7 +377,41 @@ class ChessWindow(QMainWindow):
                 item.setData(Qt.UserRole, game.get("game_id", game.get("id")))
                 self.lobby.history.addItem(item)
         elif kind == "LEADERBOARD_DATA":
-            self.show_text(self.settings.tr("Bảng xếp hạng", "Leaderboard"), "\n".join(f"{p.get('rank')}. {p.get('username')} · {p.get('elo')}" for p in event.get("players", [])))
+            players = event.get("players", [])
+            tbl = self.lobby.leaderboard_table
+            tbl.setRowCount(len(players))
+            lang = self.settings.data.get("language", "vi")
+            appearance = self.settings.data.get("appearance", "light")
+            medals = {1: "#1", 2: "#2", 3: "#3"}
+            for row_idx, p in enumerate(players):
+                rank = int(p.get("rank", row_idx + 1))
+                elo = int(p.get("elo", 1200))
+                w, l, d = int(p.get("wins", 0)), int(p.get("losses", 0)), int(p.get("draws", 0))
+                tot = w + l + d
+                wr = int(p.get("win_rate", (w * 100 // tot) if tot else 0))
+                tier_txt = elo_tier_label(elo, lang)
+                bg_hex, fg_hex = elo_tier_color(elo, appearance)
+                cells = [
+                    medals.get(rank, str(rank)),
+                    str(p.get("username", "")),
+                    tier_txt,
+                    str(elo),
+                    f"{w} / {l} / {d}",
+                    f"{wr}%",
+                ]
+                for col_idx, val in enumerate(cells):
+                    item = QTableWidgetItem(val)
+                    if col_idx in (0, 2, 3, 4, 5):
+                        item.setTextAlignment(Qt.AlignCenter)
+                    if col_idx == 2:
+                        item.setBackground(QColor(bg_hex))
+                        item.setForeground(QColor(fg_hex))
+                    if col_idx == 3:
+                        f = item.font()
+                        f.setBold(True)
+                        item.setFont(f)
+                    tbl.setItem(row_idx, col_idx, item)
+            tbl.resizeColumnsToContents()
         elif kind == "REPLAY_DATA":
             self.start_replay(event)
         elif kind == "ROOMS_LIST":
@@ -402,6 +467,7 @@ class ChessWindow(QMainWindow):
             self.match.board.set_orientation(event.get("black") == self.username)
         prior = self.state.get("ply", -1) if not new_game else -1
         last = event.get("last_move", "")
+        captured_now = False
         if not new_game and len(last) >= 4 and event.get("ply", 0) > prior:
             source, destination = square(last[:2]), square(last[2:4])
             old = self.state.get("board", INITIAL)
@@ -410,6 +476,7 @@ class ChessWindow(QMainWindow):
                 victim = "p" if mover.isupper() else "P"  # en passant
             if victim in "PNBRQKpnbrqk":
                 self.captured["white" if mover.isupper() else "black"].append(victim)
+                captured_now = True
         self.room = event["room_id"]
         self.state = dict(event)
         if not spectator:
@@ -421,8 +488,12 @@ class ChessWindow(QMainWindow):
         if event.get("last_move") and event.get("ply", 0) > prior:
             ply = event.get("ply", 0)
             self.match.moves.appendPlainText(f"{(ply + 1) // 2}{'.' if ply % 2 else '…'}  {event.get('last_move')}")
-            if self.settings.data["sound"]:
-                QApplication.beep()
+            if event.get("check"):
+                self.audio.play_sfx("check")
+            elif captured_now:
+                self.audio.play_sfx("capture")
+            else:
+                self.audio.play_sfx("move")
         self.match.replay_slider.hide()
         self.switch_view(self.match)
         if interactive:
@@ -542,8 +613,10 @@ class ChessWindow(QMainWindow):
                     return
             event.ignore()
             self.pending_close = True
+            self.audio.stop_all()
             self.transport.disconnect()
         else:
+            self.audio.stop_all()
             event.accept()
 
 
