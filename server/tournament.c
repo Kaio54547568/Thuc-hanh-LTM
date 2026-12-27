@@ -325,6 +325,13 @@ static void advance_tournament_if_ready(Tournament *t) {
     }
 }
 
+/**
+ * @brief Cập nhật lại `client_slot` trong các giải đấu đang mở khi người chơi khôi phục phiên (`RESUME`).
+ *
+ * @param client_idx Chỉ số slot client mới sau khi kết nối lại.
+ * @param user_id Mã tài khoản trong DB (0 nếu là tài khoản khách).
+ * @param name Tên hiển thị của người chơi.
+ */
 void tournament_on_client_resume(int client_idx, int user_id, const char *name) {
     if (client_idx < 0 || client_idx >= MAX_CLIENTS || !name || !*name) return;
     for (int k = 0; k < MAX_TOURNAMENTS; k++) {
@@ -342,6 +349,11 @@ void tournament_on_client_resume(int client_idx, int user_id, const char *name) 
     }
 }
 
+/**
+ * @brief Định kỳ quét và tự khởi chạy các cặp đấu giải đang ở trạng thái chờ (`pending`).
+ *
+ * Giúp giải đấu tự tiến triển khi hai đấu thủ vừa rời trận cũ hoặc khôi phục kết nối.
+ */
 void tournament_tick(void) {
     for (int k = 0; k < MAX_TOURNAMENTS; k++) {
         Tournament *t = &tournaments[k];

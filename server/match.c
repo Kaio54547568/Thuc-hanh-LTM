@@ -172,7 +172,9 @@ void match_wait_ai_jobs(void) {
     }
 }
 #else
+/* Bản stub khi biên dịch không bật pthread: không thực thi luồng nền AI. */
 static void poll_ai_results(void) {}
+/* Bản stub khi biên dịch không bật pthread: không cần chờ tác vụ AI. */
 void match_wait_ai_jobs(void) {}
 #endif
 
@@ -546,6 +548,14 @@ static void finish_room_after_commit(int r, const char *result, const char *reas
     lobby();
 }
 
+/**
+ * @brief Quyết toán ván đấu, cập nhật Elo nguyên tử trong SQLite rồi dọn phòng và phát sự kiện.
+ *
+ * @param r Chỉ số phòng đấu trong mảng `rooms`.
+ * @param result Chuỗi kết quả ("1-0", "0-1", "1/2-1/2", "aborted").
+ * @param reason Lý do kết thúc ván cờ.
+ * @return 1 nếu ghi DB và kết thúc phòng thành công, 0 nếu lỗi DB.
+ */
 int match_settle_and_end_room(int r, const char *result, const char *reason) {
     if (r < 0 || r >= MAX_ROOMS || !rooms[r].active) return 0;
     Room *room = &rooms[r];
@@ -558,6 +568,13 @@ int match_settle_and_end_room(int r, const char *result, const char *reason) {
     return 1;
 }
 
+/**
+ * @brief Kết thúc phòng đấu không tính điểm Elo (dùng khi hủy trận hoặc dọn phòng lúc tắt server).
+ *
+ * @param r Chỉ số phòng đấu trong mảng `rooms`.
+ * @param result Chuỗi kết quả cần phát tới hai bên.
+ * @param reason Lý do kết thúc phòng.
+ */
 void end_room(int r, const char *result, const char *reason) {
     if (r < 0 || r >= MAX_ROOMS || !rooms[r].active) return;
     StorageSettlement empty;

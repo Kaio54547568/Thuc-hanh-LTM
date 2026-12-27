@@ -5,7 +5,7 @@ Tài liệu này đồng bộ phân công sở hữu module, điểm quy đổi 
 Mỗi thành viên nắm trọn **1 trụ cột Lập trình mạng độc lập**:
 - **Đinh Ngọc Khánh (`13,5đ`):** TCP Server `poll()` non-blocking 128 clients, DNS `getaddrinfo`/Winsock, slow client, Heartbeat `PING_PROBE`, Auth PBKDF2/Reconnect 15s, Log 2 chiều, Chịu tải 64 client, `SERVER_STATS`, Web Gateway & Cloudflare Public Demo.
 - **Tạ Hoàng Việt (`13,5đ`):** TCP Framing 4-byte (`htonl`/`ntohl`, tách/gộp gói, lỗi 2 tầng), Authoritative Server Copy-then-Commit, Luật FIDE & SQLite 6 bảng, Elo K-động `32/24/16` + 5 bậc Rank, **Ghép trận theo Elo (`matchmake.c`)**, **AI Alpha-Beta `pthread` + `mutex`** & Custom FEN.
-- **Nguyễn Sĩ Lộc (`13,5đ`):** Đồng bộ trận `MOVE`/`STATE`/Idempotency, PGN, Điều khiển ván & Rematch, **Kênh UDP Spectator đầu–cuối (`≤1400B`, `seq`, `LIST_ROOMS`) + Wireshark Lua Dissector**, Giải đấu Knockout (`TOURNAMENT_LIST_DATA`), Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 (VI/EN, animation 2D, `LEGAL_MOVES` highlight) + Âm thanh + GTK 4.
+- **Nguyễn Sĩ Lộc (`13,5đ`):** Đồng bộ trận `MOVE`/`STATE`/Idempotency, PGN, Điều khiển ván & Rematch, **Kênh UDP Spectator đầu–cuối (`≤1400B`, `seq`, `LIST_ROOMS`) + Wireshark Lua Dissector**, Giải đấu Knockout (`TOURNAMENT_LIST_DATA`), Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện CheckNet PySide6 (VI/EN, animation 2D, `LEGAL_MOVES` highlight) + Âm thanh + GTK 4.
 
 ---
 
@@ -35,7 +35,7 @@ Mỗi thành viên nắm trọn **1 trụ cột Lập trình mạng độc lập
 | 17d | Nâng cao: Tự thiết lập thế cờ (Custom FEN & kiểm tra hợp lệ vị trí 2 vua) | *(thuộc 17)* | 1đ | **Tạ Hoàng Việt** | `server/chess.c/.h`, `server/match.c` |
 | 17e | Nâng cao: Ghép trận theo trình độ Elo (mở rộng biên độ `100→400` theo thời gian chờ) | *(thuộc 17)* | 1đ | **Tạ Hoàng Việt** | `server/matchmake.c/.h`, `server/main.c` |
 | 17f | Nâng cao: Chịu tải 128 clients (`stress 64`) + Heartbeat `PING_PROBE` + `SERVER_STATS` + Web Gateway & Cloudflare Public Demo | *(thuộc 17)* | 1,5đ | **Đinh Ngọc Khánh** | `server/main.c`, `tests/stress_test.py`, `web_gateway/`, `scripts/start_public_demo.ps1`, `scripts/start_public_demo.sh` |
-| 18 | Giao diện đồ họa (Kaio Desktop PySide6 Light/Dark + SVG + song ngữ VI/EN + animation 2D + `LEGAL_MOVES` highlight + C bridge + GTK 4 thuần C + bộ test GUI) | 3đ | 3đ | **Nguyễn Sĩ Lộc** | `desktop/*`, `client/bridge.c/.h`, `client/i18n.c/.h`, `client/*`, `scripts/run_desktop.py`, `tests/test_desktop.py`, `tests/test_gui.c`, `tests/gui_smoke.py` |
+| 18 | Giao diện đồ họa (CheckNet Desktop PySide6 Light/Dark + SVG + song ngữ VI/EN + animation 2D + `LEGAL_MOVES` highlight + C bridge + GTK 4 thuần C + bộ test GUI) | 3đ | 3đ | **Nguyễn Sĩ Lộc** | `desktop/*`, `client/bridge.c/.h`, `client/i18n.c/.h`, `client/*`, `scripts/run_desktop.py`, `tests/test_desktop.py`, `tests/test_gui.c`, `tests/gui_smoke.py` |
 
 **Tổng điểm:** Khánh **`13,5đ`** (`12` CB + `1,5` NC) · Việt **`13,5đ`** (`9,5` CB + `4` NC) · Lộc **`13,5đ`** (`9` CB + `4,5` NC) · **Tổng = `40,5 / 41đ`** (**Mục 17 = `10,0đ`**, **Mục 18 = `3,0đ`**).
 

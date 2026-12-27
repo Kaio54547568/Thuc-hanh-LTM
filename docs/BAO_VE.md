@@ -4,7 +4,7 @@
 **Thành viên Nhóm 1 (Tổng điểm phân bổ: 40,5 / 41đ — 3 người bằng điểm tuyệt đối, khớp chuẩn trần từng dòng Đề tài 4):**
 1. **Đinh Ngọc Khánh** — MSSV `20235752` — **13,5 điểm** *(12đ cơ bản + 1,5đ nâng cao: TCP Server `poll()`, DNS/Winsock, Heartbeat/RTT, Auth PBKDF2/15s Resume, Lobby & Invite Queue, Logging 2 chiều, Chịu tải 128 clients, `SERVER_STATS`, Web Gateway & Cloudflare Demo)*
 2. **Tạ Hoàng Việt** — MSSV `20235872` — **13,5 điểm** *(9,5đ cơ bản + 4đ nâng cao: Framing 4B & Giao thức/Ngoại lệ, Luật FIDE & Xác định kết quả, SQLite 6 bảng & Replay, Elo K-động & BXH/Biểu đồ, AI `pthread` + Hint + `EvalBar`, Custom FEN & Ghép trận Elo)*
-3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **13,5 điểm** *(9đ cơ bản + 4,5đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Giải đấu Knockout, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh SFX/BGM + GTK 4)*
+3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **13,5 điểm** *(9đ cơ bản + 4,5đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Giải đấu Knockout, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện CheckNet PySide6 + Âm thanh SFX/BGM + GTK 4)*
 
 ---
 
@@ -31,7 +31,7 @@ Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-
    ```powershell
    .\scripts\wireshark_wsl.ps1
    ```
-3. **2–3 cửa sổ Desktop Kaio PySide6** (chỉnh nhỏ hoặc tắt tạm nhạc nền lúc nói, bật lên vài giây khi giới thiệu âm thanh):
+3. **2–3 cửa sổ Desktop CheckNet PySide6** (chỉnh nhỏ hoặc tắt tạm nhạc nền lúc nói, bật lên vài giây khi giới thiệu âm thanh):
    ```powershell
    python -m desktop.main
    ```
@@ -74,7 +74,7 @@ Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-
 | 17d | **Nâng cao — Tự thiết lập thế cờ (Custom FEN & kiểm tra hợp lệ vị trí 2 vua)** | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c/.h`, `server/match.c` |
 | 17e | **Nâng cao — Ghép trận theo trình độ Elo (mở rộng biên độ 100→400 theo thời gian chờ)** | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/matchmake.c/.h`, `server/main.c` |
 | 17f | **Nâng cao — Chịu tải 128 clients (`stress_test` 64 clients) + Heartbeat `PING_PROBE` + `SERVER_STATS` + Web Gateway & Cloudflare Public Demo** | 1,5đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/main.c`, `tests/stress_test.py`, `web_gateway/`, `scripts/start_public_demo.ps1`, `scripts/start_public_demo.sh` |
-| 18 | **Giao diện đồ họa** (Kaio Desktop PySide6 Light/Dark + SVG + song ngữ VI/EN + animation 2D + `LEGAL_MOVES` highlight + C bridge + GTK 4 thuần C + bộ test GUI) | 3đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `desktop/*`, `client/bridge.c/.h`, `client/i18n.c/.h`, `client/*`, `scripts/run_desktop.py`, `tests/test_desktop.py`, `tests/test_gui.c`, `tests/gui_smoke.py` |
+| 18 | **Giao diện đồ họa** (CheckNet Desktop PySide6 Light/Dark + SVG + song ngữ VI/EN + animation 2D + `LEGAL_MOVES` highlight + C bridge + GTK 4 thuần C + bộ test GUI) | 3đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `desktop/*`, `client/bridge.c/.h`, `client/i18n.c/.h`, `client/*`, `scripts/run_desktop.py`, `tests/test_desktop.py`, `tests/test_gui.c`, `tests/gui_smoke.py` |
 
 **Tổng điểm theo thành viên:** **Đinh Ngọc Khánh = 13,5đ** (`12` CB + `1,5` NC) · **Tạ Hoàng Việt = 13,5đ** (`9,5` CB + `4` NC) · **Nguyễn Sĩ Lộc = 13,5đ** (`9` CB + `4,5` NC) (**Tổng = 40,5 / 41đ**, mục 17 đúng trần `10đ`, mỗi thành viên đều vượt mốc 10đ tối đa).
 
@@ -97,7 +97,7 @@ Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giâ
 
 ### 03:30 – 04:30 | Lộc (Đồng bộ trận đấu, UDP Spectator, Giải đấu Knockout & Kiến trúc Client bất đồng bộ)
 - **Đồng bộ 1–1, Giải đấu Knockout & UDP Spectator:** Luồng `MOVE`/`STATE`/`GAME_OVER`/`PGN` đảm bảo Idempotency theo `request_id`; `server/tournament.c` quản lý nhánh đấu loại trực tiếp tự động ghép cặp. Với khán giả vãng lai: `WATCH_JOIN` (TCP) lấy `token` + `udp_port` → gửi `UDP_HELLO` (UDP) keep-alive 5s (server xóa sau 15s im lặng) → nhận `UDP_STATE ≤ 1400B` (không phân mảnh MTU) có `seq` tăng dần chống đảo gói.
-- **Kiến trúc Client:** Cả GTK 4 (`chess-client`, 100% C) và Desktop Kaio PySide6 (`desktop/` giao tiếp qua `QProcess` với `build/chess-bridge` C) đều dùng chung `client/net_worker.c` chạy `poll()` nền trên 2 socket TCP + UDP — **Python không tự mở socket game**.
+- **Kiến trúc Client:** Cả GTK 4 (`chess-client`, 100% C) và Desktop CheckNet PySide6 (`desktop/` giao tiếp qua `QProcess` với `build/chess-bridge` C) đều dùng chung `client/net_worker.c` chạy `poll()` nền trên 2 socket TCP + UDP — **Python không tự mở socket game**.
 - *(Note ngắn minh bạch)*: Nhóm viết thêm `web_gateway/` mỏng (Protocol Adapter WebSocket ↔ raw TCP/UDP) chỉ để cả lớp mở điện thoại vào thử tải trực tiếp cùng server C.
 
 ---
@@ -120,7 +120,7 @@ Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giâ
 ### Cảnh 2 — Đồng bộ 1–1, Điều khiển ván, PGN, Âm thanh & UDP Live (06:00 – 08:30 | **Lộc**)
 1. **Thao tác:**
    - Ở cửa sổ `Khach`: sang tab **Xem Live & Giải đấu** → nhấp đúp phòng `Loc vs Viet`.
-   - Bật nhanh nút **Nhạc nền: Bật** vài giây để thầy nghe *Kaio Chess Theme* + SFX gỗ đặt quân/chiếu vua (rồi tắt nhạc cho rõ tiếng nói).
+   - Bật nhanh nút **Nhạc nền: Bật** vài giây để thầy nghe *CheckNet Theme* + SFX gỗ đặt quân/chiếu vua (rồi tắt nhạc cho rõ tiếng nói).
    - `Loc` và `Viet` thử **Chat trận đấu**, thử **Tạm dừng → Tiếp tục**, thử **Mời hòa (từ chối)**, rồi đi nhanh 4 nước Fool's Mate (`f2f3`, `e7e5`, `g2g4`, `d8h4#`).
    - `Khach` gửi 1 tin chat khán giả (chứng minh tách 2 kênh `match` và `spectator`).
    - Sau chiếu hết: bấm **Lật bàn**, bấm **PGN** (xem & lưu biên bản), bấm **Tùy chọn → Đấu lại (`Rematch`)** (tự đổi màu quân). Nếu thầy hỏi giải đấu, mở nhanh tab **Giải đấu Knockout** để trình diễn nhánh đấu.
@@ -182,14 +182,14 @@ wsl python3 tests/stress_test.py --clients 64
 | **4. Phối hợp AI `pthread` không gây Race Condition (`2đ`)** | Thuật toán cờ dùng Negamax Alpha-Beta (độ sâu `1/2/3`), sắp xếp MVV-LVA, Quiescence Search và hàm đánh giá vật chất + PST (`eval_cp`). Trọng tâm kỹ thuật hệ thống/mạng là luồng chính copy struct `Chess` độc lập (kèm `game_id`, `expected_ply`) đưa cho `ai_worker_main` (`pthread_create`/`pthread_detach`, chỉ tính CPU). Tính xong worker khóa `pthread_mutex_t g_ai_mutex` ghi vào `g_ai_results[]`; event loop thu ở `match_tick()`, bỏ kết quả cũ nếu phòng đóng/đổi lượt rồi mới commit DB & gửi `STATE`. | `server/match.c` (`ai_worker_main`, `poll_ai_results`), `server/ai.c` |
 | **5. Hệ thống Elo K-động, Ghép trận Elo & Custom FEN** | Công thức `E = 1 / (1 + 10^((Rb - Ra)/400))` với K-factor động (`K=32` <1600, `K=24` 1600–1999, `K=16` ≥2000) + 5 bậc Rank (`bronze` → `master`), ghi `elo_history` vẽ biểu đồ. Hàng đợi `matchmake.c` ghép đối thủ tự động theo độ lệch Elo mở rộng `100 → 400` (`+50` mỗi 5s chờ). Custom FEN parse & validate đủ 6 trường trước khi tạo phòng (đúng 1 vua mỗi bên). | `server/rating.c`, `server/matchmake.c`, `server/chess.c` |
 
-### C. Nguyễn Sĩ Lộc (13,5đ) — Đồng bộ trận, UDP Spectator, Giải đấu Knockout, Client Socket C, Giao diện Kaio & Âm thanh
+### C. Nguyễn Sĩ Lộc (13,5đ) — Đồng bộ trận, UDP Spectator, Giải đấu Knockout, Client Socket C, Giao diện CheckNet & Âm thanh
 
 | Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
 |---|---|---|
 | **1. Luồng đồng bộ trận đấu, Idempotency & xuất PGN** | Client gửi `MOVE` kèm `request_id` → server kiểm tra `last_game_req_id` chống gửi đúp khi lag → sau khi commit DB mới phát `STATE` cho cả hai bên và `UDP_STATE` cho khán giả; kết thúc ván gửi `GAME_OVER` kèm biến động Elo và hỗ trợ `EXPORT_PGN` sinh biên bản chuẩn SAN. | `server/match.c` (`state`, `end_room`, `handle_export_pgn`), `desktop/main.py` |
 | **2. Luồng hoạt động UDP Spectator & xử lý đặc thù UDP** | Chọn UDP cho khán giả để giảm độ trễ và tránh nghẽn TCP khi đông người xem. Quy trình: gửi `WATCH_JOIN` (TCP) lấy `token` + `udp_port` → gửi `UDP_HELLO` (UDP) mỗi 5s (keep-alive; server xóa sau 15s im lặng) → nhận `UDP_STATE ≤ 1400B` (dưới MTU 1500B, tránh phân mảnh IP). Chống đảo gói bằng số thứ tự `seq` tăng dần (`seq <= last_seq` bị bỏ qua). | `server/udp.c`, `client/net_worker.c`, `scripts/chess_dissector.lua` |
 | **3. Giao diện PySide6 có mở socket bằng Python không?** | **Không.** Trong `desktop/` không có `import socket`. PySide6 giao tiếp bất đồng bộ qua `QProcess` với tiến trình C `build/chess-bridge` (`client/bridge.c`), vốn chạy chính `client/net_worker.c` dùng `poll()` theo dõi đồng thời socket TCP + UDP và tự trả `PONG` cho server. Nhóm cũng có sẵn bản thuần C GTK 4 (`build/chess-client`). | `client/net_worker.c`, `client/bridge.c`, `desktop/core/transport.py` |
-| **4. Tránh đơ GUI, Giải đấu Knockout, điều khiển ván & Âm thanh** | Luồng mạng C tách khỏi luồng GUI nên `recv()` không làm đơ cửa sổ; client không tự quyết nước đi hay đồng hồ (luôn theo `STATE` server). `server/tournament.c` quản lý nhánh đấu loại trực tiếp & ghép cặp tự động. Hỗ trợ đủ `RESIGN`, `PAUSE`/`RESUME`, `DRAW`, `REMATCH`, đồng hồ 1/3+2/10/20/30p, Chat 2 kênh, giao diện Kaio Light/Dark + nhạc nền Flow Music & 5 SFX. | `server/tournament.c`, `desktop/views/match_view.py`, `desktop/core/audio_manager.py`, `desktop/core/theme_manager.py` |
+| **4. Tránh đơ GUI, Giải đấu Knockout, điều khiển ván & Âm thanh** | Luồng mạng C tách khỏi luồng GUI nên `recv()` không làm đơ cửa sổ; client không tự quyết nước đi hay đồng hồ (luôn theo `STATE` server). `server/tournament.c` quản lý nhánh đấu loại trực tiếp & ghép cặp tự động. Hỗ trợ đủ `RESIGN`, `PAUSE`/`RESUME`, `DRAW`, `REMATCH`, đồng hồ 1/3+2/10/20/30p, Chat 2 kênh, giao diện CheckNet Light/Dark + nhạc nền Flow Music & 5 SFX. | `server/tournament.c`, `desktop/views/match_view.py`, `desktop/core/audio_manager.py`, `desktop/core/theme_manager.py` |
 | **5. Khó khăn gặp phải & cách giải quyết** | Bắt gói Wireshark khi server chạy trong WSL2 (gói đi qua card Linux `lo`/`eth0` nên Wireshark Windows không tự thấy). Giải quyết bằng script `scripts/wireshark_wsl.ps1` pipe trực tiếp `tcpdump -i any` sang Wireshark Windows kết hợp tự viết Lua Dissector `chess_dissector.lua` tách rõ khung `CHESS-TCP` & `CHESS-UDP`. | `scripts/wireshark_wsl.ps1`, `scripts/chess_dissector.lua` |
 
 ---
