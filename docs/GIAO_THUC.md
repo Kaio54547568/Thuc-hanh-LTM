@@ -253,6 +253,7 @@ Server phát sự kiện thông báo tương ứng (`DRAW_OFFERED`, `DRAW_DECLIN
 
 // Giải đấu mini (Knockout 4/8 người)
 {"type":"TOURNAMENT_LIST","request_id":"t1"}
+// Phản hồi TOURNAMENT_LIST: TOURNAMENT_LIST_DATA (tournaments[])
 {"type":"TOURNAMENT_CREATE","request_id":"t2","name":"Mini Cup","max_players":4,"time_control":"3+2","fill_ai":true}
 {"type":"TOURNAMENT_JOIN","request_id":"t3","tournament_id":1}
 {"type":"TOURNAMENT_LEAVE","request_id":"t4","tournament_id":1}
