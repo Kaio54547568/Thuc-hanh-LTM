@@ -49,13 +49,16 @@ class PlayerRowDelegate(QStyledItemDelegate):
     """Delegate vẽ từng hàng kỳ thủ theo bố cục 4 cột rõ ràng: Kỳ thủ | Elo | Trạng thái | Ping."""
 
     def __init__(self, settings, parent=None):
+        """Khởi tạo delegate vẽ dòng người chơi với cấu hình chủ đề và ngôn ngữ."""
         super().__init__(parent)
         self.settings = settings
 
     def sizeHint(self, option, index):
+        """Trả về kích thước gợi ý (chiều cao 46px) cho mỗi dòng người chơi."""
         return QSize(option.rect.width(), 46)
 
     def paint(self, painter, option, index):
+        """Vẽ ảnh đại diện chữ cái, tên, điểm Elo, chấm trạng thái và độ trễ ping."""
         meta = index.data(ITEM_META_ROLE)
         if not isinstance(meta, dict):
             super().paint(painter, option, index)
@@ -162,13 +165,16 @@ class InviteRowDelegate(QStyledItemDelegate):
     """Delegate vẽ từng lời mời thách đấu có thứ tự hàng đợi, tên, Elo và mức thời gian."""
 
     def __init__(self, settings, parent=None):
+        """Khởi tạo delegate vẽ dòng lời mời thách đấu theo cấu hình hiện tại."""
         super().__init__(parent)
         self.settings = settings
 
     def sizeHint(self, option, index):
+        """Trả về kích thước gợi ý (chiều cao 50px) cho mỗi lời mời thách đấu."""
         return QSize(option.rect.width(), 50)
 
     def paint(self, painter, option, index):
+        """Vẽ huy hiệu thứ tự hàng đợi, tên người gửi, điểm Elo và chế độ đồng hồ."""
         meta = index.data(ITEM_META_ROLE)
         if not isinstance(meta, dict):
             super().paint(painter, option, index)
@@ -224,6 +230,7 @@ class LobbyView(AmbientBackdrop):
     """Không gian sảnh chờ và các phân hệ phụ với sidebar gọn và bố cục responsive."""
 
     def __init__(self, c):
+        """Khởi tạo sảnh chờ, thanh điều hướng trái, các trang chức năng và bộ đếm ghép trận."""
         super().__init__(c.settings)
         self.c = c
         self._matching = False
@@ -344,6 +351,7 @@ class LobbyView(AmbientBackdrop):
         self.update_arena_empty_states()
 
     def _set_active_nav(self, active_index):
+        """Làm nổi bật mục điều hướng đang chọn và đổi màu biểu tượng SVG tương ứng."""
         for i, btn in enumerate(self.nav_buttons):
             btn.setProperty("active", i == active_index)
             btn.style().unpolish(btn)
@@ -366,6 +374,7 @@ class LobbyView(AmbientBackdrop):
         return control
 
     def time_control_combo(self):
+        """Tạo hộp chọn chế độ thời gian theo ngôn ngữ đang hiển thị."""
         return combo([(self.time_control_label(value), value) for value, _, _ in TIME_CONTROLS])
 
     def retranslate_time_controls(self):
@@ -547,6 +556,7 @@ class LobbyView(AmbientBackdrop):
         self.update_arena_empty_states()
 
     def _on_fen_preset_changed(self):
+        """Hiện hoặc ẩn ô nhập chuỗi FEN tùy theo thế cờ mẫu người dùng lựa chọn."""
         val = self.fen_preset.currentData()
         if val == "__custom__":
             self.fen.show()
@@ -559,12 +569,14 @@ class LobbyView(AmbientBackdrop):
             self.fen.hide()
 
     def _on_player_clicked(self, item):
+        """Điền tên kỳ thủ được chọn vào ô đối thủ (bỏ qua chính mình)."""
         meta = item.data(ITEM_META_ROLE)
         if isinstance(meta, dict) and meta.get("is_self"):
             return
         self.target.setText(item.data(Qt.UserRole) or "")
 
     def _on_player_double_clicked(self, item):
+        """Chọn nhanh đối thủ và chuyển tiêu điểm tới ô tên khi nháy đúp."""
         meta = item.data(ITEM_META_ROLE)
         if isinstance(meta, dict) and meta.get("is_self"):
             return
@@ -587,10 +599,12 @@ class LobbyView(AmbientBackdrop):
             self.mm_status.hide()
 
     def _tick_matchmake(self):
+        """Tăng bộ đếm thời gian chờ ghép trận mỗi giây và cập nhật nhãn trạng thái."""
         self._match_seconds += 1
         self._update_mm_text()
 
     def _update_mm_text(self):
+        """Cập nhật chuỗi hiển thị thời gian đã chờ ghép trận theo Elo."""
         m, s = divmod(self._match_seconds, 60)
         self.mm_status.setText(self.c.settings.tr(
             f"Đang tìm đối thủ theo Elo… {m:02}:{s:02}",
@@ -598,9 +612,11 @@ class LobbyView(AmbientBackdrop):
         ))
 
     def join_matchmake(self):
+        """Gửi yêu cầu tham gia hàng đợi ghép trận tự động theo Elo tới máy chủ."""
         self.c.send("MATCHMAKE_JOIN", time_control=self.tc.currentData())
 
     def cancel_matchmake(self):
+        """Gửi lệnh hủy tìm trận và tắt trạng thái đếm giờ trên giao diện."""
         self.c.send("MATCHMAKE_CANCEL")
         self.set_matchmaking(False)
 
@@ -820,6 +836,7 @@ class LobbyView(AmbientBackdrop):
         c.settings.changed.connect(self.update_leaderboard_headers)
 
     def update_leaderboard_headers(self):
+        """Cập nhật tiêu đề cột bảng xếp hạng theo ngôn ngữ Việt hoặc Anh."""
         headers = (
             ["Hạng", "Kỳ thủ", "Bậc hạng", "Elo", "Thắng / Thua / Hòa", "Tỷ lệ thắng"]
             if self.c.settings.data["language"] == "vi"
@@ -828,6 +845,7 @@ class LobbyView(AmbientBackdrop):
         self.leaderboard_table.setHorizontalHeaderLabels(headers)
 
     def selected_lb_username(self):
+        """Lấy tên đăng nhập của kỳ thủ đang được chọn trong bảng xếp hạng."""
         row = self.leaderboard_table.currentRow()
         if row < 0:
             return ""
@@ -835,18 +853,21 @@ class LobbyView(AmbientBackdrop):
         return item.text().strip() if item else ""
 
     def inspect_lb_player(self):
+        """Mở trang hồ sơ và lịch sử đấu của kỳ thủ được chọn trên bảng xếp hạng."""
         name = self.selected_lb_username()
         if name:
             self.profile_name.setText(name)
             self.navigate(2)
 
     def challenge_lb_player(self):
+        """Điền tên kỳ thủ từ bảng xếp hạng và chuyển về trang sảnh thách đấu."""
         name = self.selected_lb_username()
         if name:
             self.target.setText(name)
             self.navigate(0)
 
     def navigate(self, index):
+        """Chuyển trang nội dung tương ứng mục thanh bên và chủ động nạp dữ liệu mới nhất."""
         self.pages.setCurrentIndex(index)
         self._set_active_nav(index)
         if index == 2:
@@ -858,24 +879,29 @@ class LobbyView(AmbientBackdrop):
             self.c.send("LEADERBOARD", limit=50)
 
     def load_profile(self):
+        """Gửi yêu cầu tải thông tin hồ sơ và lịch sử ván cờ của người chơi."""
         name = self.profile_name.text().strip() or self.c.username
         self.c.send("PROFILE", username=name)
         self.c.send("HISTORY", username=name, page=1, limit=50)
 
     def challenge(self):
+        """Gửi lời thách đấu trực tiếp kèm mức thời gian và chuỗi FEN (nếu có)."""
         self.c.send("CHALLENGE", target=self.target.text().strip(),
                     time_control=self.tc.currentData(), fen=self.fen.text().strip())
 
     def start_ai(self):
+        """Gửi yêu cầu khởi tạo ván đấu với AI theo độ khó, màu quân và thế cờ."""
         self.c.send("AI_START", difficulty=self.difficulty.currentData(), color=self.color.currentData(),
                     time_control=self.ai_tc.currentData(), fen=self.fen.text().strip())
 
     def respond_invite(self, command):
+        """Gửi lệnh chấp nhận hoặc từ chối lời thách đấu đang được chọn."""
         item = self.invites.currentItem()
         if item:
             self.c.send(command, invite_id=item.data(Qt.UserRole))
 
     def tournament_action(self, command):
+        """Gửi thao tác tham gia, rời hoặc bắt đầu giải đấu đang chọn."""
         item = self.tournaments.currentItem()
         if item:
             self.c.send(command, tournament_id=item.data(Qt.UserRole))
