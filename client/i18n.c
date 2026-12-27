@@ -1,17 +1,26 @@
 /*
- * client/i18n.c - Bang tu dien song ngu Tieng Viet (mac dinh) / English cho GTK 4 client
+ * client/i18n.c - Bảng từ điển song ngữ Tiếng Việt (mặc định) / English cho client GTK 4
+ *
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích:
+ *   - Lưu trữ toàn bộ cặp chuỗi Việt/Anh phục vụ giao diện GTK 4.
+ *   - Cung cấp các hàm tra cứu và ánh xạ mã giao thức (phe, lý do kết thúc, lỗi, thời gian)
+ *     sang ngôn ngữ hiển thị tương ứng mà không làm thay đổi định dạng bản tin JSON.
  */
 
 #include "i18n.h"
 #include <stdlib.h>
 #include <string.h>
 
-static UiLang current_lang = LANG_VI;
+static UiLang current_lang = LANG_VI; /* Ngôn ngữ hiện hành của giao diện */
 
+/* Cặp chuỗi dịch tương ứng giữa Tiếng Việt và Tiếng Anh cho một khóa TextKey. */
 typedef struct {
-    const char *vi;
-    const char *en;
+    const char *vi; /* Chuỗi Tiếng Việt */
+    const char *en; /* Chuỗi Tiếng Anh */
 } LangPair;
+
+/* Bảng từ điển tĩnh ánh xạ theo chỉ số enum TextKey. */
 
 static const LangPair DICT[T_KEY_COUNT] = {
     [T_WIN_TITLE]            = {"Cờ Vua Mạng · v1.0", "Chess Network Lab · v1.0"},
@@ -188,6 +197,9 @@ static const LangPair DICT[T_KEY_COUNT] = {
     [T_T_BRACKET]            = {"\nNhánh đấu loại trực tiếp:\n", "\nKnockout Bracket:\n"}
 };
 
+/**
+ * @brief Khởi tạo ngôn ngữ giao diện dựa trên biến môi trường CHESS_LANG.
+ */
 void i18n_init(void) {
     const char *env = getenv("CHESS_LANG");
     if (env && (!strcmp(env, "en") || !strcmp(env, "EN"))) {
@@ -197,19 +209,36 @@ void i18n_init(void) {
     }
 }
 
+/**
+ * @brief Lấy mã ngôn ngữ hiện đang sử dụng.
+ * @return LANG_VI hoặc LANG_EN.
+ */
 UiLang i18n_get_lang(void) {
     return current_lang;
 }
 
+/**
+ * @brief Đảo qua lại giữa chế độ Tiếng Việt và Tiếng Anh.
+ */
 void i18n_toggle_lang(void) {
     current_lang = (current_lang == LANG_VI) ? LANG_EN : LANG_VI;
 }
 
+/**
+ * @brief Tra cứu chuỗi văn bản tĩnh theo khóa TextKey và ngôn ngữ hiện tại.
+ * @param key Khóa văn bản cần tra.
+ * @return Con trỏ chuỗi UTF-8 tĩnh, hoặc "" nếu khóa nằm ngoài phạm vi.
+ */
 const char *tr(TextKey key) {
     if (key < 0 || key >= T_KEY_COUNT) return "";
     return (current_lang == LANG_VI) ? DICT[key].vi : DICT[key].en;
 }
 
+/**
+ * @brief Dịch mã phe ("white"/"black") nhận từ server sang tên hiển thị.
+ * @param side Chuỗi phe trong bản tin JSON.
+ * @return Tên phe đã dịch hoặc chuỗi gốc nếu không khớp.
+ */
 const char *i18n_side(const char *side) {
     if (!side || !*side) return "";
     if (!strcmp(side, "white")) return tr(T_SIDE_WHITE);
@@ -217,6 +246,11 @@ const char *i18n_side(const char *side) {
     return side;
 }
 
+/**
+ * @brief Dịch lý do kết thúc ván cờ sang Tiếng Việt khi cần.
+ * @param reason Mã lý do từ bản tin GAME_OVER.
+ * @return Chuỗi mô tả đã dịch; giữ nguyên chuỗi gốc ở chế độ Tiếng Anh.
+ */
 const char *i18n_reason(const char *reason) {
     if (!reason || !*reason) return "";
     if (current_lang == LANG_EN) return reason;
@@ -232,6 +266,11 @@ const char *i18n_reason(const char *reason) {
     return reason;
 }
 
+/**
+ * @brief Dịch trạng thái người chơi trong danh sách LOBBY.
+ * @param status Mã trạng thái người chơi từ server.
+ * @return Chuỗi hiển thị theo ngôn ngữ hiện tại.
+ */
 const char *i18n_lobby_status(const char *status) {
     if (!status || !*status) return "";
     if (current_lang == LANG_EN) return status;
@@ -244,6 +283,11 @@ const char *i18n_lobby_status(const char *status) {
     return status;
 }
 
+/**
+ * @brief Dịch mã chế độ ván đấu sang nhãn hiển thị.
+ * @param mode Chuỗi chế độ ("pvp", "vs_ai", "custom", "tournament").
+ * @return Nhãn chế độ theo ngôn ngữ hiện tại.
+ */
 const char *i18n_mode(const char *mode) {
     if (!mode || !*mode) return "";
     if (current_lang == LANG_EN) return mode;
@@ -254,6 +298,11 @@ const char *i18n_mode(const char *mode) {
     return mode;
 }
 
+/**
+ * @brief Dịch trạng thái giải đấu hoặc cặp đấu loại trực tiếp.
+ * @param status Mã trạng thái ("waiting", "running", "finished").
+ * @return Chuỗi trạng thái đã dịch.
+ */
 const char *i18n_tourney_status(const char *status) {
     if (!status || !*status) return "";
     if (current_lang == LANG_EN) return status;
@@ -263,6 +312,11 @@ const char *i18n_tourney_status(const char *status) {
     return status;
 }
 
+/**
+ * @brief Dịch lý do đóng lời mời thách đấu.
+ * @param reason Mã lý do từ bản tin INVITE_CLOSED.
+ * @return Chuỗi giải thích lý do đã dịch.
+ */
 const char *i18n_invite_close_reason(const char *reason) {
     if (!reason || !*reason) return "";
     if (current_lang == LANG_EN) return reason;
@@ -274,6 +328,12 @@ const char *i18n_invite_close_reason(const char *reason) {
     return reason;
 }
 
+/**
+ * @brief Ánh xạ mã lỗi giao thức sang thông báo Tiếng Việt thân thiện nếu có.
+ * @param code Mã lỗi từ trường "code" của bản tin ERROR.
+ * @param detail Chi tiết lỗi gốc từ server.
+ * @return Thông báo đã dịch hoặc detail gốc khi ở Tiếng Anh / chưa có bản dịch.
+ */
 const char *i18n_error_detail(const char *code, const char *detail) {
     if (current_lang == LANG_EN || !code) return detail ? detail : "";
     if (!strcmp(code, "AUTH_FAILED")) return "Sai tên tài khoản hoặc mật khẩu.";
@@ -285,8 +345,14 @@ const char *i18n_error_detail(const char *code, const char *detail) {
     return detail ? detail : "";
 }
 
+/**
+ * @brief Thay thế mô hình chuỗi của GtkDropDown nhưng giữ lại chỉ số mục đang chọn.
+ * @param dropdown Widget GtkDropDown cần cập nhật.
+ * @param items Mảng chuỗi kết thúc bằng NULL.
+ */
 void i18n_dropdown_set_strings(GtkWidget *dropdown, const char *const *items) {
     if (!dropdown || !items) return;
+    /* Lưu lại chỉ số hiện tại vì gtk_drop_down_set_model sẽ đặt lại mục chọn. */
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(dropdown));
     GtkStringList *list = gtk_string_list_new(items);
     gtk_drop_down_set_model(GTK_DROP_DOWN(dropdown), G_LIST_MODEL(list));
@@ -296,23 +362,37 @@ void i18n_dropdown_set_strings(GtkWidget *dropdown, const char *const *items) {
     if (n > 0) gtk_drop_down_set_selected(GTK_DROP_DOWN(dropdown), sel < n ? sel : 0);
 }
 
+/* Ánh xạ cố định giữa giá trị giao thức time_control và khóa nhãn hiển thị. */
 static const struct {
-    const char *value;
-    TextKey label;
+    const char *value; /* Giá trị gửi server (vd "10+0") */
+    TextKey label;     /* Khóa nhãn dịch trong DICT */
 } time_controls[] = {{"10+0", T_TC_10_0}, {"20+0", T_TC_20_0}, {"30+0", T_TC_30_0}};
 
+/**
+ * @brief Tạo widget GtkDropDown chọn thời gian mỗi bên theo ngôn ngữ hiện tại.
+ * @return Con trỏ widget GtkDropDown mới tạo.
+ */
 GtkWidget *i18n_time_control_dropdown(void) {
     GtkWidget *dropdown = gtk_drop_down_new(NULL, NULL);
     i18n_time_control_apply_lang(dropdown);
     return dropdown;
 }
 
+/**
+ * @brief Cập nhật lại danh sách nhãn thời gian cho dropdown sau khi đổi ngôn ngữ.
+ * @param dropdown Widget GtkDropDown thời gian.
+ */
 void i18n_time_control_apply_lang(GtkWidget *dropdown) {
     const char *labels[G_N_ELEMENTS(time_controls) + 1] = {NULL};
     for (guint i = 0; i < G_N_ELEMENTS(time_controls); i++) labels[i] = tr(time_controls[i].label);
     i18n_dropdown_set_strings(dropdown, labels);
 }
 
+/**
+ * @brief Trả về giá trị time_control chuẩn giao thức của mục đang chọn.
+ * @param dropdown Widget GtkDropDown thời gian.
+ * @return Chuỗi giá trị thời gian (mặc định "10+0" nếu dropdown NULL hoặc vượt biên).
+ */
 const char *i18n_time_control_selected(GtkWidget *dropdown) {
     guint selected = dropdown ? gtk_drop_down_get_selected(GTK_DROP_DOWN(dropdown)) : 0;
     return time_controls[selected < G_N_ELEMENTS(time_controls) ? selected : 0].value;

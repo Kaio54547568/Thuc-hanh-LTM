@@ -1,8 +1,12 @@
 /*
- * log.c - Cai dat ghi log co timestamp cho server
+ * log.c - Cài đặt ghi nhật ký hoạt động có timestamp cho server
  *
- * Chuc nang: dinh dang thoi gian YYYY-MM-DD HH:MM:SS, phan loai muc log
- *            va ghi dong bo ra stderr cung file log (neu duoc bat).
+ * Người phụ trách: Đinh Ngọc Khánh
+ * Mục đích module: định dạng mốc thời gian YYYY-MM-DD HH:MM:SS an toàn đa luồng
+ *                  (localtime_r trên POSIX / localtime_s trên Windows), gắn nhãn
+ *                  mức độ log và ghi đồng bộ ra cả stderr lẫn file log.
+ * Luồng xử lý chính: log_init() mở file ở chế độ "a" -> log_write() định dạng
+ *                    thời gian + nội dung -> fprintf() và fflush() ngay cả hai luồng.
  */
 
 #include "log.h"
@@ -10,8 +14,13 @@
 #include <stdio.h>
 #include <time.h>
 
-static FILE *g_log_file = NULL;
+static FILE *g_log_file = NULL; /* Con trỏ file log toàn cục (NULL nếu chỉ ghi ra stderr) */
 
+/**
+ * @brief Ánh xạ giá trị enum LogLevel sang chuỗi nhãn hiển thị trong dòng log.
+ * @param level Mức độ log cần chuyển đổi.
+ * @return Chuỗi nhãn ngắn ("INFO", "WARN", "ERROR" hoặc "NET").
+ */
 static const char *level_tag(LogLevel level) {
     switch (level) {
     case LOG_INFO:  return "INFO";
@@ -22,6 +31,11 @@ static const char *level_tag(LogLevel level) {
     }
 }
 
+/**
+ * @brief Khởi tạo hệ thống ghi log và mở file log ở chế độ ghi nối tiếp ("a").
+ * @param file_path Đường dẫn file log (truyền NULL hoặc rỗng nếu chỉ ghi ra stderr).
+ * @return 0 nếu thành công (hoặc không dùng file), -1 nếu mở file thất bại.
+ */
 int log_init(const char *file_path) {
     log_close();
     if (!file_path || !*file_path) return 0;
@@ -29,6 +43,9 @@ int log_init(const char *file_path) {
     return g_log_file ? 0 : -1;
 }
 
+/**
+ * @brief Đóng file log hiện tại (nếu đang mở) và đưa con trỏ về NULL.
+ */
 void log_close(void) {
     if (g_log_file) {
         fclose(g_log_file);
@@ -36,7 +53,21 @@ void log_close(void) {
     }
 }
 
+/**
+ * @brief Ghi một dòng log đồng bộ ra stderr và file log kèm timestamp thực tế.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Chuyển time_t sang struct tm bằng localtime_s (Windows) hoặc
+ *     localtime_r (POSIX) để tránh dùng bộ đệm tĩnh không an toàn của localtime().
+ *   - Bước 2: Định dạng nội dung vào bộ đệm stack msg[1024] bằng vsnprintf() chống tràn.
+ *   - Bước 3: Ghi đồng bộ ra cả stderr và file log (nếu mở), gọi fflush() ngay sau
+ *     mỗi lần ghi để đảm bảo không bị mất các dòng log cuối khi tiến trình crash.
+ *
+ * @param level Mức độ log (LOG_INFO, LOG_WARN, LOG_ERROR, LOG_NET).
+ * @param fmt Chuỗi định dạng kiểu printf.
+ */
 void log_write(LogLevel level, const char *fmt, ...) {
+    /* Bước 1: Lấy thời gian cục bộ an toàn (không dùng vùng nhớ tĩnh dùng chung). */
     time_t now = time(NULL);
     struct tm tm_now;
 #ifdef _WIN32
@@ -47,12 +78,14 @@ void log_write(LogLevel level, const char *fmt, ...) {
     char ts[32];
     strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm_now);
 
+    /* Bước 2: Định dạng thông điệp log vào bộ đệm giới hạn kích thước. */
     char msg[1024];
     va_list args;
     va_start(args, fmt);
     vsnprintf(msg, sizeof(msg), fmt, args);
     va_end(args);
 
+    /* Bước 3: Ghi đồng bộ ra stderr + file và ép fflush() để không mất log khi crash. */
     const char *tag = level_tag(level);
     fprintf(stderr, "[%s] [%s] %s\n", ts, tag, msg);
     fflush(stderr);

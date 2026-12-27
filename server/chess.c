@@ -1,9 +1,13 @@
 /*
- * chess.c - Cai dat luat co vua chuan FIDE phia server
+ * chess.c - Cài đặt luật cờ vua chuẩn FIDE phía server
  *
- * Chuc nang: kiem tra duong di cua 6 loai quan, an toan cua Vua, cac luat dac biet
- *            (nhap thanh, bat tot qua duong, phong cap), chieu het, stalemate,
- *            luat hoa (50 nuoc, thieu luc luong, khoa lap 3 lan), nhap/xuat FEN.
+ * Người phụ trách: Tạ Hoàng Việt
+ * Chức năng: kiểm tra đường đi của 6 loại quân, an toàn của Vua, các luật đặc biệt
+ *            (nhập thành, bắt tốt qua đường, phong cấp), chiếu hết, hòa pat (stalemate),
+ *            luật hòa (50 nước, thiếu lực lượng, khóa lặp 3 lần), nhập/xuất FEN và SAN.
+ * Luồng xử lý chính:
+ *   - Mọi nước đi đều được thử trên bản sao cục bộ 'next' rồi mới kiểm tra chiếu Vua;
+ *     chỉ khi hoàn toàn hợp lệ mới ghi đè trạng thái gốc *g (đảm bảo tính nguyên tử).
  */
 
 #include "chess.h"
@@ -12,32 +16,58 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Xac dinh phe cua mot quan co: 0 = Trang, 1 = Den, -1 = o trong. */
+/**
+ * @brief Xác định phe sở hữu một quân cờ theo quy ước chữ hoa/thường.
+ * @param p Ký tự quân cờ trên bàn ('.' là ô trống, chữ HOA = Trắng, chữ thường = Đen).
+ * @return 0 nếu là quân Trắng, 1 nếu là quân Đen, -1 nếu ô trống.
+ */
 static int piece_side(char p) {
     if (p == '.') return -1;
     return islower((unsigned char)p) ? 1 : 0;
 }
 
+/**
+ * @brief Ghi thông điệp lỗi vào bộ đệm (nếu được cấp) và trả về 0 để gọi dạng early return.
+ * @param e Bộ đệm nhận chuỗi lỗi (có thể NULL).
+ * @param n Kích thước bộ đệm e.
+ * @param s Chuỗi mô tả lý do lỗi.
+ * @return Luôn trả về 0 (báo thất bại).
+ */
 static int fail(char *e, unsigned n, const char *s) {
     if (e && n > 0) snprintf(e, n, "%s", s);
     return 0;
 }
 
+/**
+ * @brief Khởi tạo bàn cờ ở thế xuất phát chuẩn (64 ký tự từ hàng 8 xuống hàng 1).
+ * @param g Con trỏ trạng thái bàn cờ cần khởi tạo.
+ */
 void chess_init(Chess *g) {
     memcpy(g->board, "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR", 64);
     g->turn = 0;
-    g->castling = 15; /* KQkq */
+    g->castling = 15; /* KQkq: bật đủ 4 quyền nhập thành ban đầu (0b1111) */
     g->ep = -1;
     g->halfmove = 0;
     g->fullmove = 1;
 }
 
+/**
+ * @brief Chuyển ký hiệu ô đại số (vd "e2") sang chỉ số mảng 0..63 (a8=0, h1=63).
+ * @param s Chuỗi tọa độ có ít nhất 2 ký tự ('a'..'h', '1'..'8').
+ * @return Chỉ số ô 0..63 nếu hợp lệ, -1 nếu sai định dạng.
+ */
 int chess_square(const char *s) {
     if (!s || s[0] < 'a' || s[0] > 'h' || s[1] < '1' || s[1] > '8') return -1;
     return ('8' - s[1]) * 8 + (s[0] - 'a');
 }
 
-/* Kiem tra doan thang noi giua o a va o b co bi quan nao chan o giua khong. */
+/**
+ * @brief Kiểm tra đoạn thẳng nối giữa ô a và ô b (ngang, dọc hoặc chéo) có thông thoáng không.
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param a Chỉ số ô xuất phát (không kiểm tra ô này).
+ * @param b Chỉ số ô đích (không kiểm tra ô này).
+ * @return 1 nếu không có quân nào chặn ở giữa, 0 nếu bị cản.
+ */
 static int clear_path(const Chess *g, int a, int b) {
     int r = a / 8, c = a % 8;
     int dr = (b / 8 > r) - (b / 8 < r);
@@ -52,7 +82,13 @@ static int clear_path(const Chess *g, int a, int b) {
     return 1;
 }
 
-/* Kiem tra o target co dang bi quan nao cua phe 'by' tan cong hay khong. */
+/**
+ * @brief Kiểm tra ô target có đang bị bất kỳ quân nào của phe 'by' tấn công hay không.
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param target Chỉ số ô cần kiểm tra (0..63).
+ * @param by Phe tấn công (0 = Trắng, 1 = Đen).
+ * @return 1 nếu có ít nhất một quân của phe 'by' khống chế ô target, 0 nếu không.
+ */
 static int attacked(const Chess *g, int target, int by) {
     for (int a = 0; a < 64; a++) {
         char p = g->board[a];
@@ -84,6 +120,12 @@ static int attacked(const Chess *g, int target, int by) {
     return 0;
 }
 
+/**
+ * @brief Tìm Vua của phe 'who' và kiểm tra xem Vua có đang bị phe đối phương chiếu hay không.
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param who Phe cần kiểm tra an toàn Vua (0 = Trắng, 1 = Đen).
+ * @return 1 nếu Vua đang bị chiếu (hoặc thiếu Vua trên bàn), 0 nếu an toàn.
+ */
 int chess_in_check(const Chess *g, int who) {
     char king = who ? 'k' : 'K';
     for (int i = 0; i < 64; i++) {
@@ -92,7 +134,23 @@ int chess_in_check(const Chess *g, int who) {
     return 1;
 }
 
-/* Thu ap dung nuoc di (a -> b) tren ban sao; chi cap nhat *g khi nuoc di hoan toan hop le. */
+/**
+ * @brief Kiểm tra và thử áp dụng nước đi (a -> b) trên bản sao cục bộ trước khi cập nhật *g.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Xác minh quyền sở hữu quân và ô đích hợp lệ (không ăn quân mình hay Vua).
+ *   - Bước 2: Kiểm tra hình học di chuyển, nhập thành, bắt tốt qua đường và phong cấp.
+ *   - Bước 3: Áp dụng thử lên bản sao 'next' để chắc chắn Vua mình không bị lộ chiếu.
+ *   - Bước 4: Cập nhật quyền nhập thành, ô en passant, đồng hồ 50 nước và đổi lượt đi.
+ *
+ * @param g Con trỏ trạng thái bàn cờ (chỉ sửa đổi khi nước đi hoàn toàn hợp lệ).
+ * @param a Chỉ số ô xuất phát (0..63).
+ * @param b Chỉ số ô đích (0..63).
+ * @param promotion Ký tự quân phong cấp ('q', 'r', 'b', 'n') hoặc 0 nếu không phong cấp.
+ * @param e Bộ đệm ghi lý do lỗi (có thể NULL).
+ * @param n Kích thước bộ đệm e.
+ * @return 1 nếu nước đi hợp lệ và đã cập nhật *g, 0 nếu bất hợp lệ.
+ */
 static int apply(Chess *g, int a, int b, char promotion, char *e, unsigned n) {
     if (a < 0 || b < 0 || a == b) return fail(e, n, "Invalid coordinates");
 
@@ -106,13 +164,13 @@ static int apply(Chess *g, int a, int b, char promotion, char *e, unsigned n) {
     int dir = who ? 1 : -1;
     int capture_ep = 0, castle = 0, legal = 0;
 
-    /* Buoc 1: Kiem tra quan di thuoc phe den luot va khong an quan minh hay Vua doi phuong. */
+    /* Bước 1: Kiểm tra quân đi thuộc phe đến lượt và không ăn quân mình hay Vua đối phương. */
     if (piece_side(p) != who) return fail(e, n, "Not your piece or turn");
     if (piece_side(captured) == who || tolower((unsigned char)captured) == 'k') {
         return fail(e, n, "Invalid destination");
     }
 
-    /* Buoc 2: Kiem tra hinh hoc nuoc di va cac luat dac biet theo tung loai quan. */
+    /* Bước 2: Kiểm tra hình học nước đi và các luật đặc biệt theo từng loại quân. */
     switch (kind) {
     case 'p':
         if (dc == 0 && captured == '.' &&
@@ -147,13 +205,14 @@ static int apply(Chess *g, int a, int b, char promotion, char *e, unsigned n) {
         break;
     case 'k':
         legal = (ar <= 1 && ac <= 1);
-        /* Nhap thanh: Vua di 2 o ngang, chua mat quyen, duong trong, khong bi chieu qua o trung gian. */
+        /* Nhập thành: Vua đi 2 ô ngang, chưa mất quyền, đường trống và không bị chiếu qua ô trung gian. */
         if (a == (who ? 4 : 60) && dr == 0 && ac == 2) {
             int right = who ? (dc > 0 ? 4 : 8) : (dc > 0 ? 1 : 2);
             int rook = dc > 0 ? a + 3 : a - 4;
             int step = dc > 0 ? 1 : -1;
             if ((g->castling & (unsigned)right) && g->board[rook] == (who ? 'r' : 'R') &&
                 clear_path(g, a, rook) && !chess_in_check(g, who)) {
+                /* Kiểm tra riêng ô trung gian vì luật FIDE cấm Vua đi xuyên qua ô đang bị chiếu. */
                 Chess transit = *g;
                 transit.board[a] = '.';
                 transit.board[a + step] = p;
@@ -169,7 +228,7 @@ static int apply(Chess *g, int a, int b, char promotion, char *e, unsigned n) {
     if (kind != 'p' && promotion) return fail(e, n, "Unexpected promotion");
     if (!legal) return fail(e, n, "Illegal piece movement");
 
-    /* Buoc 3: Thuc hien thu tren ban sao 'next' va dam bao Vua minh khong bi chieu. */
+    /* Bước 3: Thực hiện thử trên bản sao 'next' để tránh làm hỏng trạng thái gốc nếu Vua bị chiếu. */
     Chess next = *g;
     next.board[a] = '.';
     next.board[b] = p;
@@ -184,10 +243,11 @@ static int apply(Chess *g, int a, int b, char promotion, char *e, unsigned n) {
     }
     if (chess_in_check(&next, who)) return fail(e, n, "Move leaves king in check");
 
-    /* Buoc 4: Cap nhat quyen nhap thanh, o en passant, bo dem 50 nuoc va luot di. */
+    /* Bước 4: Cập nhật quyền nhập thành, ô en passant, bộ đếm 50 nước và lượt đi. */
     if (kind == 'k') next.castling &= who ? ~12u : ~3u;
     const int rook_squares[4] = {63, 56, 7, 0}; /* h1, a1, h8, a8 */
     for (int i = 0; i < 4; i++) {
+        /* Xóa quyền nếu Xe rời ô gốc hoặc bị ăn ngay trên ô gốc. */
         if (a == rook_squares[i] || b == rook_squares[i]) next.castling &= ~(1u << i);
     }
     next.ep = (kind == 'p' && ar == 2) ? (a + b) / 2 : -1;
@@ -199,6 +259,14 @@ static int apply(Chess *g, int a, int b, char promotion, char *e, unsigned n) {
     return 1;
 }
 
+/**
+ * @brief Phân tích chuỗi nước đi UCI (4 hoặc 5 ký tự) và áp dụng lên bàn cờ.
+ * @param g Con trỏ trạng thái bàn cờ (chỉ thay đổi khi nước đi hợp lệ).
+ * @param uci Chuỗi nước đi UCI (vd "e2e4", "e7e8q").
+ * @param e Bộ đệm ghi lý do lỗi (có thể NULL).
+ * @param n Kích thước bộ đệm e.
+ * @return 1 nếu nước đi hợp lệ và đã áp dụng, 0 nếu sai cú pháp hoặc bất hợp lệ.
+ */
 int chess_move(Chess *g, const char *uci, char *e, unsigned n) {
     if (!uci || (strlen(uci) != 4 && strlen(uci) != 5)) {
         return fail(e, n, "Use UCI, e.g. e2e4 or e7e8q");
@@ -206,11 +274,17 @@ int chess_move(Chess *g, const char *uci, char *e, unsigned n) {
     return apply(g, chess_square(uci), chess_square(uci + 2), uci[4], e, n);
 }
 
+/**
+ * @brief Kiểm tra bên đang đến lượt còn ít nhất một nước đi hợp lệ nào không.
+ * @param g Trạng thái bàn cờ cần kiểm tra.
+ * @return 1 nếu còn nước đi hợp lệ, 0 nếu hết nước (chiếu hết hoặc hòa pat).
+ */
 int chess_has_moves(const Chess *g) {
     for (int a = 0; a < 64; a++) {
         if (piece_side(g->board[a]) != g->turn) continue;
         for (int b = 0; b < 64; b++) {
             Chess copy = *g;
+            /* Nếu Tốt đến hàng cuối chỉ cần thử phong Hậu vì 4 lựa chọn đều cùng tính hợp lệ về an toàn Vua. */
             char promo = (tolower((unsigned char)g->board[a]) == 'p' && (b / 8 == 0 || b / 8 == 7)) ? 'q' : 0;
             if (apply(&copy, a, b, promo, NULL, 0)) return 1;
         }
@@ -218,6 +292,13 @@ int chess_has_moves(const Chess *g) {
     return 0;
 }
 
+/**
+ * @brief Sinh toàn bộ nước đi hợp lệ của bên đến lượt dưới dạng chuỗi UCI (phục vụ AI, gợi ý và SAN).
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param out Mảng đầu ra nhận các chuỗi UCI (mỗi phần tử ít nhất 6 byte; có thể NULL nếu chỉ cần đếm).
+ * @param max_moves Số nước tối đa ghi vào mảng out.
+ * @return Tổng số nước đi hợp lệ tìm được (có thể lớn hơn max_moves).
+ */
 int chess_legal_moves(const Chess *g, char out[][6], int max_moves) {
     int count = 0;
     for (int a = 0; a < 64; a++) {
@@ -244,6 +325,15 @@ int chess_legal_moves(const Chess *g, char out[][6], int max_moves) {
     return count;
 }
 
+/**
+ * @brief Xuất 4 trường đầu của FEN làm khóa định danh thế cờ để phát hiện hòa lặp lại 3 lần.
+ *
+ * Bỏ qua halfmove và fullmove vì luật lặp lại FIDE chỉ xét vị trí quân, lượt đi,
+ * quyền nhập thành và ô bắt tốt qua đường.
+ *
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param out Bộ đệm nhận chuỗi khóa (ít nhất 96 byte).
+ */
 void chess_position_key(const Chess *g, char out[96]) {
     char *p = out;
     for (int r = 0; r < 8; r++) {
@@ -283,12 +373,34 @@ void chess_position_key(const Chess *g, char out[96]) {
     *p = '\0';
 }
 
+/**
+ * @brief Xuất trạng thái bàn cờ đầy đủ ra chuỗi FEN chuẩn 6 trường.
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param out Bộ đệm nhận chuỗi FEN (ít nhất 128 byte).
+ */
 void chess_fen(const Chess *g, char out[128]) {
     char key[96];
     chess_position_key(g, key);
     snprintf(out, 128, "%s %d %d", key, g->halfmove, g->fullmove);
 }
 
+/**
+ * @brief Phân tích cú pháp và nạp chuỗi FEN (4 hoặc 6 trường) vào cấu trúc bàn cờ.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Đọc 8 hàng x 8 cột, kiểm tra không có Tốt ở hàng 1/8 và đủ 1 Vua mỗi bên.
+ *   - Bước 2: Đọc lượt đi ('w' hoặc 'b').
+ *   - Bước 3: Đọc quyền nhập thành ('-' hoặc tổ hợp KQkq).
+ *   - Bước 4: Đọc ô bắt tốt qua đường ('-' hoặc ô thuộc hàng 3/6).
+ *   - Bước 5: Đọc tùy chọn halfmove và fullmove (mặc định 0 và 1 nếu lược bỏ).
+ *   - Bước 6: Kiểm tra Vua đối phương không bị chiếu sẵn (tránh thế cờ phi logic).
+ *
+ * @param g Con trỏ trạng thái bàn cờ đầu ra (chỉ ghi đè khi FEN hoàn toàn hợp lệ).
+ * @param fen Chuỗi FEN đầu vào.
+ * @param error Bộ đệm ghi chi tiết lỗi (có thể NULL).
+ * @param error_size Kích thước bộ đệm error.
+ * @return 1 nếu nạp thành công, 0 nếu sai cú pháp hoặc không hợp lệ về luật cờ.
+ */
 int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) {
     if (!g || !fen || !*fen) return fail(error, error_size, "Empty FEN");
 
@@ -300,7 +412,7 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
     parsed.halfmove = 0;
     parsed.fullmove = 1;
 
-    /* Buoc 1: Doc va kiem tra 8 hang x 8 cot cua truong vi tri quan co. */
+    /* Bước 1: Đọc và kiểm tra 8 hàng x 8 cột của trường vị trí quân cờ. */
     const char *p = fen;
     while (*p == ' ') p++;
 
@@ -332,7 +444,7 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
     if (r != 7 || c != 8) return fail(error, error_size, "Incomplete FEN board");
     if (white_kings != 1 || black_kings != 1) return fail(error, error_size, "FEN must have exactly one king per side");
 
-    /* Buoc 2: Doc luot di ('w' hoac 'b'). */
+    /* Bước 2: Đọc lượt đi ('w' hoặc 'b'). */
     while (*p == ' ') p++;
     if (*p == 'w') parsed.turn = 0;
     else if (*p == 'b') parsed.turn = 1;
@@ -340,7 +452,7 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
     p++;
     if (*p != ' ') return fail(error, error_size, "Missing FEN castling field");
 
-    /* Buoc 3: Doc quyen nhap thanh ('-' hoac to hop KQkq). */
+    /* Bước 3: Đọc quyền nhập thành ('-' hoặc tổ hợp KQkq). */
     while (*p == ' ') p++;
     if (*p == '-') {
         p++;
@@ -356,7 +468,7 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
     }
     if (*p != ' ') return fail(error, error_size, "Missing FEN en passant field");
 
-    /* Buoc 4: Doc o bat tot qua duong ('-' hoac o hang 3/6). */
+    /* Bước 4: Đọc ô bắt tốt qua đường ('-' hoặc ô hàng 3/6). */
     while (*p == ' ') p++;
     if (*p == '-') {
         p++;
@@ -369,7 +481,7 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
         p += 2;
     }
 
-    /* Buoc 5: Doc tuy chon halfmove va fullmove (neu co). */
+    /* Bước 5: Đọc tùy chọn halfmove và fullmove (nếu có). */
     while (*p == ' ') p++;
     if (*p) {
         char *end = NULL;
@@ -387,7 +499,7 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
         parsed.fullmove = (int)fm;
     }
 
-    /* Buoc 6: Kiem tra hop le logic co vua: ben vua di xong khong duoc de Vua bi chieu. */
+    /* Bước 6: Kiểm tra logic cờ vua: bên vừa đi xong không thể đang để Vua mình bị chiếu. */
     if (chess_in_check(&parsed, 1 - parsed.turn)) {
         return fail(error, error_size, "Opponent king cannot already be in check");
     }
@@ -396,10 +508,20 @@ int chess_from_fen(Chess *g, const char *fen, char *error, unsigned error_size) 
     return 1;
 }
 
+/**
+ * @brief Kiểm tra điều kiện hòa theo luật 50 nước của FIDE (100 nửa nước liên tiếp không ăn quân/đi tốt).
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @return 1 nếu halfmove >= 100, 0 nếu chưa.
+ */
 int chess_is_fifty_move_draw(const Chess *g) {
     return g->halfmove >= 100;
 }
 
+/**
+ * @brief Kiểm tra điều kiện hòa do hai bên không đủ lực lượng chiếu hết.
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @return 1 nếu thuộc trường hợp thiếu lực lượng (K vs K, K+N vs K, K+B vs K, K+B vs K+B cùng màu ô), 0 nếu còn đủ.
+ */
 int chess_is_insufficient_material(const Chess *g) {
     int knights = 0;
     int white_bishops = 0, black_bishops = 0;
@@ -409,14 +531,14 @@ int chess_is_insufficient_material(const Chess *g) {
         char p = g->board[i];
         char k = (char)tolower((unsigned char)p);
         if (p == '.' || k == 'k') continue;
-        /* Chi can con Tot, Xe hoac Hau la van co kha nang chieu het. */
+        /* Chỉ cần còn Tốt, Xe hoặc Hậu là ván cờ vẫn có khả năng chiếu hết. */
         if (k == 'p' || k == 'r' || k == 'q') return 0;
         if (k == 'n') {
             knights++;
         } else if (k == 'b') {
             int color = (i / 8 + i % 8) & 1;
             if (bishop_color < 0) bishop_color = color;
-            else if (bishop_color != color) return 0; /* Hai Tuong khac mau o van co the phoi hop chieu het */
+            else if (bishop_color != color) return 0; /* Hai Tượng khác màu ô vẫn có thể phối hợp chiếu hết */
             if (p == 'B') white_bishops++;
             else black_bishops++;
         }
@@ -426,10 +548,23 @@ int chess_is_insufficient_material(const Chess *g) {
     if (knights == 0 && total_bishops == 0) return 1; /* K vs K */
     if (knights == 1 && total_bishops == 0) return 1; /* K+N vs K */
     if (knights == 0 && total_bishops == 1) return 1; /* K+B vs K */
-    if (knights == 0 && white_bishops == 1 && black_bishops == 1) return 1; /* K+B vs K+B cung mau o */
+    if (knights == 0 && white_bishops == 1 && black_bishops == 1) return 1; /* K+B vs K+B cùng màu ô */
     return 0;
 }
 
+/**
+ * @brief Chuyển nước đi UCI hợp lệ sang ký hiệu đại số chuẩn SAN (vd "Nf3", "O-O", "exd6", "e8=Q#").
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Xử lý riêng nhập thành ngắn ("O-O") và nhập thành dài ("O-O-O").
+ *   - Bước 2: Định dạng nước Tốt (cột xuất phát khi ăn quân, hậu tố '=Q/R/B/N' khi phong cấp).
+ *   - Bước 3: Định dạng quân N/B/R/Q/K và thêm ký tự phân biệt cột/hàng khi nhiều quân cùng đến ô đích.
+ *
+ * @param before Trạng thái bàn cờ trước khi thực hiện nước đi.
+ * @param uci Chuỗi nước đi UCI cần chuyển.
+ * @param out Bộ đệm nhận chuỗi SAN (ít nhất 16 byte).
+ * @return 1 nếu nước đi hợp lệ và chuyển đổi thành công, 0 nếu nước đi bất hợp lệ.
+ */
 int chess_move_san(const Chess *before, const char *uci, char out[16]) {
     if (!before || !uci || !out) return 0;
 
@@ -442,7 +577,7 @@ int chess_move_san(const Chess *before, const char *uci, char out[16]) {
     char kind = (char)tolower((unsigned char)piece);
     char promo = uci[4];
 
-    /* Xac dinh hau to chieu ('+') hoac chieu het ('#') sau nuoc di. */
+    /* Xác định hậu tố chiếu ('+') hoặc chiếu hết ('#') sau khi áp dụng nước đi. */
     char check_suffix = '\0';
     if (chess_in_check(&after, after.turn)) {
         check_suffix = chess_has_moves(&after) ? '+' : '#';
@@ -452,7 +587,7 @@ int chess_move_san(const Chess *before, const char *uci, char out[16]) {
     int capture = (before->board[to] != '.') ||
                   (kind == 'p' && to == before->ep && abs(to % 8 - from % 8) == 1);
 
-    /* Buoc 1: Truong hop nhap thanh gan/xa. */
+    /* Bước 1: Trường hợp nhập thành gần/xa. */
     if (kind == 'k' && abs(to % 8 - from % 8) == 2) {
         if (to % 8 > from % 8) {
             memcpy(w, "O-O", 3);
@@ -466,7 +601,7 @@ int chess_move_san(const Chess *before, const char *uci, char out[16]) {
         return 1;
     }
 
-    /* Buoc 2: Nuoc di cua Tot (an quan ghi cot xuat phat, phong cap ghi '=Q/R/B/N'). */
+    /* Bước 2: Nước đi của Tốt (ăn quân ghi cột xuất phát, phong cấp ghi '=Q/R/B/N'). */
     if (kind == 'p') {
         if (capture) {
             *w++ = (char)('a' + from % 8);
@@ -483,7 +618,7 @@ int chess_move_san(const Chess *before, const char *uci, char out[16]) {
         return 1;
     }
 
-    /* Buoc 3: Nuoc di cua quan N/B/R/Q/K va xu ly trung ten quan cung den o dich. */
+    /* Bước 3: Nước đi của quân N/B/R/Q/K và xử lý trùng tên quân cùng đi đến ô đích. */
     *w++ = (char)toupper((unsigned char)kind);
     if (kind != 'k') {
         char legal[256][6];

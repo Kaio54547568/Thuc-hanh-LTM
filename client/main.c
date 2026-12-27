@@ -1,8 +1,14 @@
 /*
- * client/main.c - Khoi tao cua so GTK 4 chinh, CSS, GtkStack va vong su kien 30ms/100ms/5s
+ * client/main.c - Khởi tạo cửa sổ GTK 4 chính, CSS, GtkStack và vòng sự kiện 30ms/100ms/5s
  *
- * Luu y tich hop: giu nguyen cau truc App app va activate() de tests/test_gui.c
- *                 co the goi truc tiep widget/callback that qua virtual display.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Luồng xử lý chính:
+ *   - Xây dựng cửa sổ chính, nạp CSS, dựng thanh kết nối và 3 tab (Sàn Đấu, Hồ Sơ, Giải Đấu).
+ *   - Định kỳ rút sự kiện JSON từ hàng đợi incoming của network_worker mỗi 30ms,
+ *     cập nhật đồng hồ mỗi 100ms và gửi PING đo độ trễ RTT mỗi 5s.
+ * Lưu ý tích hợp:
+ *   - Giữ nguyên cấu trúc App app và hàm activate() để tests/test_gui.c có thể gọi
+ *     trực tiếp widget/callback thật qua virtual display.
  */
 
 #include "app.h"
@@ -12,16 +18,29 @@ App app;
 
 static GtkWidget *header_title = NULL;
 static GtkWidget *tab_play = NULL, *tab_replay = NULL, *tab_tourney = NULL;
-static gboolean has_game_over_result = FALSE;
+static gboolean has_game_over_result = FALSE; /* Lưu kết quả cuối để dịch lại khi đổi ngôn ngữ */
 static char go_result[16], go_reason[32];
 static int go_elo_before = 0, go_elo_after = 0;
 
+/**
+ * @brief Cập nhật cờ báo vua đang bị chiếu ở module vẽ bàn cờ.
+ * @param in_check TRUE nếu bên đến lượt đang bị chiếu.
+ */
 void ui_board_set_check_flag(gboolean in_check);
 
+/**
+ * @brief Hiển thị thông báo trạng thái mới lên thanh trạng thái dưới cùng.
+ * @param s Chuỗi thông báo UTF-8.
+ */
 void client_set_status(const char *s) {
     gtk_label_set_text(GTK_LABEL(app.status), s);
 }
 
+/**
+ * @brief Tạo widget GtkLabel canh lề trái và cho phép tự động xuống dòng.
+ * @param s Nội dung văn bản UTF-8.
+ * @return Con trỏ widget GtkLabel mới.
+ */
 GtkWidget *ui_label(const char *s) {
     GtkWidget *w = gtk_label_new(s);
     gtk_label_set_xalign(GTK_LABEL(w), 0);
@@ -29,6 +48,12 @@ GtkWidget *ui_label(const char *s) {
     return w;
 }
 
+/**
+ * @brief Tạo ô nhập liệu GtkEntry với văn bản khởi tạo và chiều rộng tối thiểu.
+ * @param text Chuỗi mặc định trong ô nhập.
+ * @param width Chiều rộng tối thiểu (pixel).
+ * @return Con trỏ widget GtkEntry mới.
+ */
 GtkWidget *ui_entry(const char *text, int width) {
     GtkWidget *e = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(e), text);
@@ -36,12 +61,31 @@ GtkWidget *ui_entry(const char *text, int width) {
     return e;
 }
 
+/**
+ * @brief Chuyển tọa độ ô cờ kiểu đại số UCI (vd "e2") thành chỉ số 0..63.
+ * @param s Chuỗi tọa độ có ít nhất 2 ký tự (cột 'a'..'h', hàng '1'..'8').
+ * @return Chỉ số ô từ 0 (a8) đến 63 (h1), hoặc -1 nếu chuỗi không hợp lệ.
+ */
 static int uci_sq(const char *s) {
     if (!s || s[0] < 'a' || s[0] > 'h' || s[1] < '1' || s[1] > '8') return -1;
     return ('8' - s[1]) * 8 + (s[0] - 'a');
 }
 
+/**
+ * @brief Đồng bộ toàn bộ trạng thái bàn cờ, đồng hồ, lịch sử và hiệu ứng từ bản tin STATE.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra tính hợp lệ của chuỗi board (64 ký tự) và trường room_id.
+ *   - Bước 2: Nếu là ván đấu mới hoặc đổi phòng, xóa lịch sử nước đi, chat cũ và banner đề nghị.
+ *   - Bước 3: Cập nhật phe cầm quân (tự xác định xoay bàn), nước đi cuối và ghi nối vào move log.
+ *   - Bước 4: Đồng bộ thời gian hai bên, mốc monotonic state_synced_us, eval_cp và cờ chiếu tướng.
+ *   - Bước 5: Kích hoạt hiệu ứng di chuyển quân (trễ nhẹ 110ms khi AI đi ngay để mắt kịp nhìn)
+ *             và yêu cầu vẽ lại toàn bộ bàn cờ cùng nút điều khiển.
+ *
+ * @param j Đối tượng JSON bản tin STATE từ server.
+ */
 static void handle_state_event(const cJSON *j) {
+    /* Bước 1: Kiểm tra dữ liệu bàn cờ và mã phòng trước khi ghi đè trạng thái UI. */
     const char *board = json_string(j, "board");
     const cJSON *rid = cJSON_GetObjectItemCaseSensitive(j, "room_id");
     if (strlen(board) != 64 || !cJSON_IsNumber(rid)) return;
@@ -52,6 +96,7 @@ static void handle_state_event(const cJSON *j) {
     char prev_board[65];
     memcpy(prev_board, app.board, 65);
 
+    /* Bước 2: Làm mới giao diện phụ khi bắt đầu ván mới hoặc chuyển phòng. */
     gboolean is_new_game = (!app.playing || app.room != rid->valueint);
     if (is_new_game) {
         ui_board_clear_anim();
@@ -64,6 +109,7 @@ static void handle_state_event(const cJSON *j) {
         }
     }
 
+    /* Bước 3: Ghi nhận bàn cờ, phe của người dùng và nước đi cuối cùng. */
     app.room = rid->valueint;
     app.playing = TRUE;
     app.matching = FALSE;
@@ -89,6 +135,7 @@ static void handle_state_event(const cJSON *j) {
     }
     app.ply = new_ply;
 
+    /* Bước 4: Cập nhật đồng hồ bằng mốc thời gian đơn điệu để đếm ngược nội bộ không bị giật. */
     const cJSON *w_j = cJSON_GetObjectItemCaseSensitive(j, "white_time_ms");
     const cJSON *b_j = cJSON_GetObjectItemCaseSensitive(j, "black_time_ms");
     const cJSON *eval_j = cJSON_GetObjectItemCaseSensitive(j, "eval_cp");
@@ -103,6 +150,7 @@ static void handle_state_event(const cJSON *j) {
     ui_board_set_check_flag(app.in_check);
     has_game_over_result = FALSE;
 
+    /* Bước 5: Làm mới nhãn UI, xếp hiệu ứng nước đi mới và vẽ lại bàn cờ. */
     ui_board_apply_lang();
     gtk_label_set_text(GTK_LABEL(app.result), "");
     ui_lobby_clear_invites();
@@ -118,6 +166,12 @@ static void handle_state_event(const cJSON *j) {
     client_set_status(tr(T_ST_BOARD_CONFIRMED));
 }
 
+/**
+ * @brief Hiển thị thanh thông báo lời đề nghị từ đối thủ (hòa, tạm dừng, đấu lại).
+ * @param kind Loại đề nghị (1=cầu hòa, 2=tạm dừng, 3=đấu lại).
+ * @param room_id Mã phòng áp dụng lời đề nghị.
+ * @param text Nội dung thông báo hiển thị trên banner.
+ */
 static void show_offer_banner(int kind, int room_id, const char *text) {
     app.offer_kind = kind;
     app.offer_room_id = room_id;
@@ -126,16 +180,24 @@ static void show_offer_banner(int kind, int room_id, const char *text) {
 }
 
 /**
- * @brief Rut va xu ly su kien JSON tu hang doi incoming tren luong GTK chinh (30ms).
+ * @brief Rút và xử lý theo lô các sự kiện JSON từ hàng đợi incoming trên luồng GTK chính (30ms).
+ *
+ * Giới hạn tối đa 32 bản tin mỗi nhịp timer để luồng giao diện luôn phản hồi mượt
+ * khi server gửi dồn nhiều sự kiện liên tiếp (vd gói UDP hoặc cập nhật LOBBY).
+ *
+ * @param data Con trỏ dữ liệu người dùng không sử dụng.
+ * @return G_SOURCE_CONTINUE để duy trì timer, G_SOURCE_REMOVE khi đang đóng cửa sổ.
  */
 static gboolean process_events(gpointer data) {
     (void)data;
     if (app.closing) return G_SOURCE_REMOVE;
 
     cJSON *j;
+    /* Xử lý tối đa 32 sự kiện mỗi tick 30ms để tránh làm đơ vòng lặp vẽ GTK. */
     for (int batch = 0; batch < 32 && (j = g_async_queue_try_pop(app.incoming)) != NULL; batch++) {
         const char *type = json_string(j, "type");
         if (!strcmp(type, "WELCOME") || !strcmp(type, "AUTH_OK")) {
+            /* Nhánh xác thực thành công: lưu user_id, elo và session_token để hỗ trợ RESUME. */
             app.connected = TRUE;
             if (!strcmp(type, "AUTH_OK")) {
                 g_strlcpy(app.username, json_string(j, "username"), sizeof(app.username));
@@ -155,6 +217,7 @@ static gboolean process_events(gpointer data) {
             ui_replay_handle_event(type, j);
             ui_tournament_handle_event(type, j);
         } else if (!strcmp(type, "PONG")) {
+            /* Tính RTT từ mốc ping_sent_ms cục bộ bằng đồng hồ đơn điệu (không bị nhảy giờ hệ thống). */
             if (app.ping_sent_ms > 0) {
                 gint64 now_ms = g_get_monotonic_time() / 1000;
                 app.last_rtt_ms = (int)(now_ms - app.ping_sent_ms);
@@ -230,6 +293,7 @@ static gboolean process_events(gpointer data) {
                 ui_tournament_handle_event(type, j);
             }
         } else if (!strcmp(type, "GAME_OVER")) {
+            /* Nhánh kết thúc ván: cập nhật Elo, lưu kết quả cuối để dịch lại nếu người dùng đổi ngôn ngữ. */
             const cJSON *rid = cJSON_GetObjectItemCaseSensitive(j, "room_id");
             const cJSON *wb = cJSON_GetObjectItemCaseSensitive(j, "white_elo_before");
             const cJSON *wa = cJSON_GetObjectItemCaseSensitive(j, "white_elo_after");
@@ -277,6 +341,7 @@ static gboolean process_events(gpointer data) {
             char text[256];
             g_snprintf(text, sizeof(text), "%s · %s", code, detail);
             client_set_status(text);
+            /* Nếu gặp lỗi ngay trong bước xác thực ban đầu thì dừng hẳn kết nối thay vì treo. */
             if (!app.connected) g_atomic_int_set(&app.stop, 1);
         } else if (!strcmp(type, "CHALLENGE_SENT")) {
             client_set_status(tr(T_ST_CHALLENGE_SENT));
@@ -291,6 +356,11 @@ static gboolean process_events(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/**
+ * @brief Callback timer 100ms để cập nhật hiển thị đồng hồ thi đấu trên UI.
+ * @param data Con trỏ dữ liệu người dùng không sử dụng.
+ * @return G_SOURCE_CONTINUE để duy trì timer, G_SOURCE_REMOVE khi đang đóng cửa sổ.
+ */
 static gboolean tick_clocks(gpointer data) {
     (void)data;
     if (app.closing) return G_SOURCE_REMOVE;
@@ -298,9 +368,15 @@ static gboolean tick_clocks(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/**
+ * @brief Callback timer 5s gửi bản tin PING kèm timestamp để đo độ trễ RTT.
+ * @param data Con trỏ dữ liệu người dùng không sử dụng.
+ * @return G_SOURCE_CONTINUE để duy trì timer, G_SOURCE_REMOVE khi đang đóng cửa sổ.
+ */
 static gboolean tick_ping(gpointer data) {
     (void)data;
     if (app.closing) return G_SOURCE_REMOVE;
+    /* Chỉ gửi PING mới khi không còn PING cũ đang chờ phản hồi để đo RTT chính xác. */
     if (app.connected && app.ping_sent_ms == 0) {
         app.ping_sent_ms = g_get_monotonic_time() / 1000;
         cJSON *p = client_command("PING");
@@ -311,6 +387,12 @@ static gboolean tick_ping(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/**
+ * @brief Xử lý sự kiện đóng cửa sổ để báo cho các timer và luồng mạng dừng an toàn.
+ * @param window Con trỏ cửa sổ GTK đang đóng.
+ * @param data Con trỏ dữ liệu người dùng không sử dụng.
+ * @return FALSE để cho phép GTK tiếp tục quy trình hủy cửa sổ mặc định.
+ */
 static gboolean on_close(GtkWindow *window, gpointer data) {
     (void)window;
     (void)data;
@@ -319,6 +401,9 @@ static gboolean on_close(GtkWindow *window, gpointer data) {
     return FALSE;
 }
 
+/**
+ * @brief Áp dụng ngôn ngữ hiện hành lên tiêu đề cửa sổ, tab, nhãn RTT, kết quả và các panel con.
+ */
 void ui_apply_language(void) {
     if (app.window) gtk_window_set_title(GTK_WINDOW(app.window), tr(T_WIN_TITLE));
     if (header_title) gtk_label_set_text(GTK_LABEL(header_title), tr(T_HEADER_TITLE));
@@ -358,6 +443,11 @@ void ui_apply_language(void) {
     ui_tournament_apply_lang();
 }
 
+/**
+ * @brief Đổi qua lại giữa Tiếng Việt và Tiếng Anh rồi làm mới toàn bộ nhãn giao diện.
+ * @param btn Con trỏ nút đổi ngôn ngữ không sử dụng.
+ * @param data Con trỏ dữ liệu người dùng không sử dụng.
+ */
 static void on_toggle_language(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -365,9 +455,22 @@ static void on_toggle_language(GtkButton *btn, gpointer data) {
     ui_apply_language();
 }
 
-/* Khoi tao cua so chinh GTK 4, CSS theme, GtkStack va cac timer su kien. */
+/**
+ * @brief Khởi tạo cửa sổ chính GTK 4, chủ đề CSS, GtkStack 3 tab và các timer sự kiện.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Khởi tạo i18n, tạo GtkApplicationWindow và gắn sự kiện close-request.
+ *   - Bước 2: Nạp stylesheet CSS giao diện tối lên display (tương thích cả trước/sau GTK 4.12).
+ *   - Bước 3: Dựng thanh tiêu đề, huy hiệu người dùng/RTT, nút đổi ngôn ngữ và thanh kết nối.
+ *   - Bước 4: Dựng 3 tab trong GtkStack (Sàn Đấu, Hồ Sơ & Xem Lại, Xem Live & Giải Đấu).
+ *   - Bước 5: Đặt bàn cờ khởi đầu, đăng ký 3 timer (30ms/100ms/5s) và hiển thị cửa sổ.
+ *
+ * @param application Thể hiện GtkApplication đang kích hoạt.
+ * @param data Con trỏ dữ liệu người dùng không sử dụng.
+ */
 static void activate(GtkApplication *application, gpointer data) {
     (void)data;
+    /* Bước 1: Khởi tạo đa ngôn ngữ và cấu hình cửa sổ ứng dụng chính. */
     i18n_init();
     app.last_from_sq = app.last_to_sq = -1;
     app.hint_from_sq = app.hint_to_sq = -1;
@@ -378,6 +481,7 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 840);
     g_signal_connect(app.window, "close-request", G_CALLBACK(on_close), NULL);
 
+    /* Bước 2: Nạp CSS giao diện tối; chọn API load_from_string/load_from_data theo phiên bản GTK. */
     GtkCssProvider *css = gtk_css_provider_new();
     const char *stylesheet =
         "window{background:#121722;color:#edf1f7;font-family:sans-serif;}"
@@ -421,6 +525,7 @@ static void activate(GtkApplication *application, gpointer data) {
     app.stack = gtk_stack_new();
     gtk_widget_set_vexpand(app.stack, TRUE);
 
+    /* Bước 3: Dựng thanh tiêu đề, bộ chuyển tab, nhãn trạng thái người dùng/RTT và thanh kết nối. */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     header_title = ui_label(tr(T_HEADER_TITLE));
     gtk_widget_add_css_class(header_title, "title");
@@ -443,6 +548,7 @@ static void activate(GtkApplication *application, gpointer data) {
 
     gtk_box_append(GTK_BOX(root), ui_build_connection_bar());
 
+    /* Bước 4: Dựng 3 màn hình chính trong GtkStack và thanh trạng thái đáy cửa sổ. */
     tab_play = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
     gtk_widget_set_vexpand(tab_play, TRUE);
     gtk_box_append(GTK_BOX(tab_play), ui_build_board_panel());
@@ -458,6 +564,7 @@ static void activate(GtkApplication *application, gpointer data) {
     app.status = ui_label(tr(T_STATUS_NOT_CONNECTED));
     gtk_box_append(GTK_BOX(root), app.status);
 
+    /* Bước 5: Nạp thế cờ ban đầu, bật timer 30ms (event), 100ms (đồng hồ), 5s (PING) và mở cửa sổ. */
     memcpy(app.board, "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR", 65);
     app.selected = -1;
     ui_render_board();
@@ -468,15 +575,30 @@ static void activate(GtkApplication *application, gpointer data) {
     gtk_window_present(GTK_WINDOW(app.window));
 }
 
+/**
+ * @brief Điểm vào chính của client GTK 4: khởi tạo socket, hàng đợi, vòng lặp ứng dụng và dọn bộ nhớ.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Gọi net_init() và tạo 2 hàng đợi GAsyncQueue giao tiếp với luồng mạng.
+ *   - Bước 2: Chạy GtkApplication ở chế độ G_APPLICATION_NON_UNIQUE để mở được nhiều client test cùng lúc.
+ *   - Bước 3: Sau khi cửa sổ đóng, báo dừng worker, join luồng và giải phóng toàn bộ JSON tồn đọng.
+ *
+ * @param argc Số lượng tham số dòng lệnh.
+ * @param argv Mảng chuỗi tham số dòng lệnh.
+ * @return Mã thoát trả về từ g_application_run(), hoặc 1 nếu net_init() thất bại.
+ */
 int main(int argc, char **argv) {
+    /* Bước 1: Khởi tạo tầng mạng đa nền tảng và cặp hàng đợi JSON giữa hai luồng. */
     if (net_init()) return 1;
     app.incoming = g_async_queue_new();
     app.outgoing = g_async_queue_new();
 
+    /* Bước 2: Khởi động ứng dụng GTK 4 (cho phép mở nhiều cửa sổ song song trên cùng máy). */
     GtkApplication *application = gtk_application_new("vn.networklab.chess", G_APPLICATION_NON_UNIQUE);
     g_signal_connect(application, "activate", G_CALLBACK(activate), NULL);
     int status = g_application_run(G_APPLICATION(application), argc, argv);
 
+    /* Bước 3: Dừng luồng mạng an toàn và dọn sạch các bản tin JSON chưa kịp xử lý. */
     g_atomic_int_set(&app.stop, 1);
     if (app.worker) g_thread_join(app.worker);
 

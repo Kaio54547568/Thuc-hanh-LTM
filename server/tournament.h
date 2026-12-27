@@ -1,8 +1,13 @@
 /*
- * tournament.h - Quan ly giai dau mini Knockout 4/8 nguoi (Khanh phu trach)
+ * tournament.h - Quản lý giải đấu mini Knockout 4/8 người
  *
- * Chuc nang: tao giai dau, cho nguoi choi tham gia/roi giai, ghep nhanh dau,
- *            khoi tao phong cho tung vong va day nguoi thang vao vong sau.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích module: định nghĩa giao diện xử lý giải đấu loại trực tiếp (Knockout)
+ *                  quy mô 4 hoặc 8 người chơi, hỗ trợ bù AI và tự động đẩy nhánh.
+ * Luồng xử lý chính:
+ *   - Nhận và xử lý các lệnh TOURNAMENT_LIST / CREATE / JOIN / LEAVE / START.
+ *   - Lắng nghe sự kiện kết thúc ván để cập nhật nhánh đấu và mở vòng kế tiếp.
+ *   - Xử lý ngắt kết nối (rời phòng chờ hoặc walkover nếu giải đang diễn ra).
  */
 
 #ifndef CHESS_TOURNAMENT_H
@@ -11,27 +16,36 @@
 #include "cJSON.h"
 
 /**
- * @brief Kiem tra ten lenh JSON co thuoc nhom giai dau (TOURNAMENT_*) khong.
+ * @brief Kiểm tra tên lệnh JSON có thuộc nhóm giải đấu (tiền tố "TOURNAMENT_") không.
+ * @param type Chuỗi trường "type" của gói tin JSON cần kiểm tra.
+ * @return Khác 0 nếu là lệnh giải đấu, 0 nếu không phải.
  */
 int tournament_is_command(const char *type);
 
 /**
- * @brief Xu ly cac lenh TOURNAMENT_LIST/CREATE/JOIN/LEAVE/START cho client i.
+ * @brief Xử lý các lệnh TOURNAMENT_LIST/CREATE/JOIN/LEAVE/START cho client i.
+ * @param i Chỉ số slot của client gửi yêu cầu trong mảng clients[].
+ * @param req Gói tin JSON yêu cầu đã parse.
  */
 void tournament_handle(int i, const cJSON *req);
 
 /**
- * @brief Thong bao cho giai dau khi mot van dau (game_id) vua ket thuc de day nhanh.
+ * @brief Thông báo cho giải đấu khi một ván đấu (game_id) vừa kết thúc để đẩy nhánh.
+ * @param game_id ID ván đấu vừa kết thúc trong bảng games.
+ * @param result Chuỗi kết quả ván cờ ("1-0", "0-1", "1/2-1/2", "aborted").
  */
 void tournament_on_game_finish(int game_id, const char *result);
 
 /**
- * @brief Kiem tra client i co dang tham gia mot giai dau chua ket thuc khong.
+ * @brief Kiểm tra client có đang tham gia một giải đấu chưa kết thúc hay không.
+ * @param client_idx Chỉ số slot của client cần kiểm tra trong mảng clients[].
+ * @return 1 nếu đang thuộc giải waiting/running, 0 nếu không.
  */
 int tournament_is_playing(int client_idx);
 
 /**
- * @brief Go hoac ngat lien ket client i khoi giai dau khi ngat ket noi.
+ * @brief Gỡ hoặc ngắt liên kết client khỏi giải đấu khi người chơi ngắt kết nối.
+ * @param client_idx Chỉ số slot của client vừa ngắt kết nối.
  */
 void tournament_remove_client(int client_idx);
 

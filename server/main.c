@@ -1,10 +1,18 @@
 /*
- * main.c - Vong lap su kien TCP server don luong va dieu phoi lobby/thach dau
+ * main.c - Vòng lặp sự kiện TCP server đơn luồng và điều phối lobby/thách đấu
  *
- * Luong xu ly chinh:
- *   net_listen() -> poll() -> accept() -> recv()/stream_next() -> handle() -> stream_flush()
- * Nho non-blocking I/O va poll(), 1 luong duy nhat phuc vu dong thoi nhieu client
- * ma khong bi chan boi bat ky ket noi cham nao va khong can khoa mutex giua cac phong.
+ * Người phụ trách: Đinh Ngọc Khánh
+ *
+ * Mục đích module:
+ *   Sở hữu mảng `clients`, `rooms`, đối tượng `db` và `udp_hub` trong một
+ *   event loop duy nhất dùng `poll()` để xử lý đồng thời nhiều kết nối TCP
+ *   non-blocking cùng kênh khán giả UDP mà không cần khóa mutex giữa các phòng.
+ *
+ * Luồng xử lý chính:
+ *   net_listen() -> poll() -> accept() -> recv()/stream_next() -> handle_request() -> stream_flush()
+ *   Mọi tác vụ chặn chậm (như tính nước đi AI) được tách ra luồng nền riêng;
+ *   slow client làm tràn hàng đợi gửi (`SEND_OVERFLOW`) sẽ được đánh dấu `closing`
+ *   để giải phóng ở cuối vòng lặp mà không ảnh hưởng các kết nối khác.
  */
 
 #include "app.h"
@@ -22,11 +30,18 @@ Room rooms[MAX_ROOMS];
 Storage db;
 UdpHub udp_hub;
 
-static volatile sig_atomic_t running = 1;
-static time_t server_started_at = 0;
-static int next_invite_id = 1;
+static volatile sig_atomic_t running = 1; /* Cờ duy trì event loop; an toàn khi ghi trong signal handler */
+static time_t server_started_at = 0;      /* Mốc thời gian khởi động server để tính uptime */
+static int next_invite_id = 1;            /* Bộ đếm tăng dần cấp mã định danh cho từng lời mời thách đấu */
 
-/* Doc thoi gian im lang (giay) truoc khi server chu dong gui PING tham do client. */
+/**
+ * @brief Đọc ngưỡng thời gian im lặng (giây) trước khi server gửi PING thăm dò client.
+ *
+ * Giá trị lấy từ biến môi trường `CHESS_IDLE_PING_SEC` (0 để tắt probe).
+ * Nếu không cấu hình hoặc không hợp lệ thì dùng mặc định 20 giây.
+ *
+ * @return Số giây chờ im lặng trong khoảng [0, 3600].
+ */
 static int server_idle_ping_sec(void) {
     const char *env = getenv("CHESS_IDLE_PING_SEC");
     if (!env || !*env) return 20;
@@ -36,7 +51,14 @@ static int server_idle_ping_sec(void) {
     return (int)v;
 }
 
-/* Doc thoi gian cho PONG (giay) sau khi server gui PING tham do truoc khi dong ket noi. */
+/**
+ * @brief Đọc thời gian tối đa (giây) chờ phản hồi PONG sau khi server gửi PING thăm dò.
+ *
+ * Giá trị lấy từ biến môi trường `CHESS_PONG_TIMEOUT_SEC`.
+ * Nếu không cấu hình hoặc ngoài khoảng [1, 300] thì dùng mặc định 10 giây.
+ *
+ * @return Số giây timeout chờ PONG.
+ */
 static int server_pong_timeout_sec(void) {
     const char *env = getenv("CHESS_PONG_TIMEOUT_SEC");
     if (!env || !*env) return 10;
@@ -46,23 +68,43 @@ static int server_pong_timeout_sec(void) {
     return (int)v;
 }
 
+/**
+ * @brief Signal handler dừng server an toàn khi nhận SIGINT hoặc SIGTERM.
+ *
+ * Chỉ gán biến `volatile sig_atomic_t running = 0` để tránh gọi hàm
+ * không async-signal-safe bên trong ngữ cảnh tín hiệu.
+ *
+ * @param signum Mã tín hiệu POSIX nhận được (không dùng trực tiếp).
+ */
 static void stop_server(int signum) {
     (void)signum;
     running = 0;
 }
 
+/**
+ * @brief Đóng khung bản tin JSON và xếp vào hàng đợi gửi non-blocking của client `i`.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Gọi `stream_queue()` để mã hóa JSON kèm tiền tố độ dài 4-byte
+ *     big-endian (`htonl`). Nếu slow client làm tràn hàng đợi (`SEND_OVERFLOW`),
+ *     đặt `clients[i].closing = 1` để main loop dọn dẹp, tránh ăn cạn RAM server.
+ *   - Bước 2: Ghi log chiều gửi (bỏ qua PONG để giảm nhiễu, không ghi token nhạy cảm).
+ *
+ * @param i Chỉ số slot client trong mảng `clients`.
+ * @param j Đối tượng JSON cần gửi.
+ */
 void emit(int i, const cJSON *j) {
-    /* Buoc 1: Dong khung [4-byte big-endian + JSON] vao hang doi gui non-blocking. */
+    /* Bước 1: Đóng khung [4-byte big-endian + JSON] vào hàng đợi gửi non-blocking. */
     size_t before = clients[i].out.size;
     if (stream_queue(&clients[i].out, j) != 0) {
-        /* Neu slow client lam tran hang doi gui -> danh dau dong ket noi de bao ve server. */
+        /* Slow client làm tràn bộ đệm gửi -> đánh dấu closing để vòng lặp poll() ngắt kết nối an toàn. */
         log_write(LOG_WARN, "SEND_OVERFLOW slot=%d user=%s",
                   i, clients[i].name[0] ? clients[i].name : "<anon>");
         clients[i].closing = 1;
         return;
     }
 
-    /* Buoc 2: Ghi log chieu gui TCP (doi xung voi RECV, bo qua PONG, tuyet doi an token). */
+    /* Bước 2: Ghi log chiều gửi TCP (đối xứng với RECV, bỏ qua PONG, tuyệt đối ẩn token). */
     const char *type = json_string(j, "type");
     if (*type && strcmp(type, "PONG") != 0) {
         const char *req_id = json_string(j, "request_id");
@@ -73,6 +115,16 @@ void emit(int i, const cJSON *j) {
     }
 }
 
+/**
+ * @brief Gửi bản tin phản hồi ngắn có sao chép `request_id` từ request gốc.
+ *
+ * Giúp client ghép cặp đúng phản hồi bất đồng bộ với yêu cầu đã gửi đi.
+ *
+ * @param i Chỉ số slot client nhận phản hồi.
+ * @param type Loại bản tin phản hồi (vd "OK", "ERROR").
+ * @param req Bản tin yêu cầu gốc (có thể NULL).
+ * @param code Mã kết quả/mã lỗi tùy chọn (có thể NULL).
+ */
 void reply(int i, const char *type, const cJSON *req, const char *code) {
     cJSON *j = message(type);
     const char *id = json_string(req, "request_id");
@@ -82,6 +134,13 @@ void reply(int i, const char *type, const cJSON *req, const char *code) {
     cJSON_Delete(j);
 }
 
+/**
+ * @brief Ghi log cảnh báo và gửi bản tin `ERROR` kèm mã lỗi cho client `i`.
+ *
+ * @param i Chỉ số slot client gặp lỗi.
+ * @param code Mã lỗi giao thức (vd "BAD_REQUEST_ID", "BUSY").
+ * @param req Bản tin yêu cầu gốc gây lỗi (có thể NULL).
+ */
 void error(int i, const char *code, const cJSON *req) {
     const char *id = req ? json_string(req, "request_id") : "";
     const char *type = req ? json_string(req, "type") : "";
@@ -91,6 +150,12 @@ void error(int i, const char *code, const cJSON *req) {
     reply(i, "ERROR", req, code);
 }
 
+/**
+ * @brief Dựng danh sách người chơi đang online và phát bản tin `LOBBY` cho tất cả client.
+ *
+ * Loại bỏ các client đang chờ đóng (`closing`) khỏi danh sách để giao diện sảnh
+ * không hiển thị người chơi sắp rời mạng. Trạng thái ưu tiên: playing > in_tournament > matching > spectating > ready.
+ */
 void lobby(void) {
     cJSON *j = message("LOBBY");
     cJSON *list = cJSON_AddArrayToObject(j, "players");
@@ -121,7 +186,13 @@ void lobby(void) {
     cJSON_Delete(j);
 }
 
-/* Dong mot slot loi moi cu the va gui INVITE_CLOSED cho nguoi gui lan nguoi nhan. */
+/**
+ * @brief Đóng một slot lời mời cụ thể và gửi `INVITE_CLOSED` cho cả người gửi lẫn người nhận.
+ *
+ * @param target Chỉ số slot client đang giữ lời mời trong hàng đợi `invites[]`.
+ * @param slot Vị trí lời mời trong mảng `invites` của `target`.
+ * @param reason Lý do đóng lời mời (vd "expired", "declined", "disconnect", "accepted_other").
+ */
 static void close_invite_slot(int target, int slot, const char *reason) {
     InviteItem *inv = &clients[target].invites[slot];
     if (!inv->active) return;
@@ -137,7 +208,12 @@ static void close_invite_slot(int target, int slot, const char *reason) {
     memset(inv, 0, sizeof(*inv));
 }
 
-/* Huy tat ca loi moi lien quan toi client i (da nhan hoac da gui) va thong bao INVITE_CLOSED. */
+/**
+ * @brief Hủy toàn bộ lời mời liên quan tới client `i` (đã nhận hoặc đã gửi).
+ *
+ * @param i Chỉ số slot client cần dọn lời mời.
+ * @param reason Lý do hủy để thông báo cho phía bên kia qua `INVITE_CLOSED`.
+ */
 static void clear_invites(int i, const char *reason) {
     for (int m = 0; m < MAX_PENDING_INVITES; m++) {
         if (clients[i].invites[m].active) {
@@ -154,7 +230,15 @@ static void clear_invites(int i, const char *reason) {
     }
 }
 
-/* Don dep ket noi client i: giu phong trong grace period (neu > 0) hoac xu thua disconnect. */
+/**
+ * @brief Dọn dẹp toàn bộ tài nguyên và trạng thái gắn với client `i` khi ngắt kết nối.
+ *
+ * Nếu client đang ở trong ván đấu và `match_reconnect_grace_sec() > 0`, server
+ * giữ nguyên phòng chờ trong thời gian ân hạn (reconnect grace) thay vì xử thua ngay,
+ * đồng thời lưu thông tin phiên vào `auth_on_disconnect()` để client có thể `RESUME`.
+ *
+ * @param i Chỉ số slot client bị ngắt kết nối.
+ */
 static void disconnect_client(int i) {
     int r = clients[i].room;
     int grace = match_reconnect_grace_sec();
@@ -198,6 +282,12 @@ static void disconnect_client(int i) {
     lobby();
 }
 
+/**
+ * @brief Kiểm tra tên người chơi khách có hợp lệ theo quy ước giao thức hay không.
+ *
+ * @param s Chuỗi tên cần kiểm tra (chỉ chấp nhận ASCII chữ, số và `_`, dài 1..24).
+ * @return 1 nếu hợp lệ, 0 nếu không hợp lệ.
+ */
 int valid_name(const char *s) {
     size_t n = strlen(s);
     if (n == 0 || n > 24) return 0;
@@ -211,6 +301,14 @@ int valid_name(const char *s) {
     return 1;
 }
 
+/**
+ * @brief Kiểm tra client `i` có lời mời thách đấu nào đang hoạt động (nhận hoặc gửi) không.
+ *
+ * Dùng để chặn các thao tác xung đột trạng thái như bắt đầu ván với AI khi còn lời mời treo.
+ *
+ * @param i Chỉ số slot client cần kiểm tra.
+ * @return 1 nếu còn ít nhất một lời mời đang mở, 0 nếu không có.
+ */
 int lobby_has_invite(int i) {
     for (int m = 0; m < MAX_PENDING_INVITES; m++) {
         if (clients[i].invites[m].active) return 1;
@@ -224,13 +322,27 @@ int lobby_has_invite(int i) {
     return 0;
 }
 
-/* Dinh tuyen mot ban tin JSON hop le tu client i toi ham xu ly tuong ung. */
+/**
+ * @brief Định tuyến một bản tin JSON đã tách khung từ client `i` tới handler tương ứng.
+ *
+ * Luồng xử lý theo thứ tự bước:
+ *   - Bước 0: Lệnh xác thực tài khoản/khôi phục phiên (`REGISTER`, `LOGIN`, `RESUME`).
+ *   - Bước 1: Định danh khách (`HELLO`) — bắt buộc trước mọi lệnh nghiệp vụ.
+ *   - Bước 2: Tiện ích kết nối (`PONG`, `PING`, `LIST`, `SERVER_STATS`).
+ *   - Bước 3: Gửi lời thách đấu (`CHALLENGE`) có kiểm tra hàng đợi, trùng lặp, FEN và đồng hồ.
+ *   - Bước 4: Phản hồi lời mời (`ACCEPT`/`DECLINE`) và tạo phòng chơi 1-1.
+ *   - Bước 5: Ủy quyền lệnh trong ván/AI/hồ sơ/lịch sử sang `match.c`.
+ *   - Bước 6: Ủy quyền lệnh mở rộng sang UDP spectator, giải đấu và matchmaking.
+ *
+ * @param i Chỉ số slot client gửi bản tin.
+ * @param req Đối tượng JSON yêu cầu đã giải mã hợp lệ.
+ */
 static void handle_request(int i, cJSON *req) {
     Client *c = &clients[i];
     const char *type = json_string(req, "type");
     const char *id = json_string(req, "request_id");
 
-    /* Ghi log moi ban tin mang den (khong bao gio ghi password/session_token). */
+    /* Ghi log mọi bản tin mạng đến (tuyệt đối không ghi password hay session_token). */
     if (strcmp(type, "PING") != 0 && strcmp(type, "PONG") != 0) {
         log_write(LOG_NET, "RECV slot=%d user=%s type=%s req_id=%s",
                   i, c->name[0] ? c->name : "<anon>",
@@ -242,13 +354,13 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 0: Cac lenh xac thuc tai khoan/phien (REGISTER, LOGIN, RESUME). */
+    /* Bước 0: Các lệnh xác thực tài khoản/phiên (REGISTER, LOGIN, RESUME). */
     if (auth_is_command(type)) {
         auth_handle(i, req);
         return;
     }
 
-    /* Buoc 1: Yeu cau dinh danh HELLO truoc moi lenh khac. */
+    /* Bước 1: Yêu cầu định danh HELLO trước mọi lệnh khác. */
     if (strcmp(type, "HELLO") == 0) {
         if (c->name[0]) {
             error(i, "ALREADY_JOINED", req);
@@ -291,7 +403,7 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 2: Cac lenh tien ich, do RTT, phan hoi heartbeat PONG & giam sat tai server. */
+    /* Bước 2: Các lệnh tiện ích, đo RTT, phản hồi heartbeat PONG và giám sát tải server. */
     if (strcmp(type, "PONG") == 0) {
         if (c->awaiting_pong) {
             int64_t rtt_ms = clock_now_ms() - c->ping_sent_ms;
@@ -359,7 +471,7 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 3: Thach dau nguoi choi khac (ho tro hang doi nhieu loi moi theo thu tu). */
+    /* Bước 3: Thách đấu người chơi khác (hỗ trợ hàng đợi nhiều lời mời theo thứ tự). */
     if (strcmp(type, "CHALLENGE") == 0) {
         if (c->room >= 0 || matchmake_is_queued(i)) {
             error(i, "BUSY", req);
@@ -446,7 +558,7 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 4: Phan hoi loi moi (ACCEPT / DECLINE, ho tro chon theo invite_id) va tao phong 1-1. */
+    /* Bước 4: Phản hồi lời mời (ACCEPT / DECLINE, hỗ trợ chọn theo invite_id) và tạo phòng 1-1. */
     if (strcmp(type, "ACCEPT") == 0 || strcmp(type, "DECLINE") == 0) {
         const cJSON *iid = cJSON_GetObjectItemCaseSensitive(req, "invite_id");
         int wanted_id = cJSON_IsNumber(iid) ? iid->valueint : 0;
@@ -507,13 +619,13 @@ static void handle_request(int i, cJSON *req) {
         return;
     }
 
-    /* Buoc 5: Cac lenh trong van dau, AI, goi y, ho so/lich su uy quyen cho match.c. */
+    /* Bước 5: Các lệnh trong ván đấu, AI, gợi ý, hồ sơ/lịch sử ủy quyền cho match.c. */
     if (match_is_command(type)) {
         handle_game(i, req);
         return;
     }
 
-    /* Buoc 6: Dinh tuyen cac nhom lenh mo rong v1.0 sang module rieng cua Khanh & Viet. */
+    /* Bước 6: Định tuyến các nhóm lệnh mở rộng v1.0 sang module UDP, tournament và matchmaking. */
     if (udp_is_tcp_command(type)) {
         udp_handle_tcp(i, &udp_hub, req);
         return;
@@ -530,6 +642,26 @@ static void handle_request(int i, cJSON *req) {
     error(i, "UNKNOWN_COMMAND", req);
 }
 
+/**
+ * @brief Điểm vào chính của TCP server: khởi tạo mạng/DB/UDP và chạy event loop `poll()`.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Đọc tham số dòng lệnh, khởi tạo log, thư viện mạng và cơ sở dữ liệu SQLite.
+ *   - Bước 2: Tạo socket TCP lắng nghe non-blocking (`net_listen`) và mở kênh UDP tại `port + 1`.
+ *   - Bước 3: Khởi tạo bảng `clients[]` và đăng ký signal handler dừng server an toàn.
+ *   - Bước 4: Chạy vòng lặp `poll()` theo dõi listener, các client (kèm `POLLOUT` khi còn
+ *     dữ liệu gửi) và socket UDP; timeout 30ms giúp `match_tick()`/`matchmake_tick()` chạy đều.
+ *   - Bước 5: Nhận dữ liệu UDP khán giả và chấp nhận kết nối TCP mới (gán non-blocking ngay).
+ *   - Bước 6: Đọc/tách khung lệnh, gửi `PING_PROBE` khi client im lặng, kiểm tra
+ *     `HEARTBEAT_TIMEOUT`, hết hạn lời mời, flush hàng đợi gửi và dọn các client
+ *     `closing` (kể cả slow client bị `SEND_OVERFLOW`).
+ *   - Bước 7: Gọi tick định kỳ cho match, matchmaking và UDP hub.
+ *   - Bước 8: Chờ các luồng AI nền kết thúc, đánh dấu ván dở là `aborted` và giải phóng tài nguyên.
+ *
+ * @param argc Số lượng tham số dòng lệnh.
+ * @param argv Mảng tham số: `[IPv4] [port] [database] [log_file]`.
+ * @return 0 nếu tắt bình thường, 1 nếu lỗi tham số hoặc khởi tạo.
+ */
 int main(int argc, char **argv) {
     const char *host = (argc > 1) ? argv[1] : "127.0.0.1";
     const char *db_path = (argc > 3) ? argv[3] : "chess.db";
@@ -542,6 +674,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* Bước 1: Khởi tạo hệ thống log, socket platform và cơ sở dữ liệu SQLite. */
     log_init(log_path);
     if (net_init() != 0 || !storage_open(&db, db_path)) {
         log_write(LOG_ERROR, "Network or database initialization failed");
@@ -549,6 +682,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* Bước 2: Mở socket TCP lắng nghe non-blocking qua net_listen(). */
     socket_t listener = net_listen(host, (unsigned short)port);
     if (listener == NET_INVALID) {
         log_write(LOG_ERROR, "Failed to listen on %s:%ld", host, port);
@@ -557,7 +691,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Mo kenh UDP cho khach vang lai tai cong (port + 1). */
+    /* Mở kênh UDP phát trạng thái cho khách vãng lai tại cổng (port + 1). */
     udp_hub.fd = NET_INVALID;
     if (port < 65535 && udp_hub_init(&udp_hub, host, (unsigned short)(port + 1)) == 0) {
         log_write(LOG_INFO, "UDP spectator channel listening on %s:%ld", host, port + 1);
@@ -565,6 +699,7 @@ int main(int argc, char **argv) {
         log_write(LOG_WARN, "UDP spectator channel disabled (could not bind port %ld)", port + 1);
     }
 
+    /* Bước 3: Khởi tạo trạng thái rỗng cho các slot client và đăng ký tín hiệu tắt an toàn. */
     for (int i = 0; i < MAX_CLIENTS; i++) {
         clients[i].fd = NET_INVALID;
         clients[i].room = -1;
@@ -580,7 +715,7 @@ int main(int argc, char **argv) {
     fflush(stdout);
     log_write(LOG_INFO, "Server listening on %s:%ld (db=%s)", host, port, db_path);
 
-    /* Vong lap event loop chinh: theo doi listener + tat ca client + UDP socket bang poll(). */
+    /* Bước 4: Vòng lặp event loop chính — theo dõi listener + tất cả client + UDP bằng poll(). */
     while (running) {
         net_pollfd fds[MAX_CLIENTS + 2];
         memset(fds, 0, sizeof(fds));
@@ -588,6 +723,7 @@ int main(int argc, char **argv) {
         fds[0].events = POLLIN;
         for (int i = 0; i < MAX_CLIENTS; i++) {
             fds[i + 1].fd = clients[i].fd;
+            /* Chỉ bật POLLOUT khi outbuf còn byte chờ gửi để tránh poll() thức dậy liên tục (busy-wait). */
             fds[i + 1].events = POLLIN | (clients[i].out.size ? POLLOUT : 0);
         }
         unsigned nfds = MAX_CLIENTS + 1;
@@ -602,11 +738,11 @@ int main(int argc, char **argv) {
             break;
         }
 
+        /* Bước 5: Xử lý gói UDP đến và chấp nhận kết nối TCP mới nếu listener có POLLIN. */
         if (udp_hub.fd != NET_INVALID && (fds[MAX_CLIENTS + 1].revents & POLLIN)) {
             udp_hub_poll_recv(&udp_hub);
         }
 
-        /* Chap nhan ket noi moi neu listener co su kien POLLIN. */
         if (fds[0].revents & POLLIN) {
             socket_t fd = accept(listener, NULL, NULL);
             if (fd != NET_INVALID) {
@@ -631,7 +767,7 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* Doc/ghi du lieu va kiem tra timeout cho tung client dang hoat dong. */
+        /* Bước 6: Đọc/ghi dữ liệu, thăm dò heartbeat và dọn client lỗi/closing/SEND_OVERFLOW. */
         for (int i = 0; i < MAX_CLIENTS; i++) {
             Client *c = &clients[i];
             if (c->fd == NET_INVALID) continue;
@@ -663,7 +799,7 @@ int main(int argc, char **argv) {
             time_t inv_now = time(NULL);
             if (!c->name[0] && inv_now - c->connected >= 15) c->closing = 1;
 
-            /* Neu nguoi choi im lang qua nguong -> server chu dong PING tham do; qua han khong tra PONG -> ngat. */
+            /* Bước 6a: Client im lặng quá ngưỡng -> gửi PING_PROBE; quá hạn không nhận PONG -> HEARTBEAT_TIMEOUT. */
             int idle_ping_sec = server_idle_ping_sec();
             int pong_timeout_sec = server_pong_timeout_sec();
             if (!c->closing && c->name[0] && idle_ping_sec > 0) {
@@ -687,6 +823,7 @@ int main(int argc, char **argv) {
                 }
             }
 
+            /* Bước 6b: Hết hạn lời mời quá 30s, đẩy phần dữ liệu còn chờ gửi và ngắt kết nối nếu closing (bao gồm SEND_OVERFLOW). */
             for (int m = 0; m < MAX_PENDING_INVITES; m++) {
                 if (c->invites[m].active && inv_now - c->invites[m].created_at >= 30) {
                     close_invite_slot(i, m, "expired");
@@ -696,15 +833,16 @@ int main(int argc, char **argv) {
             if (c->closing) disconnect_client(i);
         }
 
+        /* Bước 7: Cập nhật định kỳ đồng hồ trận đấu, hàng đợi ghép trận và khán giả UDP hết hạn. */
         time_t now = time(NULL);
         match_tick();
         matchmake_tick(now);
         udp_hub_prune_stale(&udp_hub, now);
     }
 
-    /* Cho cac luong AI nen (neu co) ket thuc truoc khi dong DB va tai nguyen. */
+    /* Bước 8: Chờ các luồng AI nền kết thúc trước khi đóng DB và toàn bộ socket. */
     match_wait_ai_jobs();
-    /* Tat server an toan: danh dau cac van dang do la 'aborted' thay vi tinh thua. */
+    /* Tắt server an toàn: đánh dấu các ván đang dở là 'aborted' thay vì xử thua oan. */
     for (int r = 0; r < MAX_ROOMS; r++) {
         if (rooms[r].active) {
             storage_finish(&db, rooms[r].game, "aborted", "server_shutdown");

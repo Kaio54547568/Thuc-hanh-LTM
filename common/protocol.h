@@ -1,8 +1,11 @@
 /*
- * protocol.h - Dong goi/giai goi khung ban tin TCP (Length-Prefixed JSON)
+ * protocol.h - Đóng gói/giải gói khung bản tin TCP (Length-Prefixed JSON)
  *
- * Chuc nang: tach ranh gioi ban tin tren dong byte TCP bang header 4 byte
- *            do dai (network byte order) va quan ly hang doi gui/nhan khong chan.
+ * Người phụ trách: Tạ Hoàng Việt
+ * Chức năng: tách ranh giới bản tin trên dòng byte TCP bằng header 4 byte độ dài
+ *            (network byte order qua htonl/ntohl) và quản lý hàng đợi gửi/nhận không chặn.
+ * Luồng chính: chiều nhận dùng stream_feed() -> stream_next();
+ *              chiều gửi dùng message() -> stream_queue() -> stream_flush().
  */
 
 #ifndef CHESS_PROTOCOL_H
@@ -11,60 +14,60 @@
 #include "net.h"
 #include "cJSON.h"
 
-#define FRAME_MAX 65536             /* Kich thuoc JSON toi da moi ban tin (64 KB, du cho REPLAY/HISTORY) */
-#define STREAM_CAP (FRAME_MAX * 4)  /* Suc chua bo dem dong (256 KB) tranh ngat slow client qua som */
+#define FRAME_MAX 65536             /* Kích thước JSON tối đa mỗi bản tin (64 KB, đủ cho REPLAY/HISTORY) */
+#define STREAM_CAP (FRAME_MAX * 4)  /* Sức chứa bộ đệm dòng (256 KB) tránh ngắt client chậm quá sớm */
 
-/* Bo dem dong byte cho mot chieu doc hoac ghi cua socket TCP. */
+/* Bộ đệm dòng byte cho một chiều đọc hoặc ghi của socket TCP. */
 typedef struct {
-    unsigned char data[STREAM_CAP]; /* Vung nho luu byte cho xu ly / cho gui */
-    size_t size;                    /* So byte hop le hien co trong data */
+    unsigned char data[STREAM_CAP]; /* Vùng nhớ lưu byte chờ tách khung hoặc chờ gửi */
+    size_t size;                    /* Số byte hợp lệ hiện có trong data */
 } Stream;
 
 /**
- * @brief Nap them byte tho nhan tu socket vao bo dem Stream.
- * @param s Con tro Stream dich.
- * @param bytes Du lieu byte vua doc duoc.
- * @param count So byte can nap.
- * @return 0 neu thanh cong, -1 neu bo dem Stream bi tran (vuot STREAM_CAP).
+ * @brief Nạp thêm byte thô nhận từ socket vào bộ đệm Stream.
+ * @param s Con trỏ Stream đích.
+ * @param bytes Dữ liệu byte vừa đọc được.
+ * @param count Số byte cần nạp.
+ * @return 0 nếu thành công, -1 nếu bộ đệm Stream bị tràn (vượt STREAM_CAP).
  */
 int stream_feed(Stream *s, const void *bytes, size_t count);
 
 /**
- * @brief Tach va parse ban tin JSON tiep theo tu Stream neu da du byte.
- * @param s Con tro Stream dau vao.
- * @param json Con tro nhan doi tuong cJSON (caller phai goi cJSON_Delete khi tra ve 1).
- * @return 1 neu tach duoc 1 JSON object hop le, 0 neu chua du byte, -1 neu khung/JSON sai.
+ * @brief Tách và phân tích bản tin JSON tiếp theo từ Stream nếu đã nhận đủ byte.
+ * @param s Con trỏ Stream đầu vào.
+ * @param json Con trỏ nhận đối tượng cJSON (bên gọi phải gọi cJSON_Delete khi trả về 1).
+ * @return 1 nếu tách được 1 JSON object hợp lệ, 0 nếu chưa đủ byte, -1 nếu khung hoặc JSON sai.
  */
 int stream_next(Stream *s, cJSON **json);
 
 /**
- * @brief Dong goi mot cJSON object thanh frame (4-byte big-endian + JSON) vao Stream gui.
- * @param s Con tro Stream dau ra.
- * @param json Doi tuong JSON can gui.
- * @return 0 neu xep hang thanh cong, -1 neu JSON qua dai hoac tran hang doi gui.
+ * @brief Đóng gói một đối tượng cJSON thành frame (4-byte big-endian + JSON) vào Stream gửi.
+ * @param s Con trỏ Stream đầu ra.
+ * @param json Đối tượng JSON cần gửi.
+ * @return 0 nếu xếp hàng thành công, -1 nếu JSON quá dài hoặc tràn hàng đợi gửi.
  */
 int stream_queue(Stream *s, const cJSON *json);
 
 /**
- * @brief Day du lieu con ton trong Stream ra socket TCP o che do non-blocking.
- * @param s Con tro Stream gui.
- * @param fd Socket TCP dich.
- * @return 0 neu da gui het hoac dang cho kernel san sang (would block), -1 neu mat ket noi.
+ * @brief Đẩy dữ liệu còn tồn trong Stream ra socket TCP ở chế độ non-blocking.
+ * @param s Con trỏ Stream gửi.
+ * @param fd Socket TCP đích.
+ * @return 0 nếu đã gửi hết hoặc đang chờ kernel sẵn sàng (would block), -1 nếu mất kết nối.
  */
 int stream_flush(Stream *s, socket_t fd);
 
 /**
- * @brief Lay an toan gia tri chuoi cua mot khoa trong JSON object.
- * @param j Doi tuong cJSON.
- * @param key Ten khoa can doc.
- * @return Chuoi gia tri neu hop le, nguoc lai tra ve "" (khong bao gio NULL).
+ * @brief Lấy an toàn giá trị chuỗi của một khóa trong JSON object.
+ * @param j Đối tượng cJSON.
+ * @param key Tên khóa cần đọc.
+ * @return Chuỗi giá trị nếu hợp lệ, ngược lại trả về "" (không bao giờ trả NULL).
  */
 const char *json_string(const cJSON *j, const char *key);
 
 /**
- * @brief Tao nhanh mot JSON object ban tin moi voi truong "type".
- * @param type Ten loai ban tin (vd "HELLO", "MOVE", "STATE").
- * @return Con tro cJSON moi cap phat (caller chiu trach nhiem cJSON_Delete).
+ * @brief Tạo nhanh một JSON object bản tin mới với trường "type".
+ * @param type Tên loại bản tin (ví dụ "HELLO", "MOVE", "STATE").
+ * @return Con trỏ cJSON mới cấp phát (bên gọi chịu trách nhiệm gọi cJSON_Delete).
  */
 cJSON *message(const char *type);
 

@@ -1,8 +1,14 @@
 /*
- * client/ui_board.c - Giao dien ban co 8x8, dong ho, eval bar, lich su nuoc di, chat & dieu khien
+ * client/ui_board.c - Giao diện bàn cờ 8x8, đồng hồ, thanh đánh giá, lịch sử nước đi, chat & điều khiển
  *
- * Nguyen tac: client khong tu phan quyet nuoc di hop le; chi gui MOVE va cap nhat giao dien
- *             hoan toan theo STATE / LEGAL_MOVES_LIST / HINT_RESULT xac nhan tu server.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích: dựng khu vực chơi cờ chính trên GTK 4 và hiển thị phản hồi trực quan từ server.
+ * Nguyên tắc: client không tự phán quyết nước đi hợp lệ; chỉ gửi lệnh MOVE và cập nhật giao diện
+ *             hoàn toàn theo STATE / LEGAL_MOVES_LIST / HINT_RESULT đã được server xác nhận.
+ * Luồng xử lý chính:
+ *   - Bước 1: Tạo lưới 64 ô cờ, lớp phủ animation Cairo/Pango, đồng hồ, thanh eval và cột chat/lịch sử.
+ *   - Bước 2: Người dùng chọn quân -> gửi LEGAL_MOVES -> chọn ô đích -> gửi MOVE (kèm ký tự phong cấp).
+ *   - Bước 3: Server phản hồi STATE -> xếp hàng animation trượt quân, vẽ lại bàn cờ và đồng bộ đồng hồ.
  */
 
 #include "app.h"
@@ -10,35 +16,44 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ANIM_QUEUE_CAP 8
-#define ANIM_SLIDE_US  220000
+#define ANIM_QUEUE_CAP 8      /* Số bước hoạt ảnh trượt quân tối đa giữ trong hàng đợi vòng */
+#define ANIM_SLIDE_US  220000 /* Thời lượng trượt một quân cờ tính bằng micro-giây (220 ms) */
 
+/* Một bước hoạt ảnh trượt quân cờ từ ô nguồn tới ô đích. */
 typedef struct {
-    char prev_board[65];
-    char next_board[65];
-    int from_sq;
-    int to_sq;
-    char piece;
-    gint64 delay_us;
-    gint64 duration_us;
+    char prev_board[65]; /* Thế cờ trước nước đi (64 ô + '\0') */
+    char next_board[65]; /* Thế cờ sau nước đi (64 ô + '\0') */
+    int from_sq;         /* Chỉ số ô xuất phát (0..63, a8 = 0) */
+    int to_sq;           /* Chỉ số ô đích (0..63) */
+    char piece;          /* Ký tự quân cờ đang di chuyển theo chuẩn FEN */
+    gint64 delay_us;     /* Độ trễ trước khi bắt đầu trượt (micro-giây) */
+    gint64 duration_us;  /* Thời lượng thực hiện bước trượt (micro-giây) */
 } AnimStep;
 
+/* Trạng thái hàng đợi hoạt ảnh và timer vẽ lớp phủ Cairo. */
 static struct {
-    GtkWidget *layer;
-    AnimStep q[ANIM_QUEUE_CAP];
-    int head;
-    int count;
-    gboolean active;
-    gboolean in_slide;
-    gint64 step_start_us;
-    guint timer_id;
+    GtkWidget *layer;        /* GtkDrawingArea trong suốt phủ lên lưới bàn cờ */
+    AnimStep q[ANIM_QUEUE_CAP]; /* Hàng đợi vòng các bước hoạt ảnh chờ phát */
+    int head;                /* Vị trí bước đang phát ở đầu hàng đợi */
+    int count;               /* Số bước hiện có trong hàng đợi */
+    gboolean active;         /* TRUE khi có chuỗi hoạt ảnh đang chạy */
+    gboolean in_slide;       /* TRUE khi đã qua delay và quân đang trượt */
+    gint64 step_start_us;    /* Mốc thời gian monotonic lúc bắt đầu bước hiện tại */
+    guint timer_id;          /* ID timer GLib 16 ms (~60 FPS), 0 nếu đã dừng */
 } anim;
 
+/* Cờ và tham chiếu widget nội bộ phục vụ cập nhật nhanh và đổi ngôn ngữ. */
 static gboolean board_check_active = FALSE;
 static GString *move_log_buf = NULL;
 static GtkWidget *lbl_promote = NULL, *lbl_moves = NULL, *lbl_chat = NULL;
 static GtkWidget *chat_scroll = NULL, *chat_row = NULL;
 
+/**
+ * @brief Chuyển ký tự quân cờ theo chuẩn FEN sang ký hiệu Unicode để hiển thị trên bàn cờ.
+ *
+ * @param p Ký tự quân cờ (chữ hoa là Trắng, chữ thường là Đen).
+ * @return Chuỗi ký hiệu Unicode tương ứng, hoặc chuỗi rỗng nếu ô trống/không hợp lệ.
+ */
 const char *ui_piece_symbol(char p) {
     switch (p) {
     case 'K': return "♔";
@@ -57,6 +72,12 @@ const char *ui_piece_symbol(char p) {
     }
 }
 
+/**
+ * @brief Giải mã phần bố cục quân cờ của chuỗi FEN thành mảng 64 ô phẳng.
+ *
+ * @param fen Chuỗi FEN đầy đủ hoặc chỉ phần bố cục bàn cờ.
+ * @param out Mảng đầu ra 64 byte (a8 ở chỉ số 0, ô trống ký hiệu '.').
+ */
 void ui_fen_to_board(const char *fen, char out[64]) {
     memset(out, '.', 64);
     if (!fen || !*fen) return;
@@ -71,6 +92,12 @@ void ui_fen_to_board(const char *fen, char out[64]) {
     }
 }
 
+/**
+ * @brief Nối thêm một dòng văn bản vào cuối GtkTextView.
+ *
+ * @param tv Con trỏ widget GtkTextView cần ghi (bỏ qua nếu NULL).
+ * @param line Chuỗi văn bản cần chèn vào cuối bộ đệm.
+ */
 void ui_append_text_view(GtkWidget *tv, const char *line) {
     if (!tv) return;
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv));
@@ -79,6 +106,16 @@ void ui_append_text_view(GtkWidget *tv, const char *line) {
     gtk_text_buffer_insert(buf, &end, line, -1);
 }
 
+/**
+ * @brief Định dạng thời gian còn lại (mili-giây) thành chuỗi đồng hồ dễ đọc.
+ *
+ * Khi còn dưới 10 giây sẽ hiển thị thêm phần thập phân giây để người chơi dễ căn nước cờ.
+ *
+ * @param ms Thời gian còn lại tính bằng mili-giây.
+ * @param timed TRUE nếu ván cờ có giới hạn thời gian.
+ * @param out Bộ đệm chuỗi đầu ra.
+ * @param cap Kích thước bộ đệm đầu ra.
+ */
 static void format_clock_ms(gint64 ms, gboolean timed, char *out, size_t cap) {
     if (!timed) {
         g_snprintf(out, cap, "%s", tr(T_UNTIMED));
@@ -93,6 +130,12 @@ static void format_clock_ms(gint64 ms, gboolean timed, char *out, size_t cap) {
     g_snprintf(out, cap, "%02d:%02d", (int)(total_sec / 60), (int)(total_sec % 60));
 }
 
+/**
+ * @brief Cập nhật nội dung và trạng thái nổi bật (clock-active) của hai đồng hồ trên/dưới.
+ *
+ * Đồng hồ bên đang tới lượt được trừ nội suy theo thời gian monotonic kể từ lần đồng bộ
+ * STATE gần nhất để hiển thị mượt mà giữa các gói tin mạng.
+ */
 void ui_board_update_clocks(void) {
     if (!app.clock_top || !app.clock_bottom) return;
 
@@ -134,13 +177,13 @@ void ui_board_update_clocks(void) {
 }
 
 /**
- * @brief Cap nhat trang thai hien thi (visible) va tuong tac (sensitive) cua cac nut
- *        va khu vuc chat theo che do choi (PvP / AI / sau van).
+ * @brief Cập nhật trạng thái hiển thị (visible) và tương tác (sensitive) của các nút
+ *        và khu vực chat theo chế độ chơi (PvP / AI / sau ván).
  *
- * Chi hien thi cac nut hop le voi ngu canh:
- *   - Goi y (Hint): chi xuat hien khi dang choi che do vs_ai.
- *   - Hoa / Chat: an trong che do vs_ai.
- *   - Dau lai (Rematch): chi xuat hien sau khi van PvP ket thuc.
+ * Chỉ hiển thị các nút hợp lệ với ngữ cảnh:
+ *   - Gợi ý (Hint): chỉ xuất hiện khi đang chơi chế độ vs_ai.
+ *   - Hòa / Chat: ẩn trong chế độ vs_ai.
+ *   - Đấu lại (Rematch): chỉ xuất hiện sau khi ván PvP kết thúc.
  */
 void ui_board_update_controls(void) {
     gboolean in_game = app.connected && app.playing;
@@ -199,6 +242,7 @@ void ui_board_update_controls(void) {
     if (app.chat_send) gtk_widget_set_sensitive(app.chat_send, show_chat_input);
     if (app.chat_entry) gtk_widget_set_sensitive(app.chat_entry, show_chat_input);
 
+    /* Quy đổi điểm centipawn về [0.04, 0.96] để thanh đánh giá không bao giờ biến mất hẳn. */
     if (app.eval_bar && app.eval_label) {
         double frac = 0.5 + (double)app.last_eval_cp / 1600.0;
         if (frac < 0.04) frac = 0.04;
@@ -215,6 +259,9 @@ void ui_board_update_controls(void) {
     }
 }
 
+/**
+ * @brief Xóa trắng bộ đệm nội bộ và khung hiển thị lịch sử nước đi khi bắt đầu ván mới.
+ */
 void ui_board_reset_moves(void) {
     if (!move_log_buf) move_log_buf = g_string_new("");
     g_string_truncate(move_log_buf, 0);
@@ -223,6 +270,12 @@ void ui_board_reset_moves(void) {
     }
 }
 
+/**
+ * @brief Ghi nối một nước đi UCI vào danh sách theo định dạng cặp nước (1. e2e4 e7e5).
+ *
+ * @param ply Số thứ tự nửa nước đi (bắt đầu từ 1; lẻ là Trắng, chẵn là Đen).
+ * @param uci Chuỗi nước đi theo chuẩn UCI.
+ */
 void ui_board_append_move(int ply, const char *uci) {
     if (!uci || !*uci || ply <= 0) return;
     if (!move_log_buf) move_log_buf = g_string_new("");
@@ -237,12 +290,24 @@ void ui_board_append_move(int ply, const char *uci) {
     }
 }
 
+/**
+ * @brief Nối một tin nhắn chat trong trận vào khung chat bàn cờ.
+ *
+ * @param from Tên người gửi.
+ * @param text Nội dung tin nhắn.
+ */
 void ui_board_append_chat(const char *from, const char *text) {
     char line[600];
     g_snprintf(line, sizeof(line), "[%s]: %s\n", from, text);
     ui_append_text_view(app.chat_view, line);
 }
 
+/**
+ * @brief Callback sao chép nội dung PGN vào clipboard của hệ thống.
+ *
+ * @param button Nút bấm kích hoạt sự kiện.
+ * @param data Chuỗi PGN được đính kèm vòng đời theo cửa sổ hộp thoại.
+ */
 static void on_copy_pgn(GtkButton *button, gpointer data) {
     (void)button;
     const char *pgn = (const char *)data;
@@ -251,11 +316,22 @@ static void on_copy_pgn(GtkButton *button, gpointer data) {
     client_set_status(tr(T_ST_PGN_COPIED));
 }
 
+/**
+ * @brief Callback đóng cửa sổ hộp thoại phụ (PGN, xác nhận xin thua).
+ *
+ * @param button Nút đóng/hủy được nhấn.
+ * @param dialog Con trỏ GtkWindow cần hủy.
+ */
 static void on_close_dialog(GtkButton *button, gpointer dialog) {
     (void)button;
     gtk_window_destroy(GTK_WINDOW(dialog));
 }
 
+/**
+ * @brief Mở hộp thoại hiển thị biên bản PGN kèm nút sao chép vào clipboard.
+ *
+ * @param pgn Chuỗi PGN đầy đủ nhận từ server.
+ */
 void ui_board_show_pgn_dialog(const char *pgn) {
     GtkWidget *dialog = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(dialog), tr(T_DLG_PGN_TITLE));
@@ -288,6 +364,7 @@ void ui_board_show_pgn_dialog(const char *pgn) {
     gtk_box_append(GTK_BOX(actions), close_btn);
     gtk_box_append(GTK_BOX(box), actions);
 
+    /* Gắn bản sao PGN vào đối tượng dialog để GLib tự giải phóng khi cửa sổ bị đóng. */
     g_object_set_data_full(G_OBJECT(dialog), "pgn-copy", g_strdup(pgn), g_free);
     g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_copy_pgn),
                      g_object_get_data(G_OBJECT(dialog), "pgn-copy"));
@@ -295,10 +372,24 @@ void ui_board_show_pgn_dialog(const char *pgn) {
     gtk_window_present(GTK_WINDOW(dialog));
 }
 
+/**
+ * @brief Đặt cờ báo hiệu Vua đang bị chiếu để tô viền cảnh báo khi vẽ bàn cờ.
+ *
+ * @param in_check TRUE nếu bên tới lượt đang bị chiếu.
+ */
 void ui_board_set_check_flag(gboolean in_check) {
     board_check_active = in_check;
 }
 
+/**
+ * @brief Hàm vẽ lớp phủ hoạt ảnh bằng Cairo + Pango cho quân cờ đang trượt trên bàn cờ.
+ *
+ * @param area Vùng vẽ lớp phủ hoạt ảnh.
+ * @param cr Ngữ cảnh vẽ Cairo.
+ * @param width Chiều rộng vùng vẽ (pixel).
+ * @param height Chiều cao vùng vẽ (pixel).
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void draw_anim_layer(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
     (void)data;
     if (!anim.active || !anim.in_slide || anim.count <= 0 || width <= 0 || height <= 0) return;
@@ -313,7 +404,7 @@ static void draw_anim_layer(GtkDrawingArea *area, cairo_t *cr, int width, int he
     if (t < 0.0) t = 0.0;
     if (t > 1.0) t = 1.0;
 
-    /* Duong cong ease-out bac 3 giup quan co khoi hanh nhanh va ha canh em ai. */
+    /* Đường cong ease-out bậc 3 giúp quân cờ khởi hành nhanh và hạ cánh êm ái. */
     double inv = 1.0 - t;
     double ease = 1.0 - inv * inv * inv;
 
@@ -345,6 +436,7 @@ static void draw_anim_layer(GtkDrawingArea *area, cairo_t *cr, int width, int he
     double px = x + (cell_w - (double)lw) * 0.5;
     double py = y + (cell_h - (double)lh) * 0.5;
 
+    /* Đổ bóng nhẹ phía dưới để quân đang bay tách biệt rõ khỏi mặt bàn cờ. */
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.28);
     cairo_move_to(cr, px + 2.0, py + 3.0);
     pango_cairo_show_layout(cr, layout);
@@ -355,6 +447,15 @@ static void draw_anim_layer(GtkDrawingArea *area, cairo_t *cr, int width, int he
     g_object_unref(layout);
 }
 
+/**
+ * @brief Timer cập nhật từng khung hình hoạt ảnh trượt quân (~60 FPS).
+ *
+ * Tự động chuyển sang bước kế tiếp trong hàng đợi khi bước hiện tại hoàn tất, và hủy
+ * timer ngay khi hàng đợi rỗng hoặc cửa sổ đang đóng.
+ *
+ * @param data Dữ liệu người dùng (không dùng).
+ * @return G_SOURCE_CONTINUE để giữ timer chạy, G_SOURCE_REMOVE để dừng.
+ */
 static gboolean on_anim_tick(gpointer data) {
     (void)data;
     if (app.closing || !anim.active || anim.count <= 0) {
@@ -393,6 +494,9 @@ static gboolean on_anim_tick(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/**
+ * @brief Hủy timer và làm sạch toàn bộ hàng đợi hoạt ảnh hiện tại.
+ */
 void ui_board_clear_anim(void) {
     if (anim.timer_id) {
         g_source_remove(anim.timer_id);
@@ -405,6 +509,15 @@ void ui_board_clear_anim(void) {
     if (anim.layer) gtk_widget_queue_draw(anim.layer);
 }
 
+/**
+ * @brief Đưa một bước hoạt ảnh trượt quân vào hàng đợi vòng và khởi động timer nếu chưa chạy.
+ *
+ * @param prev_board Thế cờ trước nước đi (65 byte).
+ * @param next_board Thế cờ sau nước đi (65 byte).
+ * @param from_sq Chỉ số ô nguồn (0..63).
+ * @param to_sq Chỉ số ô đích (0..63).
+ * @param delay_ms Độ trễ trước khi bắt đầu trượt (mili-giây, hữu ích cho nước đi liên tiếp).
+ */
 void ui_board_queue_move_anim(const char *prev_board, const char *next_board,
                               int from_sq, int to_sq, int delay_ms) {
     if (!anim.layer || !prev_board || !next_board) return;
@@ -433,6 +546,12 @@ void ui_board_queue_move_anim(const char *prev_board, const char *next_board,
     }
 }
 
+/**
+ * @brief Vẽ lại toàn bộ 64 nút ô cờ kèm các lớp CSS trạng thái (chọn, nước vừa đi, chiếu, gợi ý).
+ *
+ * Khi hoạt ảnh đang trượt, ẩn quân tại ô đích trên lưới nút để tránh hiện tượng vẽ đè
+ * hai bản quân cờ cùng lúc (một bản tĩnh, một bản đang trượt trên lớp phủ Cairo).
+ */
 void ui_render_board(void) {
     char check_king = (!strcmp(app.turn, "black")) ? 'k' : 'K';
     const char *disp_board = app.board;
@@ -449,7 +568,7 @@ void ui_render_board(void) {
             hl_from = st->from_sq;
             hl_to = st->to_sq;
         }
-        /* Giu chu Vua khong nhap nhay do qua som truoc khi quan cuoi cung ha canh. */
+        /* Giữ chữ Vua không nhấp nháy đỏ quá sớm trước khi quân cuối cùng hạ cánh. */
         if (anim.count > 1) show_check = FALSE;
     }
 
@@ -495,6 +614,18 @@ void ui_render_board(void) {
     ui_board_update_clocks();
 }
 
+/**
+ * @brief Callback xử lý thao tác nhấn một ô trên bàn cờ.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra trạng thái ván (đã kết nối, không tạm dừng, đúng lượt của mình).
+ *   - Bước 2: Nếu nhấn quân mình -> chọn ô và gửi LEGAL_MOVES để server trả danh sách ô đích.
+ *   - Bước 3: Nếu nhấn ô đích sau khi đã chọn quân -> ghép chuỗi UCI (kèm ký tự phong cấp),
+ *             gửi MOVE lên server và xóa trạng thái chọn cục bộ.
+ *
+ * @param button Nút ô cờ được nhấn.
+ * @param user Chỉ số ô theo góc nhìn hiện tại (view 0..63).
+ */
 static void on_square(GtkButton *button, gpointer user) {
     (void)button;
     int view = GPOINTER_TO_INT(user);
@@ -552,6 +683,12 @@ static void on_square(GtkButton *button, gpointer user) {
     client_set_status(tr(T_ST_MOVE_SENT));
 }
 
+/**
+ * @brief Callback xác nhận xin thua sau khi người chơi đồng ý trong hộp thoại.
+ *
+ * @param button Nút xác nhận xin thua.
+ * @param dialog Hộp thoại xác nhận cần đóng sau khi gửi lệnh.
+ */
 static void resign_confirm(GtkButton *button, gpointer dialog) {
     (void)button;
     if (app.playing) {
@@ -562,6 +699,12 @@ static void resign_confirm(GtkButton *button, gpointer dialog) {
     gtk_window_destroy(GTK_WINDOW(dialog));
 }
 
+/**
+ * @brief Mở hộp thoại modal xác nhận xin thua để tránh thao tác bấm nhầm.
+ *
+ * @param button Nút Xin thua trên thanh điều khiển.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_resign(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
@@ -588,6 +731,12 @@ static void on_resign(GtkButton *button, gpointer data) {
     gtk_window_present(GTK_WINDOW(dialog));
 }
 
+/**
+ * @brief Callback gửi các lệnh phòng đơn giản (cầu hòa, tạm dừng, tiếp tục, đấu lại, gợi ý).
+ *
+ * @param button Nút điều khiển được nhấn.
+ * @param data Tên lệnh giao thức (ví dụ "DRAW_OFFER", "REMATCH_REQ").
+ */
 static void on_room_simple_cmd(GtkButton *button, gpointer data) {
     (void)button;
     const char *cmd = (const char *)data;
@@ -598,6 +747,12 @@ static void on_room_simple_cmd(GtkButton *button, gpointer data) {
     client_send_command(j);
 }
 
+/**
+ * @brief Callback yêu cầu server xuất biên bản PGN cho ván đang chơi hoặc ván vừa kết thúc.
+ *
+ * @param button Nút xuất PGN.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_export_pgn(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
@@ -608,6 +763,12 @@ static void on_export_pgn(GtkButton *button, gpointer data) {
     client_send_command(j);
 }
 
+/**
+ * @brief Callback phản hồi (Đồng ý / Từ chối) banner lời mời Hòa, Tạm dừng hoặc Đấu lại.
+ *
+ * @param button Nút Đồng ý hoặc Từ chối trên banner.
+ * @param data Giá trị nguyên khác 0 nếu đồng ý, 0 nếu từ chối.
+ */
 static void on_offer_reply(GtkButton *button, gpointer data) {
     (void)button;
     gboolean accept = GPOINTER_TO_INT(data) != 0;
@@ -630,6 +791,12 @@ static void on_offer_reply(GtkButton *button, gpointer data) {
     gtk_widget_set_visible(app.offer_banner, FALSE);
 }
 
+/**
+ * @brief Callback gửi tin nhắn chat trong trận lên kênh "match".
+ *
+ * @param widget Nút Gửi hoặc ô nhập liệu (sự kiện activate khi nhấn Enter).
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_send_chat(GtkWidget *widget, gpointer data) {
     (void)widget;
     (void)data;
@@ -644,11 +811,17 @@ static void on_send_chat(GtkWidget *widget, gpointer data) {
     gtk_editable_set_text(GTK_EDITABLE(app.chat_entry), "");
 }
 
+/**
+ * @brief Xây dựng toàn bộ panel chơi cờ gồm bàn cờ 8x8, lớp phủ animation, đồng hồ,
+ *        thanh công cụ, banner lời mời, lịch sử nước đi và chat trong trận.
+ *
+ * @return Widget gốc của panel bàn cờ để gắn vào cửa sổ chính.
+ */
 GtkWidget *ui_build_board_panel(void) {
     GtkWidget *main_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
     gtk_widget_set_hexpand(main_row, TRUE);
 
-    /* Cot trai: Dong ho tren + Ban co + Dong ho duoi + Dieu khien + Banner loi moi. */
+    /* Cột trái: Đồng hồ trên + Bàn cờ + Đồng hồ dưới + Điều khiển + Banner lời mời. */
     GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_hexpand(left, TRUE);
     gtk_box_append(GTK_BOX(main_row), left);
@@ -673,6 +846,7 @@ GtkWidget *ui_build_board_panel(void) {
     gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
     gtk_overlay_set_child(GTK_OVERLAY(overlay), grid);
 
+    /* Tắt bắt sự kiện chuột trên lớp phủ hoạt ảnh để người chơi click xuyên xuống các ô cờ. */
     anim.layer = gtk_drawing_area_new();
     gtk_widget_set_can_target(anim.layer, FALSE);
     gtk_widget_set_hexpand(anim.layer, TRUE);
@@ -736,7 +910,7 @@ GtkWidget *ui_build_board_panel(void) {
     g_signal_connect(app.hint_btn, "clicked", G_CALLBACK(on_room_simple_cmd), "HINT");
     g_signal_connect(app.pgn_btn, "clicked", G_CALLBACK(on_export_pgn), NULL);
 
-    /* Banner xac nhan khi doi thu moi Hoa / Tam dung / Dau lai. */
+    /* Banner xác nhận khi đối thủ mời Hòa / Tạm dừng / Đấu lại. */
     app.offer_banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(app.offer_banner, "panel");
     app.offer_label = ui_label("");
@@ -755,7 +929,7 @@ GtkWidget *ui_build_board_panel(void) {
     app.result = ui_label("");
     gtk_box_append(GTK_BOX(left), app.result);
 
-    /* Cot giua hep: Lich su nuoc di & Match Chat. */
+    /* Cột giữa hẹp: Lịch sử nước đi & Match Chat. */
     GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_size_request(mid, 210, -1);
     gtk_widget_add_css_class(mid, "panel");
@@ -799,6 +973,9 @@ GtkWidget *ui_build_board_panel(void) {
     return main_row;
 }
 
+/**
+ * @brief Cập nhật toàn bộ nhãn, placeholder và lựa chọn dropdown trên panel bàn cờ khi đổi ngôn ngữ.
+ */
 void ui_board_apply_lang(void) {
     if (lbl_promote) gtk_label_set_text(GTK_LABEL(lbl_promote), tr(T_LBL_PROMOTE));
     const char *choices[] = {tr(T_PROMO_Q), tr(T_PROMO_R), tr(T_PROMO_B), tr(T_PROMO_N), NULL};

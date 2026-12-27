@@ -1,15 +1,20 @@
 /*
- * client/ui_tournament.c - Giao dien Khach xem UDP (Spectator) & Giai dau Knockout (Loc phu trach)
+ * client/ui_tournament.c - Giao diện Khách xem UDP (Spectator) & Giải đấu Knockout
  *
- * Chuc nang:
- *   - LIST_ROOMS / WATCH_JOIN / WATCH_LEAVE / UDP_STATE / CHAT(spectator): xem tran live qua UDP.
- *   - TOURNAMENT_LIST / CREATE / JOIN / LEAVE / START / TOURNAMENT_STATE: so do nhanh dau Knockout.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích: cung cấp tab theo dõi các ván đang diễn ra qua luồng UDP và quản lý giải đấu loại trực tiếp.
+ * Chức năng & Luồng xử lý chính:
+ *   - Bước 1 (LIST_ROOMS / WATCH_JOIN / WATCH_LEAVE / UDP_STATE): duyệt phòng, nhận trạng thái bàn cờ
+ *            phát trực tiếp qua UDP và trao đổi trên kênh chat khán giả (CHAT spectator).
+ *   - Bước 2 (TOURNAMENT_LIST / CREATE / JOIN / LEAVE / START / TOURNAMENT_STATE): tạo/tham gia giải
+ *            4 hoặc 8 người (tùy chọn điền AI) và hiển thị sơ đồ nhánh đấu Knockout.
  */
 
 #include "app.h"
 #include <stdio.h>
 #include <string.h>
 
+/* Trạng thái toàn bộ tab Khách xem UDP và Giải đấu Knockout. */
 static struct {
     GtkWidget *lbl_spec, *lbl_tourney;
     GtkWidget *rooms_refresh, *watch_leave, *rooms_list, *watch_info;
@@ -18,13 +23,19 @@ static struct {
     GtkWidget *t_name, *t_size, *t_tc, *t_fill_ai, *t_create_btn;
     GtkWidget *t_refresh_btn, *t_join_btn, *t_leave_btn, *t_start_btn;
     GtkWidget *t_list, *t_summary, *t_bracket_view;
-    int watched_room_id;
-    gboolean watch_ended;
-    int selected_tid;
+    int watched_room_id;               /* Mã phòng đang theo dõi qua UDP, 0 nếu chưa xem */
+    gboolean watch_ended;              /* TRUE khi ván đang xem đã có kết quả kết thúc */
+    int selected_tid;                  /* Mã giải đấu đang được chọn trong danh sách */
     char watch_white[25], watch_black[25];
+    /* Bộ đệm JSON giữ dữ liệu gần nhất để dựng lại giao diện ngay khi người dùng đổi ngôn ngữ. */
     cJSON *cached_rooms, *cached_tourneys, *cached_t_state, *cached_watch_state;
 } ut;
 
+/**
+ * @brief Cập nhật ký hiệu quân cờ lên bàn cờ xem trực tiếp (64 nút không tương tác).
+ *
+ * @param board Chuỗi bố cục bàn cờ dài đúng 64 ký tự.
+ */
 static void render_spectator_board(const char *board) {
     if (!board || strlen(board) != 64) return;
     for (int sq = 0; sq < 64; sq++) {
@@ -32,6 +43,12 @@ static void render_spectator_board(const char *board) {
     }
 }
 
+/**
+ * @brief Callback gửi lệnh LIST_ROOMS để làm mới danh sách phòng đang thi đấu.
+ *
+ * @param btn Nút Làm mới phòng.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_refresh_rooms(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -40,6 +57,12 @@ static void on_refresh_rooms(GtkButton *btn, gpointer data) {
 
 static void set_tourney_buttons_enabled(gboolean online);
 
+/**
+ * @brief Callback rời khỏi phòng đang xem (WATCH_LEAVE) và xóa bộ đệm trạng thái xem.
+ *
+ * @param btn Nút Rời xem.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_watch_leave(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -57,6 +80,13 @@ static void on_watch_leave(GtkButton *btn, gpointer data) {
     set_tourney_buttons_enabled(app.connected);
 }
 
+/**
+ * @brief Callback gửi lệnh WATCH_JOIN khi người dùng chọn một phòng từ danh sách.
+ *
+ * @param box GtkListBox danh sách phòng đang chơi.
+ * @param row Dòng phòng vừa được chọn.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_room_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
     (void)box;
     (void)data;
@@ -68,6 +98,12 @@ static void on_room_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data)
     client_send_command(req);
 }
 
+/**
+ * @brief Callback gửi tin nhắn lên kênh chat khán giả ("spectator") của phòng đang xem.
+ *
+ * @param w Nút Gửi hoặc ô nhập liệu (sự kiện activate khi nhấn Enter).
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_send_spec_chat(GtkWidget *w, gpointer data) {
     (void)w;
     (void)data;
@@ -82,6 +118,12 @@ static void on_send_spec_chat(GtkWidget *w, gpointer data) {
     gtk_editable_set_text(GTK_EDITABLE(ut.spec_chat_entry), "");
 }
 
+/**
+ * @brief Callback gửi lệnh TOURNAMENT_CREATE với tên, quy mô (4/8), thể thức và cờ điền AI.
+ *
+ * @param btn Nút Tạo giải.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_t_create(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -98,12 +140,24 @@ static void on_t_create(GtkButton *btn, gpointer data) {
     client_send_command(req);
 }
 
+/**
+ * @brief Callback gửi lệnh TOURNAMENT_LIST để tải lại danh sách giải đấu.
+ *
+ * @param btn Nút Danh sách giải.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_t_refresh(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
     client_send_command(client_command("TOURNAMENT_LIST"));
 }
 
+/**
+ * @brief Callback dùng chung gửi lệnh Tham gia / Rời / Bắt đầu cho giải đấu đang chọn.
+ *
+ * @param btn Nút thao tác giải đấu.
+ * @param data Chuỗi tên lệnh giao thức ("TOURNAMENT_JOIN", "TOURNAMENT_LEAVE", "TOURNAMENT_START").
+ */
 static void on_t_action(GtkButton *btn, gpointer data) {
     (void)btn;
     if (ut.selected_tid <= 0) {
@@ -115,6 +169,13 @@ static void on_t_action(GtkButton *btn, gpointer data) {
     client_send_command(req);
 }
 
+/**
+ * @brief Callback lưu mã giải đấu (selected_tid) khi chọn một dòng trong danh sách giải.
+ *
+ * @param box GtkListBox danh sách giải đấu.
+ * @param row Dòng giải đấu vừa được chọn.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_t_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
     (void)box;
     (void)data;
@@ -122,6 +183,13 @@ static void on_t_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data
     ut.selected_tid = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "tid"));
 }
 
+/**
+ * @brief Đồng bộ trạng thái hiển thị/tương tác của các nút xem UDP, chat khán giả và giải đấu.
+ *
+ * Ẩn khung nhập chat khán giả khi ván đã kết thúc để tránh gửi tin vào phòng đã đóng.
+ *
+ * @param online TRUE khi client đang kết nối tới server.
+ */
 static void set_tourney_buttons_enabled(gboolean online) {
     gboolean watching = online && ut.watched_room_id > 0;
     gboolean can_spec_chat = watching && !ut.watch_ended;
@@ -142,6 +210,11 @@ static void set_tourney_buttons_enabled(gboolean online) {
     if (ut.t_start_btn) gtk_widget_set_sensitive(ut.t_start_btn, online);
 }
 
+/**
+ * @brief Kết xuất tóm tắt giải đấu, danh sách người tham gia và sơ đồ nhánh đấu Knockout.
+ *
+ * @param t Đối tượng JSON trạng thái giải đấu (TOURNAMENT_STATE), có thể NULL.
+ */
 static void render_tournament_bracket(const cJSON *t) {
     if (!t) {
         if (ut.t_summary) gtk_label_set_text(GTK_LABEL(ut.t_summary), tr(T_T_NONE_SELECTED));
@@ -184,10 +257,15 @@ static void render_tournament_bracket(const cJSON *t) {
     g_string_free(txt, TRUE);
 }
 
+/**
+ * @brief Xây dựng giao diện tab Khách xem UDP (nửa trái) và Giải đấu Knockout (nửa phải).
+ *
+ * @return Widget gốc của tab Tournament/Spectator.
+ */
 GtkWidget *ui_build_tournament_panel(void) {
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
 
-    /* Nua trai: Khach xem UDP (Spectator). */
+    /* Nửa trái: Khách xem UDP (Spectator). */
     GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_hexpand(left, TRUE);
     gtk_widget_add_css_class(left, "panel");
@@ -253,7 +331,7 @@ GtkWidget *ui_build_tournament_panel(void) {
     gtk_box_append(GTK_BOX(crow), ut.spec_chat_send);
     gtk_box_append(GTK_BOX(left), crow);
 
-    /* Nua phai: Giai dau Knockout 4/8 nguoi. */
+    /* Nửa phải: Giải đấu Knockout 4/8 người. */
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_size_request(right, 470, -1);
     gtk_widget_add_css_class(right, "panel");
@@ -316,6 +394,11 @@ GtkWidget *ui_build_tournament_panel(void) {
     return root;
 }
 
+/**
+ * @brief Dựng lại danh sách phòng đang thi đấu có thể xem trực tiếp từ mảng JSON.
+ *
+ * @param arr Mảng JSON danh sách phòng từ bản tin ROOMS_LIST (có thể NULL).
+ */
 static void render_rooms_rows(const cJSON *arr) {
     if (!ut.rooms_list) return;
     GtkWidget *child;
@@ -339,6 +422,11 @@ static void render_rooms_rows(const cJSON *arr) {
     }
 }
 
+/**
+ * @brief Dựng lại danh sách các giải đấu hiện có từ mảng JSON.
+ *
+ * @param arr Mảng JSON từ bản tin TOURNAMENT_LIST_DATA (có thể NULL).
+ */
 static void render_tourney_rows(const cJSON *arr) {
     if (!ut.t_list) return;
     GtkWidget *child;
@@ -363,6 +451,9 @@ static void render_tourney_rows(const cJSON *arr) {
     }
 }
 
+/**
+ * @brief Cập nhật nhãn trạng thái xem UDP (mới vào xem, đang phát trực tiếp hoặc đã kết thúc) từ cache.
+ */
 static void render_watch_info_from_cache(void) {
     if (!ut.watch_info) return;
     if (ut.watched_room_id <= 0 || !ut.cached_watch_state) {
@@ -395,6 +486,9 @@ static void render_watch_info_from_cache(void) {
     gtk_label_set_text(GTK_LABEL(ut.watch_info), info);
 }
 
+/**
+ * @brief Cập nhật lại toàn bộ nhãn, dropdown và danh sách đã lưu đệm khi người dùng đổi ngôn ngữ.
+ */
 void ui_tournament_apply_lang(void) {
     if (ut.lbl_spec) gtk_label_set_text(GTK_LABEL(ut.lbl_spec), tr(T_HDR_SPECTATOR));
     if (ut.rooms_refresh) gtk_button_set_label(GTK_BUTTON(ut.rooms_refresh), tr(T_BTN_REFRESH_ROOMS));
@@ -419,6 +513,12 @@ void ui_tournament_apply_lang(void) {
     render_tournament_bracket(ut.cached_t_state);
 }
 
+/**
+ * @brief Phân phối và xử lý các bản tin sự kiện mạng của tab Khách xem UDP và Giải đấu.
+ *
+ * @param type Chuỗi loại bản tin (ví dụ "ROOMS_LIST", "WATCH_OK", "UDP_STATE", "TOURNAMENT_STATE").
+ * @param msg Đối tượng JSON bản tin nhận từ server.
+ */
 void ui_tournament_handle_event(const char *type, const cJSON *msg) {
     if (!strcmp(type, "WELCOME") || !strcmp(type, "AUTH_OK")) {
         set_tourney_buttons_enabled(TRUE);

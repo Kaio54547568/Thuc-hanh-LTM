@@ -1,15 +1,26 @@
 /*
- * storage.c - Cai dat tang luu tru SQLite cho Chess Network Lab
+ * storage.c - Cài đặt tầng lưu trữ SQLite cho Chess Network Lab
  *
- * Chuc nang: tao va nang cap luoc do bang du lieu, dam bao toan ven giao dich
- *            (BEGIN IMMEDIATE / COMMIT / ROLLBACK) va chong SQL injection bang prepared statement.
+ * Người phụ trách: Tạ Hoàng Việt
+ * Mục đích module: khởi tạo và nâng cấp lược đồ 6 bảng SQLite, đảm bảo toàn vẹn
+ *                  dữ liệu đa bảng bằng transaction (BEGIN IMMEDIATE / COMMIT / ROLLBACK)
+ *                  và chống SQL injection bằng prepared statement.
+ * Luồng xử lý chính:
+ *   - storage_open(): mở DB, bật foreign_keys, tạo 6 bảng, chạy migration và dọn ván treo.
+ *   - Nhóm ghi nghiệp vụ (users, games, moves, elo_history): luôn bind tham số an toàn.
+ *   - Nhóm truy vấn (leaderboard, history, replay) và giải đấu (tournaments, matches).
  */
 
 #include "storage.h"
 #include <stdio.h>
 #include <string.h>
 
-/* Thuc thi mot cau lenh SQL khong tra ve tap ket qua va bao loi ra stderr neu that bai. */
+/**
+ * @brief Thực thi một câu lệnh SQL không trả về tập kết quả (DDL/DML nội bộ cố định).
+ * @param s Con trỏ Storage đang mở.
+ * @param sql Chuỗi SQL hằng nội bộ (không ghép dữ liệu người dùng để tránh SQL injection).
+ * @return 1 nếu SQLITE_OK, 0 nếu lỗi và đã in thông báo ra stderr.
+ */
 static int exec_sql(Storage *s, const char *sql) {
     char *error = NULL;
     int rc = sqlite3_exec(s->db, sql, NULL, NULL, &error);
@@ -21,7 +32,13 @@ static int exec_sql(Storage *s, const char *sql) {
     return 1;
 }
 
-/* Sao chep an toan chuoi cot TEXT tu sqlite3_stmt vao buffer co dinh. */
+/**
+ * @brief Sao chép an toàn giá trị cột TEXT từ câu lệnh đã step sang buffer cố định.
+ * @param q Câu lệnh sqlite3_stmt đang trỏ tới dòng kết quả hợp lệ.
+ * @param col Chỉ số cột cần đọc (bắt đầu từ 0).
+ * @param dst Buffer đích nhận chuỗi kết thúc bằng '\0'.
+ * @param cap Dung lượng tối đa của buffer dst (byte).
+ */
 static void copy_col_text(sqlite3_stmt *q, int col, char *dst, size_t cap) {
     const unsigned char *txt = sqlite3_column_text(q, col);
     if (!txt || cap == 0) {
@@ -31,7 +48,14 @@ static void copy_col_text(sqlite3_stmt *q, int col, char *dst, size_t cap) {
     snprintf(dst, cap, "%s", (const char *)txt);
 }
 
-/* Kiem tra va bo sung cot con thieu cho DB cu (migration nhe nhang khi nang cap schema). */
+/**
+ * @brief Kiểm tra và bổ sung cột còn thiếu cho DB cũ (migration nhẹ khi nâng cấp schema).
+ * @param s Con trỏ Storage đang mở.
+ * @param table Tên bảng cần kiểm tra bằng PRAGMA table_info.
+ * @param column Tên cột cần đảm bảo tồn tại.
+ * @param alter_sql Câu lệnh ALTER TABLE ADD COLUMN dùng khi cột chưa tồn tại.
+ * @return 1 nếu cột đã tồn tại hoặc thêm thành công, 0 nếu lỗi DB.
+ */
 static int ensure_column(Storage *s, const char *table, const char *column, const char *alter_sql) {
     char pragma[128];
     snprintf(pragma, sizeof(pragma), "PRAGMA table_info(%s);", table);
@@ -52,15 +76,22 @@ static int ensure_column(Storage *s, const char *table, const char *column, cons
     return exec_sql(s, alter_sql);
 }
 
+/**
+ * @brief Mở file SQLite, khởi tạo/nâng cấp lược đồ 6 bảng và dọn các ván bị treo.
+ * @param s Con trỏ đối tượng Storage cần khởi tạo.
+ * @param path Đường dẫn file DB (hoặc ":memory:" cho unit test).
+ * @return 1 nếu thành công, 0 nếu thất bại (đã đóng handle nếu lỗi giữa chừng).
+ */
 int storage_open(Storage *s, const char *path) {
     s->db = NULL;
+    /* Bước 1: Mở kết nối SQLite và đặt busy_timeout 1000ms để tránh lỗi khóa tạm thời. */
     if (sqlite3_open(path, &s->db) != SQLITE_OK) {
         storage_close(s);
         return 0;
     }
     sqlite3_busy_timeout(s->db, 1000);
 
-    /* Buoc 1: Bat khoa ngoai va khoi tao day du 6 bang du lieu chinh cua he thong. */
+    /* Bước 2: Bật kiểm tra khóa ngoại và tạo đủ 6 bảng cốt lõi của hệ thống nếu chưa có. */
     const char *schema_sql =
         "PRAGMA foreign_keys=ON;"
         "PRAGMA journal_mode=DELETE;"
@@ -143,7 +174,7 @@ int storage_open(Storage *s, const char *path) {
         return 0;
     }
 
-    /* Buoc 2: Tuong thich nguoc neu mo file DB cu tu moc v0.1 (bo sung cot moi neu thieu). */
+    /* Bước 3: Chạy migration tương thích ngược cho file DB cũ (bổ sung cột mới nếu còn thiếu). */
     if (!ensure_column(s, "games", "white_id", "ALTER TABLE games ADD COLUMN white_id INTEGER REFERENCES users(id);") ||
         !ensure_column(s, "games", "black_id", "ALTER TABLE games ADD COLUMN black_id INTEGER REFERENCES users(id);") ||
         !ensure_column(s, "games", "mode", "ALTER TABLE games ADD COLUMN mode TEXT NOT NULL DEFAULT 'pvp';") ||
@@ -161,7 +192,7 @@ int storage_open(Storage *s, const char *path) {
         return 0;
     }
 
-    /* Buoc 3: Danh dau cac van dang do o lan chay truoc la 'aborted' de tranh treo du lieu. */
+    /* Bước 4: Đánh dấu các ván đang chơi dở từ lần chạy trước là 'aborted' để không treo trạng thái. */
     if (!exec_sql(s, "UPDATE games SET result='aborted', reason='server_restart', "
                      "ended_at=CURRENT_TIMESTAMP WHERE result='*';")) {
         storage_close(s);
@@ -170,11 +201,23 @@ int storage_open(Storage *s, const char *path) {
     return 1;
 }
 
+/**
+ * @brief Đóng kết nối SQLite an toàn và đặt lại con trỏ db về NULL.
+ * @param s Con trỏ đối tượng Storage cần đóng.
+ */
 void storage_close(Storage *s) {
     if (s->db) sqlite3_close(s->db);
     s->db = NULL;
 }
 
+/**
+ * @brief Tạo tài khoản người chơi mới bằng prepared statement để chống SQL injection.
+ * @param s Con trỏ Storage.
+ * @param username Tên đăng nhập duy nhất.
+ * @param password_hash Chuỗi băm mật khẩu.
+ * @param initial_elo Điểm Elo khởi tạo (nếu <= 0 sẽ dùng mặc định 1200).
+ * @return user_id (> 0) nếu thành công, 0 nếu trùng tên hoặc lỗi DB.
+ */
 int storage_create_user(Storage *s, const char *username, const char *password_hash, int initial_elo) {
     if (!s || !s->db || !username || !*username || !password_hash || !*password_hash) return 0;
     int elo = initial_elo > 0 ? initial_elo : 1200;
@@ -182,6 +225,7 @@ int storage_create_user(Storage *s, const char *username, const char *password_h
     sqlite3_stmt *q = NULL;
     int id = 0;
     const char *sql = "INSERT INTO users(username, password_hash, elo) VALUES(?, ?, ?)";
+    /* Dùng sqlite3_prepare_v2 + SQLITE_TRANSIENT để tách dữ liệu khỏi cú pháp SQL và an toàn bộ nhớ chuỗi. */
     if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) == SQLITE_OK) {
         sqlite3_bind_text(q, 1, username, -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(q, 2, password_hash, -1, SQLITE_TRANSIENT);
@@ -194,6 +238,13 @@ int storage_create_user(Storage *s, const char *username, const char *password_h
     return id;
 }
 
+/**
+ * @brief Tìm thông tin tài khoản người chơi theo username bằng prepared statement.
+ * @param s Con trỏ Storage.
+ * @param username Tên đăng nhập cần tìm.
+ * @param out Cấu trúc StorageUser nhận kết quả.
+ * @return 1 nếu tìm thấy, 0 nếu không tồn tại hoặc lỗi DB.
+ */
 int storage_find_user(Storage *s, const char *username, StorageUser *out) {
     if (!s || !s->db || !username || !out) return 0;
     memset(out, 0, sizeof(*out));
@@ -220,10 +271,25 @@ int storage_find_user(Storage *s, const char *username, StorageUser *out) {
     return found;
 }
 
+/**
+ * @brief Khởi tạo bản ghi ván đấu mới kèm user_id, chế độ, đồng hồ và Elo đầu trận.
+ * @param s Con trỏ Storage.
+ * @param white_id ID người cầm Trắng trong bảng users (<= 0 sẽ bind NULL cho guest/AI).
+ * @param black_id ID người cầm Đen trong bảng users (<= 0 sẽ bind NULL cho guest/AI).
+ * @param white Tên hiển thị bên Trắng.
+ * @param black Tên hiển thị bên Đen.
+ * @param mode Chế độ chơi (pvp, vs_ai, custom, tournament).
+ * @param time_control Cấu hình đồng hồ (vd "untimed", "3+2").
+ * @param white_elo Elo bên Trắng trước ván (<= 0 sẽ dùng 1200).
+ * @param black_elo Elo bên Đen trước ván (<= 0 sẽ dùng 1200).
+ * @param fen Chuỗi FEN ban đầu của ván cờ.
+ * @return game_id (> 0) nếu thành công, 0 nếu lỗi DB.
+ */
 int storage_start_ex(Storage *s, int white_id, int black_id,
                      const char *white, const char *black,
                      const char *mode, const char *time_control,
                      int white_elo, int black_elo, const char *fen) {
+    /* Bước 1: Kiểm tra con trỏ bắt buộc trước khi mở statement. */
     if (!s || !s->db || !white || !black || !fen) return 0;
 
     sqlite3_stmt *q = NULL;
@@ -232,6 +298,7 @@ int storage_start_ex(Storage *s, int white_id, int black_id,
         "INSERT INTO games(white, black, white_id, black_id, mode, time_control, "
         "white_elo_before, white_elo_after, black_elo_before, black_elo_after, "
         "initial_fen, current_fen) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    /* Bước 2: Dùng prepared statement bind toàn bộ tham số (giá trị <= 0 đổi thành NULL để không vi phạm khóa ngoại users). */
     if (sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) == SQLITE_OK) {
         sqlite3_bind_text(q, 1, white, -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(q, 2, black, -1, SQLITE_TRANSIENT);
@@ -247,6 +314,7 @@ int storage_start_ex(Storage *s, int white_id, int black_id,
         sqlite3_bind_int(q, 10, black_elo > 0 ? black_elo : 1200);
         sqlite3_bind_text(q, 11, fen, -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(q, 12, fen, -1, SQLITE_TRANSIENT);
+        /* Bước 3: Thực thi INSERT và lấy game_id tự tăng vừa sinh. */
         if (sqlite3_step(q) == SQLITE_DONE) {
             ok = (int)sqlite3_last_insert_rowid(s->db);
         }
@@ -255,10 +323,26 @@ int storage_start_ex(Storage *s, int white_id, int black_id,
     return ok;
 }
 
+/**
+ * @brief Khởi tạo ván đấu cơ bản (wrapper gọi storage_start_ex để tương thích v0.1).
+ * @param s Con trỏ Storage.
+ * @param w Tên người cầm quân Trắng.
+ * @param b Tên người cầm quân Đen.
+ * @param fen Chuỗi FEN ban đầu.
+ * @return game_id (> 0) nếu thành công, 0 nếu lỗi DB.
+ */
 int storage_start(Storage *s, const char *w, const char *b, const char *fen) {
     return storage_start_ex(s, 0, 0, w, b, "pvp", "untimed", 1200, 1200, fen);
 }
 
+/**
+ * @brief Cập nhật kết quả kết thúc cho ván đấu đang ở trạng thái '*' (chống ghi đè hai lần).
+ * @param s Con trỏ Storage.
+ * @param game ID ván đấu cần kết thúc.
+ * @param result Kết quả ván ('1-0', '0-1', '1/2-1/2', 'aborted').
+ * @param reason Lý do kết thúc.
+ * @return 1 nếu cập nhật đúng 1 dòng, 0 nếu ván đã kết thúc hoặc lỗi DB.
+ */
 int storage_finish(Storage *s, int game, const char *result, const char *reason) {
     if (!s || !s->db || !result || !reason) return 0;
 
@@ -277,14 +361,29 @@ int storage_finish(Storage *s, int game, const char *result, const char *reason)
     return ok;
 }
 
+/**
+ * @brief Lưu nước đi mở rộng và tùy chọn kết thúc ván trong 1 transaction nguyên tử.
+ * @param s Con trỏ Storage.
+ * @param game ID ván đấu cần ghi.
+ * @param ply Thứ tự nửa nước (1, 2, 3...).
+ * @param uci Ký hiệu nước đi dạng UCI.
+ * @param san Ký hiệu đại số SAN (có thể NULL).
+ * @param fen Trạng thái FEN sau nước đi.
+ * @param time_left_ms Thời gian còn lại của bên vừa đi (ms).
+ * @param eval_cp Điểm đánh giá thế cờ (centipawn).
+ * @param result Kết quả kết thúc ván (NULL nếu ván còn tiếp diễn).
+ * @param reason Lý do kết thúc ván (cần khác NULL khi result khác NULL).
+ * @return 1 nếu commit thành công, 0 nếu lỗi và đã rollback toàn bộ.
+ */
 int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *san,
                     const char *fen, int time_left_ms, int eval_cp,
                     const char *result, const char *reason) {
     if (!s || !s->db || !uci || !fen) return 0;
 
-    /* Boc trong transaction de dam bao moves va games luon dong bo hoan toan. */
+    /* Bước 1: Mở transaction BEGIN IMMEDIATE để khóa ghi và đảm bảo moves, games luôn đồng bộ nguyên tử. */
     if (!exec_sql(s, "BEGIN IMMEDIATE")) return 0;
 
+    /* Bước 2: Chèn bản ghi nước đi mới vào bảng moves bằng prepared statement. */
     sqlite3_stmt *q = NULL;
     int ok = 0;
     const char *ins_sql =
@@ -303,6 +402,7 @@ int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *
     sqlite3_finalize(q);
     q = NULL;
 
+    /* Bước 3: Cập nhật current_fen trên bảng games (chỉ khi ván vẫn đang chơi, result = '*'). */
     if (ok && sqlite3_prepare_v2(s->db, "UPDATE games SET current_fen=? WHERE id=? AND result='*'",
                                  -1, &q, NULL) == SQLITE_OK) {
         sqlite3_bind_text(q, 1, fen, -1, SQLITE_TRANSIENT);
@@ -313,30 +413,55 @@ int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *
     }
     sqlite3_finalize(q);
 
+    /* Bước 4: Nếu nước đi làm ván kết thúc thì cập nhật result/reason ngay trong cùng transaction. */
     if (ok && result) {
         ok = storage_finish(s, game, result, reason);
     }
+    /* Bước 5: Chỉ COMMIT khi mọi bước đều thành công; nếu không thì ROLLBACK để không lệch dữ liệu. */
     if (ok && exec_sql(s, "COMMIT")) return 1;
 
     exec_sql(s, "ROLLBACK");
     return 0;
 }
 
+/**
+ * @brief Lưu nước đi cơ bản (wrapper gọi storage_move_ex với SAN rỗng và đồng hồ/eval bằng 0).
+ * @param s Con trỏ Storage.
+ * @param game ID ván đấu.
+ * @param ply Thứ tự nửa nước.
+ * @param uci Ký hiệu UCI.
+ * @param fen Trạng thái FEN sau nước đi.
+ * @param result Kết quả kết thúc ván (NULL nếu chưa kết thúc).
+ * @param reason Lý do kết thúc ván (NULL nếu chưa kết thúc).
+ * @return 1 nếu commit thành công, 0 nếu lỗi và đã rollback.
+ */
 int storage_move(Storage *s, int game, int ply, const char *uci, const char *fen,
                  const char *result, const char *reason) {
     return storage_move_ex(s, game, ply, uci, "", fen, 0, 0, result, reason);
 }
 
+/**
+ * @brief Cập nhật điểm Elo, chỉ số thắng/thua/hòa và lịch sử Elo trong 1 transaction nguyên tử.
+ * @param s Con trỏ Storage.
+ * @param game_id ID ván đấu liên quan (<= 0 nếu không gắn ván cụ thể).
+ * @param user_id ID người chơi trong bảng users.
+ * @param new_elo Điểm Elo mới sau trận.
+ * @param win_delta Số trận thắng cộng thêm (0 hoặc 1).
+ * @param loss_delta Số trận thua cộng thêm (0 hoặc 1).
+ * @param draw_delta Số trận hòa cộng thêm (0 hoặc 1).
+ * @return 1 nếu commit thành công, 0 nếu lỗi và đã rollback.
+ */
 int storage_record_elo(Storage *s, int game_id, int user_id, int new_elo,
                        int win_delta, int loss_delta, int draw_delta) {
     if (!s || !s->db || user_id <= 0) return 0;
+    /* Mở transaction BEGIN IMMEDIATE để users, elo_history và games luôn nhất quán tuyệt đối. */
     if (!exec_sql(s, "BEGIN IMMEDIATE")) return 0;
 
     sqlite3_stmt *q = NULL;
     int old_elo = 1200;
     int ok = 0;
 
-    /* Buoc 1: Doc Elo cu cua nguoi choi trong transaction de tinh chenh lech chinh xac. */
+    /* Bước 1: Đọc Elo cũ của người chơi ngay trong transaction để tính delta chính xác (tránh race). */
     if (sqlite3_prepare_v2(s->db, "SELECT elo FROM users WHERE id=?", -1, &q, NULL) == SQLITE_OK) {
         sqlite3_bind_int(q, 1, user_id);
         if (sqlite3_step(q) == SQLITE_ROW) {
@@ -347,7 +472,7 @@ int storage_record_elo(Storage *s, int game_id, int user_id, int new_elo,
     sqlite3_finalize(q);
     q = NULL;
 
-    /* Buoc 2: Cap nhat Elo va thong ke thang/thua/hoa vao bang users. */
+    /* Bước 2: Cập nhật Elo mới và cộng dồn thống kê thắng/thua/hòa vào bảng users. */
     if (ok && sqlite3_prepare_v2(s->db,
             "UPDATE users SET elo=?, wins=wins+?, losses=losses+?, draws=draws+? WHERE id=?",
             -1, &q, NULL) == SQLITE_OK) {
@@ -363,7 +488,7 @@ int storage_record_elo(Storage *s, int game_id, int user_id, int new_elo,
     sqlite3_finalize(q);
     q = NULL;
 
-    /* Buoc 3: Ghi dong lich su bien dong vao bang elo_history. */
+    /* Bước 3: Ghi dòng biến động vào bảng elo_history (game_id <= 0 bind NULL). */
     if (ok && sqlite3_prepare_v2(s->db,
             "INSERT INTO elo_history(user_id, game_id, old_elo, new_elo, delta) VALUES(?, ?, ?, ?, ?)",
             -1, &q, NULL) == SQLITE_OK) {
@@ -379,7 +504,7 @@ int storage_record_elo(Storage *s, int game_id, int user_id, int new_elo,
     }
     sqlite3_finalize(q);
 
-    /* Buoc 4: Neu co game_id, cap nhat Elo sau tran tren dong games tuong ung. */
+    /* Bước 4: Nếu có game_id, đồng bộ Elo sau trận vào đúng cột trắng/đen trong bảng games. */
     if (ok && game_id > 0) {
         q = NULL;
         if (sqlite3_prepare_v2(s->db,
@@ -398,11 +523,19 @@ int storage_record_elo(Storage *s, int game_id, int user_id, int new_elo,
         sqlite3_finalize(q);
     }
 
+    /* Bước 5: COMMIT toàn bộ thay đổi nếu thành công, ngược lại ROLLBACK về trạng thái cũ. */
     if (ok && exec_sql(s, "COMMIT")) return 1;
     exec_sql(s, "ROLLBACK");
     return 0;
 }
 
+/**
+ * @brief Lấy bảng xếp hạng người chơi sắp xếp theo Elo giảm dần, số trận thắng giảm dần.
+ * @param s Con trỏ Storage.
+ * @param out Mảng StorageUser nhận kết quả.
+ * @param max_count Số người chơi tối đa cần lấy.
+ * @return Số bản ghi thực tế đã đọc (>= 0), -1 nếu lỗi DB hoặc tham số không hợp lệ.
+ */
 int storage_leaderboard(Storage *s, StorageUser *out, int max_count) {
     if (!s || !s->db || !out || max_count <= 0) return -1;
 
@@ -428,7 +561,11 @@ int storage_leaderboard(Storage *s, StorageUser *out, int max_count) {
     return n;
 }
 
-/* Doc 15 cot chuan cua bang games vao cau truc StorageGame. */
+/**
+ * @brief Đọc 15 cột chuẩn của bảng games từ câu lệnh SQL hiện hành vào StorageGame.
+ * @param q Câu lệnh sqlite3_stmt đang trỏ tới dòng kết quả hợp lệ của bảng games.
+ * @param out Cấu trúc StorageGame nhận dữ liệu đã sao chép.
+ */
 static void read_game_row(sqlite3_stmt *q, StorageGame *out) {
     memset(out, 0, sizeof(*out));
     out->id = sqlite3_column_int(q, 0);
@@ -448,6 +585,15 @@ static void read_game_row(sqlite3_stmt *q, StorageGame *out) {
     copy_col_text(q, 14, out->ended_at, sizeof(out->ended_at));
 }
 
+/**
+ * @brief Lấy lịch sử các ván đấu gần nhất của một người chơi (có phân trang LIMIT/OFFSET).
+ * @param s Con trỏ Storage.
+ * @param username Tên người chơi (khớp bên Trắng hoặc Đen).
+ * @param offset Vị trí bản ghi bắt đầu (>= 0).
+ * @param out Mảng StorageGame nhận kết quả.
+ * @param max_count Số lượng ván tối đa cần lấy.
+ * @return Số bản ghi đã đọc (>= 0), -1 nếu lỗi DB hoặc tham số không hợp lệ.
+ */
 int storage_user_games_paged(Storage *s, const char *username, int offset,
                              StorageGame *out, int max_count) {
     if (!s || !s->db || !username || offset < 0 || !out || max_count <= 0) return -1;
@@ -474,14 +620,30 @@ int storage_user_games_paged(Storage *s, const char *username, int offset,
     return n;
 }
 
+/**
+ * @brief Lấy lịch sử ván đấu gần nhất của người chơi từ đầu danh sách (offset = 0).
+ * @param s Con trỏ Storage.
+ * @param username Tên người chơi.
+ * @param out Mảng StorageGame nhận kết quả.
+ * @param max_count Số lượng ván tối đa cần lấy.
+ * @return Số bản ghi đã đọc (>= 0), -1 nếu lỗi DB hoặc tham số không hợp lệ.
+ */
 int storage_user_games(Storage *s, const char *username, StorageGame *out, int max_count) {
     return storage_user_games_paged(s, username, 0, out, max_count);
 }
 
+/**
+ * @brief Lấy lịch sử biến động Elo của người chơi theo thứ tự thời gian tăng dần.
+ * @param s Con trỏ Storage.
+ * @param user_id ID người chơi trong bảng users.
+ * @param out Mảng StorageEloPoint nhận kết quả.
+ * @param max_count Số mốc tối đa cần lấy.
+ * @return Số bản ghi đã đọc (>= 0), -1 nếu lỗi DB hoặc tham số không hợp lệ.
+ */
 int storage_elo_history(Storage *s, int user_id, StorageEloPoint *out, int max_count) {
     if (!s || !s->db || user_id <= 0 || !out || max_count <= 0) return -1;
 
-    /* Lay max_count moc moi nhat nhung tra ra theo thu tu thoi gian tang dan de ve bieu do. */
+    /* Lấy max_count mốc mới nhất ở subquery rồi sắp lại tăng dần để vẽ biểu đồ từ trái sang phải. */
     sqlite3_stmt *q = NULL;
     const char *sql =
         "SELECT game_id, old_elo, new_elo, delta, recorded_at FROM ("
@@ -507,6 +669,12 @@ int storage_elo_history(Storage *s, int user_id, StorageEloPoint *out, int max_c
     return n;
 }
 
+/**
+ * @brief Cập nhật mốc thời gian đăng nhập gần nhất (last_login_at) cho người chơi.
+ * @param s Con trỏ Storage.
+ * @param user_id ID người chơi trong bảng users.
+ * @return 1 nếu cập nhật đúng 1 dòng, 0 nếu không tìm thấy hoặc lỗi DB.
+ */
 int storage_touch_login(Storage *s, int user_id) {
     if (!s || !s->db || user_id <= 0) return 0;
 
@@ -522,6 +690,14 @@ int storage_touch_login(Storage *s, int user_id) {
     return ok;
 }
 
+/**
+ * @brief Lấy danh sách nước đi của một ván đấu theo thứ tự ply tăng dần (phục vụ Replay).
+ * @param s Con trỏ Storage.
+ * @param game_id ID ván đấu cần phát lại.
+ * @param out Mảng StorageMove nhận kết quả.
+ * @param max_count Sức chứa tối đa của mảng out.
+ * @return Số nước đi đã đọc (>= 0), -1 nếu lỗi DB hoặc tham số không hợp lệ.
+ */
 int storage_game_moves(Storage *s, int game_id, StorageMove *out, int max_count) {
     if (!s || !s->db || game_id <= 0 || !out || max_count <= 0) return -1;
 
@@ -549,6 +725,13 @@ int storage_game_moves(Storage *s, int game_id, StorageMove *out, int max_count)
     return n;
 }
 
+/**
+ * @brief Lấy thông tin chi tiết một ván đấu theo game_id.
+ * @param s Con trỏ Storage.
+ * @param game_id ID ván đấu cần truy vấn.
+ * @param out Cấu trúc StorageGame nhận kết quả.
+ * @return 1 nếu tìm thấy, 0 nếu không tồn tại hoặc lỗi DB.
+ */
 int storage_get_game(Storage *s, int game_id, StorageGame *out) {
     if (!s || !s->db || game_id <= 0 || !out) return 0;
 
@@ -570,6 +753,13 @@ int storage_get_game(Storage *s, int game_id, StorageGame *out) {
     return found;
 }
 
+/**
+ * @brief Lưu chuỗi biên bản PGN vào bản ghi ván đấu trong bảng games.
+ * @param s Con trỏ Storage.
+ * @param game_id ID ván đấu cần cập nhật.
+ * @param pgn Chuỗi PGN đã sinh.
+ * @return 1 nếu cập nhật đúng 1 dòng, 0 nếu lỗi DB.
+ */
 int storage_set_pgn(Storage *s, int game_id, const char *pgn) {
     if (!s || !s->db || game_id <= 0 || !pgn) return 0;
 
@@ -584,6 +774,13 @@ int storage_set_pgn(Storage *s, int game_id, const char *pgn) {
     return ok;
 }
 
+/**
+ * @brief Gắn tournament_id cho một ván đấu thuộc giải Knockout.
+ * @param s Con trỏ Storage.
+ * @param game_id ID ván đấu cần gắn.
+ * @param tournament_id ID giải đấu trong bảng tournaments.
+ * @return 1 nếu thực thi thành công, 0 nếu lỗi DB.
+ */
 int storage_game_set_tournament(Storage *s, int game_id, int tournament_id) {
     if (!s || !s->db || game_id <= 0 || tournament_id <= 0) return 0;
 
@@ -598,6 +795,14 @@ int storage_game_set_tournament(Storage *s, int game_id, int tournament_id) {
     return ok;
 }
 
+/**
+ * @brief Tạo một giải đấu mới trong bảng tournaments với trạng thái 'waiting'.
+ * @param s Con trỏ Storage.
+ * @param name Tên giải đấu.
+ * @param max_players Số suất tối đa (4 hoặc 8).
+ * @param time_control Cấu hình đồng hồ của giải.
+ * @return tournament_id (> 0) nếu thành công, 0 nếu lỗi DB.
+ */
 int storage_tournament_create(Storage *s, const char *name, int max_players, const char *time_control) {
     if (!s || !s->db || !name || !*name) return 0;
 
@@ -617,11 +822,25 @@ int storage_tournament_create(Storage *s, const char *name, int max_players, con
     return tid;
 }
 
+/**
+ * @brief Lưu hoặc cập nhật (upsert) kết quả một cặp đấu trong bảng tournament_matches.
+ * @param s Con trỏ Storage.
+ * @param tournament_id ID giải đấu.
+ * @param round_num Số thứ tự vòng đấu (1, 2, 3...).
+ * @param slot_num Vị trí cặp đấu trong vòng (0..).
+ * @param white_id user_id bên Trắng (<= 0 bind NULL nếu là AI/chưa xác định).
+ * @param black_id user_id bên Đen (<= 0 bind NULL nếu là AI/chưa xác định).
+ * @param game_id ID ván đấu gắn với cặp này (<= 0 bind NULL nếu walkover/AI vs AI).
+ * @param winner_id user_id người thắng (<= 0 bind NULL nếu chưa xong hoặc AI thắng).
+ * @param status Trạng thái cặp đấu ("pending", "playing", "done").
+ * @return 1 nếu thành công, 0 nếu lỗi DB.
+ */
 int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, int slot_num,
                                   int white_id, int black_id, int game_id, int winner_id,
                                   const char *status) {
     if (!s || !s->db || tournament_id <= 0 || round_num <= 0 || !status) return 0;
 
+    /* Bước 1 (upsert): Thử UPDATE bản ghi theo khóa logic (tournament_id, round_num, slot_num) trước. */
     sqlite3_stmt *q = NULL;
     int updated = 0;
     const char *upd =
@@ -641,6 +860,7 @@ int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, 
     sqlite3_finalize(q);
     if (updated) return 1;
 
+    /* Bước 2 (upsert): Không có dòng để cập nhật thì INSERT bản ghi mới (tránh trùng do bảng không có UNIQUE composite). */
     q = NULL;
     int ok = 0;
     const char *ins =
@@ -661,6 +881,14 @@ int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, 
     return ok;
 }
 
+/**
+ * @brief Đánh dấu giải đấu đã kết thúc kèm nhà vô địch và mốc thời gian ended_at.
+ * @param s Con trỏ Storage.
+ * @param tournament_id ID giải đấu cần cập nhật.
+ * @param winner_id user_id nhà vô địch (<= 0 bind NULL nếu AI vô địch).
+ * @param status Trạng thái kết thúc (thường là "finished").
+ * @return 1 nếu cập nhật đúng 1 dòng, 0 nếu lỗi DB.
+ */
 int storage_tournament_finish(Storage *s, int tournament_id, int winner_id, const char *status) {
     if (!s || !s->db || tournament_id <= 0 || !status) return 0;
 

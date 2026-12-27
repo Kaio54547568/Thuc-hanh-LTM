@@ -1,8 +1,12 @@
 /*
- * net.h - Lop boc socket TCP/UDP da nen tang (POSIX & Windows Winsock)
+ * net.h - Lớp bọc socket TCP/UDP đa nền tảng (POSIX & Windows Winsock)
  *
- * Chuc nang: thong nhat kieu du lieu socket, co che non-blocking, I/O multiplexing
- *            (poll/WSAPoll) va cac thao tac ket noi TCP/UDP co ban giua Linux/macOS va Windows.
+ * Người phụ trách: Đinh Ngọc Khánh
+ * Chức năng: thống nhất kiểu dữ liệu socket, chế độ non-blocking (O_NONBLOCK),
+ *            I/O multiplexing (poll/WSAPoll) và các thao tác kết nối TCP/UDP cơ bản
+ *            giữa Linux/macOS và Windows.
+ * Luồng chính: khởi tạo tầng mạng -> tạo/bind hoặc connect socket -> đặt non-blocking
+ *              -> theo dõi sự kiện qua poll/WSAPoll -> send/recv hoặc sendto/recvfrom -> đóng socket.
  */
 
 #ifndef CHESS_NET_H
@@ -14,9 +18,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-typedef SOCKET socket_t;        /* Kieu socket tren Windows */
-typedef WSAPOLLFD net_pollfd;   /* Cau truc tham do su kien tren Windows */
-#define NET_INVALID INVALID_SOCKET
+typedef SOCKET socket_t;        /* Kiểu định danh socket trên Windows */
+typedef WSAPOLLFD net_pollfd;   /* Cấu trúc thăm dò sự kiện cho WSAPoll() trên Windows */
+#define NET_INVALID INVALID_SOCKET /* Giá trị đánh dấu socket không hợp lệ trên Windows */
 #else
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -24,120 +28,128 @@ typedef WSAPOLLFD net_pollfd;   /* Cau truc tham do su kien tren Windows */
 #include <netdb.h>
 #include <unistd.h>
 #include <poll.h>
-typedef int socket_t;           /* File descriptor socket tren POSIX */
-typedef struct pollfd net_pollfd; /* Cau truc tham do su kien poll() tren POSIX */
-#define NET_INVALID (-1)
+typedef int socket_t;           /* File descriptor của socket trên POSIX */
+typedef struct pollfd net_pollfd; /* Cấu trúc thăm dò sự kiện cho poll() trên POSIX */
+#define NET_INVALID (-1)        /* Giá trị đánh dấu socket không hợp lệ trên POSIX */
 #endif
 
 /**
- * @brief Khoi tao he thong mang cua he dieu hanh.
- * @return 0 neu thanh cong, gia tri khac 0 neu that bai.
+ * @brief Khởi tạo hệ thống mạng của hệ điều hành (Winsock trên Windows, bỏ qua SIGPIPE trên POSIX).
+ * @return 0 nếu thành công, giá trị khác 0 nếu thất bại.
  */
 int net_init(void);
 
 /**
- * @brief Dong mot socket hop le va bo qua neu la NET_INVALID.
- * @param s Socket can dong.
+ * @brief Đóng một socket hợp lệ và bỏ qua an toàn nếu là NET_INVALID.
+ * @param s Socket cần đóng.
  */
 void net_close(socket_t s);
 
 /**
- * @brief Chuyen socket sang che do khong chan (non-blocking I/O).
- * @param s Socket can cau hinh.
- * @return 0 neu thanh cong, -1 neu that bai.
+ * @brief Chuyển socket sang chế độ không chặn (non-blocking I/O: O_NONBLOCK / FIONBIO).
+ * @param s Socket cần cấu hình.
+ * @return 0 nếu thành công, -1 nếu thất bại.
  */
 int net_nonblock(socket_t s);
 
 /**
- * @brief Kiem tra loi gan nhat co phai do thao tac non-blocking chua san sang khong.
- * @return 1 neu la EAGAIN/EWOULDBLOCK/EINTR/EINPROGRESS, 0 neu la loi that su.
+ * @brief Kiểm tra lỗi gần nhất có phải do thao tác non-blocking chưa sẵn sàng hay không.
+ *
+ * Dùng sau send/recv/connect để phân biệt trạng thái tạm thời (EAGAIN/EWOULDBLOCK/
+ * EINTR/EINPROGRESS) với lỗi mạng nghiêm trọng cần đóng kết nối.
+ *
+ * @return 1 nếu thao tác nên thử lại sau, 0 nếu là lỗi thực sự.
  */
 int net_would_block(void);
 
 /**
- * @brief Cho su kien I/O tren mang cac socket bang poll() hoac WSAPoll().
- * @param fds Mang cac cau truc pollfd can theo doi.
- * @param count So phan tu trong mang fds.
- * @param ms Thoi gian cho toi da tinh bang mili-giay (-1 la vo han).
- * @return So socket co su kien, 0 neu het gio, -1 neu loi.
+ * @brief Chờ sự kiện I/O trên mảng socket bằng poll() (POSIX) hoặc WSAPoll() (Windows).
+ * @param fds Mảng các cấu trúc pollfd/WSAPOLLFD cần theo dõi.
+ * @param count Số phần tử trong mảng fds.
+ * @param ms Thời gian chờ tối đa tính bằng mili-giây (-1 là chờ vô hạn).
+ * @return Số socket có sự kiện, 0 nếu hết giờ, -1 nếu lỗi.
  */
 int net_poll(net_pollfd *fds, unsigned count, int ms);
 
 /**
- * @brief Tao socket TCP server, bind dia chi/cong, listen va bat non-blocking.
- * @param host Dia chi IPv4 hoac hostname can bind (vd "0.0.0.0", "127.0.0.1").
- * @param port Cong TCP lang nghe (1..65535).
- * @return socket_t hop le neu thanh cong, NET_INVALID neu that bai.
+ * @brief Tạo socket TCP server, bind địa chỉ/cổng, bật listen và chuyển non-blocking.
+ * @param host Địa chỉ IPv4 hoặc hostname cần bind (ví dụ "0.0.0.0", "127.0.0.1").
+ * @param port Cổng TCP lắng nghe (1..65535).
+ * @return socket_t hợp lệ nếu thành công, NET_INVALID nếu thất bại.
  */
 socket_t net_listen(const char *host, unsigned short port);
 
 /**
- * @brief Ket noi TCP non-blocking toi server co kiem soat timeout.
- * @param host Dia chi IPv4 hoac hostname cua server.
- * @param port Cong TCP cua server.
- * @param timeout_ms Thoi gian cho ket noi toi da (mili-giay).
- * @return socket_t da ket noi neu thanh cong, NET_INVALID neu that bai/timeout.
+ * @brief Kết nối TCP non-blocking tới server có kiểm soát timeout.
+ *
+ * Vì connect() ở chế độ O_NONBLOCK trả về EINPROGRESS, hàm chờ POLLOUT bằng net_poll()
+ * rồi kiểm tra SO_ERROR qua getsockopt() để xác nhận bắt tay 3 bước TCP thành công.
+ *
+ * @param host Địa chỉ IPv4 hoặc hostname của server.
+ * @param port Cổng TCP của server.
+ * @param timeout_ms Thời gian chờ kết nối tối đa (mili-giây).
+ * @return socket_t đã kết nối nếu thành công, NET_INVALID nếu thất bại hoặc timeout.
  */
 socket_t net_connect(const char *host, unsigned short port, int timeout_ms);
 
 /**
- * @brief Gui du lieu qua socket TCP.
- * @param s Socket da ket noi.
- * @param data Con tro vung nho du lieu can gui.
- * @param size So byte muon gui.
- * @return So byte da gui (>= 0), hoac -1 neu loi.
+ * @brief Gửi dữ liệu qua socket TCP.
+ * @param s Socket đã kết nối.
+ * @param data Con trỏ vùng nhớ dữ liệu cần gửi.
+ * @param size Số byte muốn gửi.
+ * @return Số byte đã gửi (>= 0), hoặc -1 nếu lỗi.
  */
 int net_send(socket_t s, const void *data, size_t size);
 
 /**
- * @brief Nhan du lieu tu socket TCP.
- * @param s Socket da ket noi.
- * @param data Vung dem luu du lieu nhan duoc.
- * @param size Kich thuoc toi da cua vung dem.
- * @return So byte nhan duoc (> 0), 0 neu dong ket noi, -1 neu loi.
+ * @brief Nhận dữ liệu từ socket TCP.
+ * @param s Socket đã kết nối.
+ * @param data Vùng đệm lưu dữ liệu nhận được.
+ * @param size Kích thước tối đa của vùng đệm.
+ * @return Số byte nhận được (> 0), 0 nếu đối tác đóng kết nối, -1 nếu lỗi.
  */
 int net_recv(socket_t s, void *data, size_t size);
 
 /**
- * @brief Tao socket UDP non-blocking va bind vao dia chi/cong chi dinh (phia server).
- * @param host Dia chi IPv4 hoac hostname can bind (vd "0.0.0.0").
- * @param port Cong UDP can mo (hoac 0 de he dieu hanh cap phat tu do).
- * @return socket_t UDP hop le neu thanh cong, NET_INVALID neu that bai.
+ * @brief Tạo socket UDP non-blocking và bind vào địa chỉ/cổng chỉ định (phía server).
+ * @param host Địa chỉ IPv4 hoặc hostname cần bind (ví dụ "0.0.0.0").
+ * @param port Cổng UDP cần mở (hoặc 0 để hệ điều hành cấp phát tự do).
+ * @return socket_t UDP hợp lệ nếu thành công, NET_INVALID nếu thất bại.
  */
 socket_t net_udp_bind(const char *host, unsigned short port);
 
 /**
- * @brief Tao socket UDP non-blocking cho client (khong can bind cong co dinh).
- * @return socket_t UDP hop le neu thanh cong, NET_INVALID neu that bai.
+ * @brief Tạo socket UDP non-blocking cho client (không cần bind cổng cố định).
+ * @return socket_t UDP hợp lệ nếu thành công, NET_INVALID nếu thất bại.
  */
 socket_t net_udp_open(void);
 
 /**
- * @brief Phan giai hostname/IPv4 va cong thanh struct sockaddr_in.
- * @param out Cau truc sockaddr_in dau ra.
- * @param host Chuoi IPv4 hoac hostname.
- * @param port Cong dich (host byte order).
- * @return 0 neu thanh cong, -1 neu dia chi khong hop le hoac khong phan giai duoc.
+ * @brief Phân giải hostname/IPv4 và cổng thành cấu trúc struct sockaddr_in.
+ * @param out Cấu trúc sockaddr_in đầu ra.
+ * @param host Chuỗi địa chỉ IPv4 hoặc hostname.
+ * @param port Cổng đích (host byte order, hàm tự đổi sang network byte order bằng htons).
+ * @return 0 nếu thành công, -1 nếu địa chỉ không hợp lệ hoặc không phân giải được.
  */
 int net_resolve_ipv4(struct sockaddr_in *out, const char *host, unsigned short port);
 
 /**
- * @brief Gui mot datagram UDP toi dia chi dich.
+ * @brief Gửi một datagram UDP tới địa chỉ đích.
  * @param s Socket UDP.
- * @param data Con tro du lieu can gui.
- * @param size So byte can gui.
- * @param to Con tro dia chi dich IPv4.
- * @return So byte da gui (>= 0), hoac -1 neu loi.
+ * @param data Con trỏ dữ liệu cần gửi.
+ * @param size Số byte cần gửi.
+ * @param to Con trỏ địa chỉ đích IPv4.
+ * @return Số byte đã gửi (>= 0), hoặc -1 nếu lỗi.
  */
 int net_udp_sendto(socket_t s, const void *data, size_t size, const struct sockaddr_in *to);
 
 /**
- * @brief Nhan mot datagram UDP va lay dia chi nguon gui toi.
+ * @brief Nhận một datagram UDP và lấy địa chỉ nguồn gửi tới.
  * @param s Socket UDP.
- * @param data Vung dem nhan du lieu.
- * @param size Kich thuoc vung dem.
- * @param from Con tro nhan dia chi nguoi gui (co the NULL neu khong can).
- * @return So byte nhan duoc (>= 0), hoac -1 neu loi / chua co du lieu.
+ * @param data Vùng đệm nhận dữ liệu.
+ * @param size Kích thước vùng đệm.
+ * @param from Con trỏ nhận địa chỉ người gửi (có thể NULL nếu không cần).
+ * @return Số byte nhận được (>= 0), hoặc -1 nếu lỗi hoặc chưa có dữ liệu.
  */
 int net_udp_recvfrom(socket_t s, void *data, size_t size, struct sockaddr_in *from);
 

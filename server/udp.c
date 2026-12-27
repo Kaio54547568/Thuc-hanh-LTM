@@ -1,11 +1,14 @@
 /*
- * udp.c - Kenh UDP cho khach vang lai xem tran dau va dieu khien WATCH/LIST_ROOMS (Khanh phu trach)
+ * udp.c - Kênh UDP cho khách vãng lai xem trận đấu và điều khiển WATCH/LIST_ROOMS
  *
- * Luong xu ly:
- *   - TCP: LIST_ROOMS liet ke phong dang chay; WATCH_JOIN cap token + state ban dau;
- *          WATCH_LEAVE huy theo doi.
- *   - UDP: udp_hub_poll_recv() nhan UDP_HELLO keep-alive va gan dia chi IP:port UDP;
- *          udp_hub_broadcast_room() phat UDP_STATE (<= 1400 byte) moi khi ban co thay doi.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Luồng xử lý chính:
+ *   - Kênh TCP (tin cậy): LIST_ROOMS liệt kê phòng đang chạy; WATCH_JOIN cấp token 32-hex
+ *     kèm snapshot bàn cờ ban đầu; WATCH_LEAVE hủy theo dõi.
+ *   - Kênh UDP (độ trễ thấp): khán giả gửi bắt tay UDP_HELLO chứa token để server ghi nhận
+ *     IP:port UDP và duy trì keep-alive (client gửi mỗi 5 giây, server timeout sau 15 giây).
+ *     Mỗi khi bàn cờ đổi trạng thái, server phát UDP_STATE (<= 1400B, kèm số thứ tự seq
+ *     tăng dần để phía nhận loại bỏ gói cũ hoặc bị đảo thứ tự).
  */
 
 #include "udp.h"
@@ -15,8 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UDP_PACKET_LIMIT 1400
+#define UDP_PACKET_LIMIT 1400 /* Giới hạn payload <=1400B để tránh phân mảnh IP (MTU Ethernet 1500B trừ IP/UDP header và dự phòng) */
 
+/**
+ * @brief Tìm chỉ số phòng trong mảng rooms[] dựa theo game_id từ cơ sở dữ liệu.
+ * @param game_id ID ván đấu (games.id) cần tìm.
+ * @return Chỉ số r (0..MAX_ROOMS-1) nếu phòng đang hoạt động, -1 nếu không tìm thấy.
+ */
 static int find_room_by_game_id(int game_id) {
     if (game_id <= 0) return -1;
     for (int r = 0; r < MAX_ROOMS; r++) {
@@ -25,6 +33,22 @@ static int find_room_by_game_id(int game_id) {
     return -1;
 }
 
+/**
+ * @brief Đóng gói JSON ảnh chụp trạng thái phòng cho TCP WATCH_OK hoặc gói UDP_STATE.
+ *
+ * Khi include_udp_meta = 1 (gói UDP), hàm lược bỏ các trường tĩnh (tên người chơi, FEN,
+ * mode, time_control) để giữ datagram gọn <=1400B tránh phân mảnh IP, đồng thời gắn
+ * magic "CHESSUDP" và số thứ tự seq tăng dần để client phát hiện gói đến sai thứ tự.
+ *
+ * @param r Chỉ số phòng trong mảng rooms[].
+ * @param type Loại bản tin ("STATE" hoặc "UDP_STATE").
+ * @param include_udp_meta 1 nếu đóng gói cho kênh UDP, 0 nếu nhúng vào phản hồi TCP WATCH_OK.
+ * @param seq Số thứ tự gói UDP tăng dần (bỏ qua khi include_udp_meta = 0).
+ * @param last_move Nước đi UCI gần nhất (có thể NULL).
+ * @param result Kết quả ván đấu (có thể NULL).
+ * @param reason Lý do kết thúc ván đấu (có thể NULL).
+ * @return Đối tượng cJSON mới cấp phát (người gọi có trách nhiệm giải phóng bằng cJSON_Delete).
+ */
 static cJSON *build_room_snapshot(int r, const char *type, int include_udp_meta,
                                   unsigned seq, const char *last_move,
                                   const char *result, const char *reason) {
@@ -71,12 +95,30 @@ static cJSON *build_room_snapshot(int r, const char *type, int include_udp_meta,
     return j;
 }
 
+/**
+ * @brief Gửi một datagram UDP thô tới khán giả đã hoàn tất bắt tay UDP_HELLO.
+ *
+ * Chỉ gửi khi kích thước <= UDP_PACKET_LIMIT (1400B) nhằm tránh phân mảnh ở tầng IP
+ * trên đường truyền MTU chuẩn 1500B (vì mất 1 mảnh sẽ làm hỏng toàn bộ datagram JSON).
+ *
+ * @param hub Con trỏ cấu trúc UdpHub chứa socket UDP.
+ * @param sp Con trỏ thông tin khán giả đích.
+ * @param payload Bộ đệm chuỗi JSON đã tuần tự hóa.
+ * @param len Độ dài byte của payload.
+ */
 static void send_udp_packet_to(UdpHub *hub, const UdpSpectator *sp, const char *payload, size_t len) {
     if (!hub || hub->fd == NET_INVALID || !sp->active || !sp->bound) return;
     if (len == 0 || len > UDP_PACKET_LIMIT) return;
     net_udp_sendto(hub->fd, payload, len, &sp->addr);
 }
 
+/**
+ * @brief Khởi tạo UdpHub, tạo/bind socket UDP non-blocking và đặt lại toàn bộ slot khán giả.
+ * @param hub Con trỏ cấu trúc UdpHub cần khởi tạo.
+ * @param host Chuỗi địa chỉ IPv4 lắng nghe.
+ * @param port Cổng UDP cần mở.
+ * @return 0 nếu thành công, -1 nếu không thể bind socket UDP.
+ */
 int udp_hub_init(UdpHub *hub, const char *host, unsigned short port) {
     memset(hub, 0, sizeof(*hub));
     hub->fd = net_udp_bind(host, port);
@@ -87,22 +129,40 @@ int udp_hub_init(UdpHub *hub, const char *host, unsigned short port) {
     return (hub->fd == NET_INVALID) ? -1 : 0;
 }
 
+/**
+ * @brief Đóng socket UDP và vô hiệu hóa mô tả file khi server dừng.
+ * @param hub Con trỏ cấu trúc UdpHub.
+ */
 void udp_hub_close(UdpHub *hub) {
     if (!hub) return;
     net_close(hub->fd);
     hub->fd = NET_INVALID;
 }
 
+/**
+ * @brief Rút toàn bộ datagram UDP_HELLO đang chờ trên socket non-blocking.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Lặp net_udp_recvfrom() cho tới khi hết gói (non-blocking trả <=0).
+ *   - Bước 2: Phân tích JSON và kiểm tra magic "CHESSUDP", type "UDP_HELLO", room_id và token.
+ *   - Bước 3: Đối chiếu slot khán giả đang active, gắn địa chỉ IP:port nguồn và gia hạn last_seen
+ *             (giữ kết nối sống với chu kỳ keep-alive 5s của client / timeout 15s phía server).
+ *   - Bước 4: Nếu là lần bắt tay đầu tiên (first_bind), gửi ngay gói UDP_STATE kèm seq hiện tại.
+ *
+ * @param hub Con trỏ cấu trúc UdpHub.
+ */
 void udp_hub_poll_recv(UdpHub *hub) {
     if (!hub || hub->fd == NET_INVALID) return;
     char buf[1408];
     struct sockaddr_in from;
 
+    /* Bước 1: Đọc hết các gói tin đang nằm trong bộ đệm nhận của kernel. */
     for (;;) {
         int n = net_udp_recvfrom(hub->fd, buf, sizeof(buf) - 1, &from);
         if (n <= 0) break;
         buf[n] = '\0';
 
+        /* Bước 2: Kiểm tra định dạng JSON và các trường bắt buộc của gói bắt tay UDP_HELLO. */
         cJSON *msg = cJSON_Parse(buf);
         if (!msg) continue;
 
@@ -116,6 +176,7 @@ void udp_hub_poll_recv(UdpHub *hub) {
             int room_id = rid->valueint;
             int r = find_room_by_game_id(room_id);
             if (r >= 0) {
+                /* Bước 3: Xác thực token của khán giả, gắn địa chỉ UDP nguồn và làm mới mốc keep-alive. */
                 for (int k = 0; k < UDP_MAX_SPECTATORS; k++) {
                     UdpSpectator *sp = &hub->spectators[k];
                     if (sp->active && sp->room_id == room_id &&
@@ -125,10 +186,11 @@ void udp_hub_poll_recv(UdpHub *hub) {
                         sp->bound = 1;
                         sp->last_seen = time(NULL);
 
-                        /* Gui ngay trang thai ban co hien tai khi khan gia bat tay UDP lan dau. */
+                        /* Bước 4: Gửi ngay trạng thái bàn cờ hiện tại khi khán giả bắt tay UDP lần đầu. */
                         if (first_bind) {
                             log_write(LOG_NET, "UDP_HELLO bound room=%d spectators=%d",
                                       room_id, udp_hub_count_room(hub, room_id));
+                            /* Tăng hub->seq để gói khởi tạo luôn có thứ tự mới nhất, tránh bị client lọc nhầm. */
                             cJSON *pkt = build_room_snapshot(r, "UDP_STATE", 1, ++hub->seq,
                                                              rooms[r].last_move, "", "");
                             char *txt = cJSON_PrintUnformatted(pkt);
@@ -150,6 +212,15 @@ void udp_hub_poll_recv(UdpHub *hub) {
     }
 }
 
+/**
+ * @brief Loại bỏ các khán giả không gửi lại UDP_HELLO quá UDP_KEEPALIVE_SEC (15 giây).
+ *
+ * UDP không có kết nối nên server không biết khi client tắt đột ngột; cơ chế keep-alive
+ * (client gửi mỗi 5s, server quét timeout sau 15s = lỡ 3 chu kỳ) giúp giải phóng slot.
+ *
+ * @param hub Con trỏ cấu trúc UdpHub.
+ * @param now Mốc thời gian hiện tại (epoch giây).
+ */
 void udp_hub_prune_stale(UdpHub *hub, time_t now) {
     if (!hub) return;
     for (int i = 0; i < UDP_MAX_SPECTATORS; i++) {
@@ -166,6 +237,12 @@ void udp_hub_prune_stale(UdpHub *hub, time_t now) {
     }
 }
 
+/**
+ * @brief Đếm số khán giả đang đăng ký theo dõi một ván đấu cụ thể.
+ * @param hub Con trỏ cấu trúc UdpHub.
+ * @param room_id ID ván đấu (games.id).
+ * @return Tổng số khán giả đang active trong phòng đó.
+ */
 int udp_hub_count_room(const UdpHub *hub, int room_id) {
     if (!hub || room_id <= 0) return 0;
     int count = 0;
@@ -175,10 +252,25 @@ int udp_hub_count_room(const UdpHub *hub, int room_id) {
     return count;
 }
 
+/**
+ * @brief Phát bản tin UDP_STATE tới toàn bộ khán giả đã bắt tay của phòng r.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Bỏ qua sớm nếu phòng không có khán giả nào đã bound (tiết kiệm serialize JSON).
+ *   - Bước 2: Đóng gói snapshot với ++hub->seq để client chống đảo gói UDP.
+ *   - Bước 3: Kiểm tra độ dài <= UDP_PACKET_LIMIT (1400B) rồi gửi tới từng khán giả.
+ *
+ * @param hub Con trỏ cấu trúc UdpHub.
+ * @param r Chỉ số phòng trong mảng rooms[].
+ * @param last_move Nước đi UCI vừa thực hiện (NULL thì dùng rooms[r].last_move).
+ * @param result Kết quả ván đấu ("" nếu đang chơi).
+ * @param reason Lý do kết thúc ("" nếu đang chơi).
+ */
 void udp_hub_broadcast_room(UdpHub *hub, int r, const char *last_move,
                             const char *result, const char *reason) {
     if (!hub || hub->fd == NET_INVALID || r < 0 || r >= MAX_ROOMS || !rooms[r].active) return;
 
+    /* Bước 1: Chỉ đóng gói khi có ít nhất một khán giả đã hoàn tất bắt tay UDP_HELLO. */
     int room_id = rooms[r].game;
     int has_bound = 0;
     for (int i = 0; i < UDP_MAX_SPECTATORS; i++) {
@@ -190,12 +282,14 @@ void udp_hub_broadcast_room(UdpHub *hub, int r, const char *last_move,
     }
     if (!has_bound) return;
 
+    /* Bước 2: Sinh gói UDP_STATE kèm số thứ tự seq tăng dần để client loại bỏ gói đến trễ/đảo. */
     const char *lm = (last_move && *last_move) ? last_move : rooms[r].last_move;
     cJSON *pkt = build_room_snapshot(r, "UDP_STATE", 1, ++hub->seq, lm, result, reason);
     char *txt = cJSON_PrintUnformatted(pkt);
     cJSON_Delete(pkt);
     if (!txt) return;
 
+    /* Bước 3: Chỉ phát khi payload <=1400B để tránh phân mảnh IP (MTU 1500B). */
     size_t len = strlen(txt);
     if (len <= UDP_PACKET_LIMIT) {
         int sent_cnt = 0;
@@ -212,6 +306,11 @@ void udp_hub_broadcast_room(UdpHub *hub, int r, const char *last_move,
     cJSON_free(txt);
 }
 
+/**
+ * @brief Xóa trạng thái xem trận của TCP client i trong cả clients[] và bảng khán giả UDP.
+ * @param i Chỉ số slot TCP client.
+ * @param hub Con trỏ cấu trúc UdpHub.
+ */
 void udp_remove_client(int i, UdpHub *hub) {
     if (i >= 0 && i < MAX_CLIENTS) {
         clients[i].watching_room = 0;
@@ -225,12 +324,30 @@ void udp_remove_client(int i, UdpHub *hub) {
     }
 }
 
+/**
+ * @brief Kiểm tra tên lệnh TCP có do module UDP/khán giả đảm nhiệm hay không.
+ * @param type Giá trị trường "type" trong bản tin JSON TCP.
+ * @return 1 nếu là WATCH_JOIN, WATCH_LEAVE hoặc LIST_ROOMS; 0 nếu không.
+ */
 int udp_is_tcp_command(const char *type) {
     return strcmp(type, "WATCH_JOIN") == 0 ||
            strcmp(type, "WATCH_LEAVE") == 0 ||
            strcmp(type, "LIST_ROOMS") == 0;
 }
 
+/**
+ * @brief Xử lý các lệnh TCP điều khiển kênh xem trận (LIST_ROOMS, WATCH_LEAVE, WATCH_JOIN).
+ *
+ * Luồng xử lý với WATCH_JOIN:
+ *   - Bước 1: Kiểm tra người dùng không đang trong ván đấu và phòng tồn tại.
+ *   - Bước 2: Gỡ đăng ký phòng cũ (nếu có), cấp slot trống trong bảng UDP_MAX_SPECTATORS.
+ *   - Bước 3: Sinh token ngẫu nhiên 32-hex để xác thực gói UDP_HELLO gửi sau đó.
+ *   - Bước 4: Phản hồi WATCH_OK qua TCP kèm cổng UDP, token và ảnh chụp state ban đầu.
+ *
+ * @param i Chỉ số slot TCP client gửi yêu cầu.
+ * @param hub Con trỏ cấu trúc UdpHub.
+ * @param req Bản tin JSON yêu cầu.
+ */
 void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
     const char *type = json_string(req, "type");
     const char *id = json_string(req, "request_id");
@@ -267,7 +384,7 @@ void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
         return;
     }
 
-    /* WATCH_JOIN */
+    /* Bước 1 (WATCH_JOIN): Chặn người đang thi đấu và kiểm tra mã phòng hợp lệ. */
     if (clients[i].room >= 0) {
         error(i, "BUSY", req);
         return;
@@ -280,6 +397,7 @@ void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
         return;
     }
 
+    /* Bước 2: Hủy đăng ký xem phòng cũ (nếu có) và tìm một slot khán giả còn trống. */
     udp_remove_client(i, hub);
     int slot = -1;
     for (int k = 0; k < UDP_MAX_SPECTATORS; k++) {
@@ -293,6 +411,7 @@ void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
         return;
     }
 
+    /* Bước 3: Sinh token ngẫu nhiên 16 byte (32 ký tự hex) để xác thực UDP_HELLO, chống giả mạo IP. */
     char tok[33];
     if (!crypto_random_hex(tok, 16)) {
         error(i, "STORAGE_ERROR", req);
@@ -312,6 +431,7 @@ void udp_handle_tcp(int i, UdpHub *hub, const cJSON *req) {
     log_write(LOG_INFO, "WATCH_JOIN slot=%d user=%s room=%d udp_port=%u",
               i, clients[i].name, room_id, (unsigned)((hub->fd != NET_INVALID) ? hub->port : 0));
 
+    /* Bước 4: Trả về WATCH_OK qua kênh TCP tin cậy kèm thông tin đầy đủ để dựng bàn cờ ban đầu. */
     cJSON *resp = message("WATCH_OK");
     if (*id) cJSON_AddStringToObject(resp, "request_id", id);
     cJSON_AddNumberToObject(resp, "room_id", room_id);
