@@ -1,39 +1,56 @@
-# Phân công v1.0 và cân bằng khối lượng Lập trình mạng
+# Phân công hoàn thiện v1.0 & Bảo vệ BTL Lập trình mạng
 
-Tài liệu này chốt phân công sở hữu module, điểm quy đổi (`13,5đ/thành viên`, tổng `40,5đ`) và trọng tâm vấn đáp môn **Lập trình mạng** cho bản hoàn thiện **v1.0** (`commit 36475ca`).
-Mỗi thành viên vừa có phần việc cốt lõi vừa phụ trách trực tiếp một mảng lập trình mạng đầu–cuối để đảm bảo cân bằng khi kiểm thử và bảo vệ đồ án.
+Tài liệu này đồng bộ phân công sở hữu module, điểm quy đổi (**`41 / 41đ`**, khớp 100% giữa `docs/BAO_VE.md`, `Thực hành lập trình mạng.xlsx`, Google Sheet `BTL_Nhom1_BoSung`, Google Doc `ChiTietCongViec_BTL_Nhom1` và `Kịch bản bảo vệ LTM`).
+
+Mỗi thành viên nắm trọn **1 trụ cột Lập trình mạng độc lập**:
+- **Đinh Ngọc Khánh (`14đ`):** TCP Server `poll()` non-blocking 128 clients, slow client, Heartbeat `PING_PROBE`, Auth PBKDF2/Reconnect 15s, Log 2 chiều, Ghép trận Elo, Stress-test 64 client & Web Gateway.
+- **Tạ Hoàng Việt (`14đ`):** TCP Framing 4-byte (`htonl`/`ntohl`, tách/gộp gói, lỗi 2 tầng), Authoritative Server Copy-then-Commit, Luật FIDE & SQLite 6 bảng, Elo K-động `32/24/16` + 5 bậc Rank, **AI Alpha-Beta `pthread` + `mutex`** & Custom FEN.
+- **Nguyễn Sĩ Lộc (`13đ`):** Đồng bộ trận `MOVE`/`STATE`/Idempotency, PGN, Điều khiển ván & Rematch, **Kênh UDP Spectator đầu–cuối (`≤1400B`, `seq`) + Wireshark Lua Dissector**, Giải đấu Knockout, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh + GTK 4.
 
 ---
 
-## Tổng quan phân bổ (26 mục — 40,5 điểm)
+## 1. Bảng phân công bảo vệ (21 dòng — 41 điểm, 100% *Demo và vấn đáp*)
 
-| Thành viên | Số mục | Tổng điểm | Trọng tâm Lập trình mạng phụ trách | Tài liệu chi tiết |
+| STT | Tính năng | Điểm | Thành viên | File nguồn chính |
+|---:|---|---:|---|---|
+| 1 | Xử lý truyền dòng TCP (framing 4B big-endian, tách/gộp gói, partial send/recv) | 2đ | **Tạ Hoàng Việt** | `common/protocol.c/.h` |
+| 2 | Cơ chế vào/ra socket server (`poll()` non-blocking 128 clients, RTT, Heartbeat) | 2đ | **Đinh Ngọc Khánh** | `common/net.c`, `server/main.c` |
+| 3 | Đăng ký và quản lý tài khoản (OpenSSL PBKDF2-HMAC-SHA256 + salt) | 2đ | **Đinh Ngọc Khánh** | `server/auth.c`, `server/crypto.c` |
+| 4 | Đăng nhập, quản lý phiên & khôi phục kết nối (token 64-hex, grace 15s) | 2đ | **Đinh Ngọc Khánh** | `server/auth.c`, `server/main.c` |
+| 5 | Danh sách người chơi sẵn sàng (Lobby snapshot, Elo, trạng thái, RTT) | 2đ | **Đinh Ngọc Khánh** | `server/main.c`, `desktop/views/lobby_view.py` |
+| 6 | Chuyển lời thách đấu (hàng đợi 8 lời mời theo `#queue_pos`, hết hạn 30s) | 2đ | **Đinh Ngọc Khánh** | `server/app.h`, `server/main.c` |
+| 7 | Từ chối / Nhận lời thách đấu (chọn đối thủ theo `invite_id`) | 1đ | **Đinh Ngọc Khánh** | `server/main.c` |
+| 8 | Chuyển nước đi & đồng bộ trận đấu 1–1 (`MOVE`/`STATE`, Idempotency) | 2đ | **Nguyễn Sĩ Lộc** | `server/match.c`, `client/net_worker.c` |
+| 9 | Kiểm tra tính hợp lệ nước đi (luật FIDE: nhập thành, en passant, phong cấp) | 3đ | **Tạ Hoàng Việt** | `server/chess.c/.h`, `tests/test_core.c` |
+| 10 | Xác định kết quả ván cờ (chiếu hết, stalemate, lặp 3 lần, 50 nước, thiếu quân, timeout, disconnect) | 1đ | **Tạ Hoàng Việt** | `server/chess.c`, `server/match.c` |
+| 11 | Ghi log hoạt động realtime 2 chiều (`RECV`/`SEND` + byte, `WARN/ERROR`, ẩn password/token) | 1đ | **Đinh Ngọc Khánh** | `server/log.c`, `server/main.c` |
+| 12 | Chuyển kết quả và biên bản ván cờ (`GAME_OVER`, biến động Elo, xuất PGN) | 2đ | **Nguyễn Sĩ Lộc** | `server/match.c`, `desktop/main.py` |
+| 13 | Lưu thông tin ván đấu, thống kê & phát lại (SQLite 6 bảng, Replay slider) | 2đ | **Tạ Hoàng Việt** | `server/storage.c/.h`, `desktop/main.py` |
+| 14 | Hệ thống tính điểm Elo (K-động `32/24/16`, 5 bậc Rank, `elo_history`, BXH, Biểu đồ) | 3đ | **Tạ Hoàng Việt** | `server/rating.c/.h`, `desktop/widgets/elo_chart.py` |
+| 15 | Xin ngừng ván cờ / tạm dừng / mời hòa (`RESIGN`, `PAUSE`/`RESUME`, `DRAW_*`) | 1đ | **Nguyễn Sĩ Lộc** | `server/match.c`, `desktop/views/match_view.py` |
+| 16 | Xin đấu lại người chơi vừa chơi (`REMATCH` tự đổi màu, giữ cấu hình giờ) | 1đ | **Nguyễn Sĩ Lộc** | `server/match.c`, `desktop/main.py` |
+| 17a | Nâng cao: Kênh UDP Spectator (`≤1400B`, `seq`, `UDP_HELLO`) + Wireshark Lua Dissector | 2đ | **Nguyễn Sĩ Lộc** | `server/udp.c`, `client/net_worker.c`, `scripts/chess_dissector.lua` |
+| 17b | Nâng cao: Giải đấu Knockout + Đồng hồ `1/3+2/10/20/30p` + Chat 2 kênh + Nhạc nền/5 SFX | 2đ | **Nguyễn Sĩ Lộc** | `server/tournament.c`, `server/clock.c`, `desktop/core/audio_manager.py` |
+| 17c | Nâng cao: AI Alpha-Beta `pthread` + Hint + `EvalBar` + Custom FEN & Validate thế cờ | 3đ | **Tạ Hoàng Việt** | `server/ai.c`, `server/match.c`, `server/chess.c`, `desktop/widgets/eval_bar.py` |
+| 17d | Nâng cao: Ghép trận Elo + Chịu tải 128 clients (`stress 64`) + Heartbeat `PING_PROBE` + Web Gateway | 2đ | **Đinh Ngọc Khánh** | `server/matchmake.c`, `server/main.c`, `tests/stress_test.py`, `web_gateway/` |
+| 18 | Giao diện đồ họa (Kaio Desktop PySide6 Light/Dark + SVG + C bridge + GTK 4 thuần C) | 3đ | **Nguyễn Sĩ Lộc** | `desktop/*`, `client/bridge.c`, `client/*` |
+
+**Tổng điểm:** Khánh **`14đ`** (`12` CB + `2` NC) · Việt **`14đ`** (`11` CB + `3` NC) · Lộc **`13đ`** (`9` CB + `4` NC) · **Tổng = `41 / 41đ`**.
+
+---
+
+## 2. Ánh xạ 26 hạng mục chi tiết (`BTL_Nhom1_BoSung` & `ChiTietCongViec_BTL_Nhom1` — `41,0đ`)
+
+| Thành viên | Số mục | Điểm | Danh sách STT (`điểm`) | Module sở hữu chính |
 |---|---:|---:|---|---|
-| **Đinh Ngọc Khánh** | 9 mục (`1–6, 9, 15, 17`) | **13,5đ** | TCP Server & Event Loop `poll()`, RTT `PING`/`PONG`, OpenSSL Auth + Reconnect 15s, Lobby/Invite Queue, Matchmaking, Clock & Stress-test 24+ client | Tab `t.0` trên `ChiTietCongViec_BTL_Nhom1` |
-| **Tạ Hoàng Việt** | 9 mục (`8, 10–14, 16, 18–19`) | **13,5đ** | Giao thức TCP/UDP v1.0 (`docs/GIAO_THUC.md`), Framing 4-byte & `Stream` partial send/recv, Idempotency, Kiểm thử mạng `integration.py`, Luật FIDE, SQLite 6 bảng, Elo/Replay, AI Engine & Giải đấu Knockout | Tab `t.x77kbym0kfbk` trên `ChiTietCongViec_BTL_Nhom1` |
-| **Nguyễn Sĩ Lộc** | 8 mục (`7, 20–26`) | **13,5đ** | Kênh **UDP Spectator đầu–cuối** (`server/udp.*` + UDP client keep-alive/chống đảo gói `seq`), luồng `network_worker` (`poll()` 2 socket TCP+UDP, `GAsyncQueue`) & Toàn bộ GTK 4 UI (animation 60fps, song ngữ `VI`/`EN`, Replay, Tourney) | Tab `t.g9ix2unbvwpl` trên `ChiTietCongViec_BTL_Nhom1` |
+| **Đinh Ngọc Khánh** | 8 mục | **14,0đ** | `1` (3,5) · `2` (1) · `3` (2,5) · `4` (1,5) · `5` (2) · `6` (1) · `9` (1,5) · `15` (1) | `common/net.c/.h`, `server/main.c`, `server/app.h`, `server/log.c/.h`, `server/auth.c/.h`, `server/crypto.c/.h`, `server/matchmake.c/.h`, `tests/stress_test.py`, `web_gateway/` |
+| **Tạ Hoàng Việt** | 8 mục | **14,0đ** | `10` (3,5) · `11` (2,5) · `12` (1,5) · `13` (2) · `14` (1) · `16` (2) · `18` (1) · `19` (0,5) | `common/protocol.c/.h`, `docs/GIAO_THUC.md`, `server/chess.c/.h`, `server/storage.c/.h`, `server/rating.c/.h`, `server/ai.c/.h`, `desktop/widgets/elo_chart.py`, `desktop/widgets/eval_bar.py`, `tests/test_core.c`, `scripts/demo_network_proof.py` |
+| **Nguyễn Sĩ Lộc** | 10 mục | **13,0đ** | `7` (2) · `8` (1) · `17` (1) · `20` (2) · `21` (2) · `22` (1) · `23` (1) · `24` (1) · `25` (1) · `26` (1) | `server/udp.c/.h`, `server/tournament.c/.h`, `server/clock.c/.h`, `client/net_worker.c`, `client/bridge.c/.h`, `client/*`, `desktop/*`, `scripts/chess_dissector.lua`, `scripts/wireshark_wsl.ps1`, `tests/test_desktop.py`, `tests/test_gui.c` |
+
+> **File dùng chung:** `server/match.c` (Khánh: reconnect 15s; Việt: Copy-then-Commit, AI `pthread`, API Profile/History/Replay; Lộc: đồng bộ `MOVE`/`STATE`, điều khiển ván, `REMATCH`, `EXPORT_PGN`), `tests/integration.py`, `Makefile`, `scripts/build.py`.
 
 ---
 
-## Chi tiết sở hữu module & nội dung cần giải thích khi vấn đáp
-
-### 1. Đinh Ngọc Khánh — TCP Server, Xác thực, Đồng hồ & Chịu tải (`13,5đ`)
-- **Module sở hữu:** `common/net.c/.h`, `server/main.c`, `server/log.c/.h`, `server/auth.c/.h`, `server/crypto.c/.h`, `server/matchmake.c/.h`, `server/clock.c/.h`, `tests/stress_test.py`.
-- **Các mục phụ trách:** `1` (TCP server & RTT `3,5đ`), `2` (Logging `1,0đ`), `3` (OpenSSL Auth/Session/Reconnect 15s `2,5đ`), `4` (Lobby `1,0đ`), `5` (Invite Queue 8 slot `1,5đ`), `6` (Quản lý phòng `1,0đ`), `9` (Stress-test & `SERVER_STATS` `1,5đ`), `15` (Matchmaking `0,5đ`), `17` (Chess Clock `1,0đ`).
-- **Trọng tâm giải thích:** vòng lặp `poll()`/`WSAPoll()` non-blocking, đo RTT qua `PING`/`PONG`, tránh slow-client chặn server, PBKDF2-HMAC-SHA256 & `session_token` khôi phục ván trong grace 15 giây, số liệu tải `24 client · avg RTT 13,2ms · p95 17,4ms`.
-
-### 2. Tạ Hoàng Việt — Giao thức, Framing, Dữ liệu, AI & Giải đấu (`13,5đ`)
-- **Module sở hữu:** `common/protocol.c/.h`, `docs/GIAO_THUC.md`, `server/chess.c/.h`, `server/storage.c/.h`, `server/rating.c/.h`, `server/ai.c/.h`, `server/tournament.c/.h`, `server/match.c`, `tests/test_core.c`, `tests/integration.py`.
-- **Các mục phụ trách:** `10` (Giao thức v1.0 & ngoại lệ `3,5đ`), `11` (Luật FIDE & điều khiển ván `2,5đ`), `12` (SQLite 6 bảng `1,5đ`), `13` (Elo & BXH `1,0đ`), `14` (API Hồ sơ/Lịch sử/Replay/PGN `1,0đ`), `16` (AI Alpha-Beta `2,0đ`), `8` (Tournament Server Knockout `1,0đ`), `18` (FEN/PGN `0,5đ`), `19` (`HINT` & `eval_cp` `0,5đ`).
-- **Trọng tâm giải thích:** vì sao TCP là dòng byte cần header 4-byte `htonl`/`ntohl` và `Stream` xử lý partial `send`/`recv`; idempotency theo `request_id`; copy-then-commit SQLite transaction trước khi phát `STATE`; cây nhánh đấu Knockout & AI Alpha-Beta.
-
-### 3. Nguyễn Sĩ Lộc — Kênh UDP Spectator đầu–cuối & GTK 4 Client (`13,5đ`)
-- **Module sở hữu:** `server/udp.c/.h`, toàn bộ thư mục `client/` (`client/app.h`, `client/main.c`, `client/net_worker.c`, `client/i18n.c/.h`, `client/ui_board.c`, `client/ui_lobby.c`, `client/ui_replay.c`, `client/ui_tournament.c`), `tests/test_gui.c`.
-- **Các mục phụ trách:** `7` (UDP Spectator Server `1,5đ`), `20` (GTK 4 đa màn hình + Animation + `VI`/`EN` `2,5đ`), `21` (Đồng bộ mạng client & độ trễ `2,5đ`), `22` (UI Xem trực tiếp UDP & Chat khán giả `1,5đ`), `23` (Chat trận & điều khiển ván `1,0đ`), `24` (Hồ sơ/BXH/Replay Cairo `1,5đ`), `25` (UI AI/FEN/PGN `1,5đ`), `26` (UI Giải đấu Knockout/Clock/Eval `1,5đ`).
-- **Trọng tâm giải thích:** thiết kế gói `UDP_STATE` `<= 1400B` tránh phân mảnh IP, cơ chế bắt tay `WATCH_JOIN` → `UDP_HELLO` keep-alive 5s/timeout 15s và lọc `seq` chống gói đến trước/trùng; luồng `network_worker` dùng `net_poll()` 2 socket TCP+UDP và giao tiếp luồng GTK an toàn qua `GAsyncQueue`.
-
----
-
-## Quy tắc phối hợp & kiểm thử bắt buộc
-- `docs/GIAO_THUC.md` (v1.0) và `server/app.h` là hợp đồng tích hợp chung; mọi thay đổi tên lệnh/trường JSON phải cập nhật đồng thời giao thức và test.
-- Trước khi merge hoặc demo: chạy sạch `make clean && make all && make test && make integration && make stress-test && make gui-test` (và kiểm thử LAN `0.0.0.0` nhiều máy).
+## 3. Quy tắc phối hợp & kiểm thử bắt buộc
+- `docs/GIAO_THUC.md` và `server/app.h` là hợp đồng tích hợp chung; mọi thay đổi tên lệnh/trường JSON phải cập nhật đồng thời giao thức và test.
+- Trước khi bảo vệ hoặc merge: chạy sạch `make clean && make all && make test && make integration && make stress-test` (và `tests/test_desktop.py` khi sửa giao diện PySide6).

@@ -2,9 +2,9 @@
 
 **Đề tài 4:** *Xây dựng ứng dụng chơi game trực tuyến dạng theo lượt (Cờ vua — Chess Network Lab v1.0)*  
 **Thành viên Nhóm 1 (Tổng điểm phân bổ: 41 / 41đ — Khớp 100% Phiếu nhóm 1 đã nộp):**
-1. **Đinh Ngọc Khánh** — MSSV `20235752` — **14 điểm** *(11đ cơ bản + 3đ nâng cao: TCP Server `poll()`, Heartbeat/RTT, Auth PBKDF2/15s Resume, Lobby & Invite Queue, Ghép trận Elo, AI `pthread` + Hint + `EvalBar`, Chịu tải 128 clients, Web Gateway)*
-2. **Tạ Hoàng Việt** — MSSV `20235872` — **14 điểm** *(12đ cơ bản + 2đ nâng cao: Framing 4B & Giao thức/Ngoại lệ, Luật FIDE & Xác định kết quả, Ghi log realtime 2 chiều, SQLite 6 bảng & Replay, Elo K-động & BXH/Biểu đồ, Custom FEN & kiểm chứng nâng cao)*
-3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **13 điểm** *(9đ cơ bản + 4đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Đồng hồ, Chat 2 kênh, Giải đấu Knockout, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh SFX/BGM + GTK 4)*
+1. **Đinh Ngọc Khánh** — MSSV `20235752` — **14 điểm** *(12đ cơ bản + 2đ nâng cao: TCP Server `poll()`, Heartbeat/RTT, Auth PBKDF2/15s Resume, Lobby & Invite Queue, Logging 2 chiều, Ghép trận Elo, Chịu tải 128 clients, Web Gateway)*
+2. **Tạ Hoàng Việt** — MSSV `20235872` — **14 điểm** *(11đ cơ bản + 3đ nâng cao: Framing 4B & Giao thức/Ngoại lệ, Luật FIDE & Xác định kết quả, SQLite 6 bảng & Replay, Elo K-động & BXH/Biểu đồ, AI `pthread` + Hint + `EvalBar` + Custom FEN)*
+3. **Nguyễn Sĩ Lộc** — MSSV `20235766` — **13 điểm** *(9đ cơ bản + 4đ nâng cao: Chuyển nước đi & đồng bộ trận đấu, Chuyển kết quả & PGN, Điều khiển ván & Rematch, Kênh UDP Spectator đầu–cuối & Wireshark Dissector, Giải đấu Knockout, Đồng hồ, Chat 2 kênh, Client C `net_worker.c`/`bridge.c`, Giao diện Kaio PySide6 + Âm thanh SFX/BGM + GTK 4)*
 
 ---
 
@@ -62,15 +62,16 @@ Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-
 | 8 | Chuyển thông tin nước đi & đồng bộ trận đấu 1–1 (`MOVE`/`STATE`, Idempotency) | 2đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `client/net_worker.c` |
 | 9 | Kiểm tra tính hợp lệ nước đi (luật FIDE đầy đủ: nhập thành, en passant, phong cấp) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c/.h`, `tests/test_core.c` |
 | 10 | Xác định kết quả ván cờ (chiếu hết, stalemate, lặp 3 lần, 50 nước, thiếu quân, timeout, disconnect) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c`, `server/match.c` |
-| 11 | Ghi log hoạt động realtime 2 chiều (`RECV`/`SEND` + byte, `WARN/ERROR`, ẩn password/token) | 1đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/log.c`, `server/main.c` |
+| 11 | Ghi log hoạt động realtime 2 chiều (`RECV`/`SEND` + byte, `WARN/ERROR`, ẩn password/token) | 1đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/log.c`, `server/main.c` |
 | 12 | Chuyển kết quả và log/biên bản ván cờ (`GAME_OVER`, biến động Elo, xuất chuẩn PGN) | 2đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/main.py` |
 | 13 | Lưu thông tin ván đấu, thống kê & phát lại (SQLite 6 bảng, `PROFILE`/`HISTORY`/`REPLAY` slider) | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/storage.c/.h`, `desktop/main.py` |
 | 14 | Hệ thống tính điểm Elo (K-factor động 32/24/16, 5 bậc Rank, `elo_history`, BXH, Biểu đồ) | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/rating.c/.h`, `desktop/widgets/elo_chart.py` |
 | 15 | Xin ngừng ván cờ / tạm dừng / mời hòa (`RESIGN`, `PAUSE`/`RESUME`, `DRAW_*`) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/views/match_view.py` |
 | 16 | Xin đấu lại người chơi vừa chơi (`REMATCH`, tự đổi màu quân & giữ cấu hình giờ) | 1đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/match.c`, `desktop/main.py` |
-| 17a | **Nâng cao — Kênh UDP Spectator (`≤1400B`, `seq`, `UDP_HELLO`) + Wireshark Dissector + Đồng hồ 1/3+2/10/20/30p + Chat 2 kênh + Nhạc nền/SFX + Giải đấu Knockout** | 4đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/udp.c`, `server/clock.c`, `server/tournament.c`, `scripts/chess_dissector.lua`, `desktop/core/audio_manager.py` |
-| 17b | **Nâng cao — Custom FEN & Validate thế cờ tùy biến + Bộ kiểm chứng giao thức/perft (`demo_network_proof.py` framing/luật, 264 unit checks, `start_public_demo.sh`)** | 2đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/chess.c`, `server/match.c`, `tests/test_core.c`, `scripts/demo_network_proof.py` |
-| 17c | **Nâng cao — AI Alpha-Beta `pthread` + Hint + `EvalBar` + Ghép trận Elo + Chịu tải 128 clients (`stress_test` 64 clients) + Server Heartbeat `PING_PROBE` + Web Gateway** | 3đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/ai.c`, `server/match.c`, `server/matchmake.c`, `server/main.c`, `tests/stress_test.py`, `web_gateway/` |
+| 17a | **Nâng cao — Kênh UDP Spectator (`≤1400B`, `seq`, `UDP_HELLO`) + Wireshark Lua Dissector** | 2đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/udp.c`, `client/net_worker.c`, `scripts/chess_dissector.lua`, `scripts/wireshark_wsl.ps1` |
+| 17b | **Nâng cao — Giải đấu Knockout + Đồng hồ 1/3+2/10/20/30p + Chat 2 kênh + Nhạc nền/5 SFX** | 2đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `server/tournament.c`, `server/clock.c`, `desktop/core/audio_manager.py` |
+| 17c | **Nâng cao — AI Alpha-Beta `pthread` + Hint + `EvalBar` + Custom FEN & Validate thế cờ tùy biến** | 3đ | **Tạ Hoàng Việt** | Demo và vấn đáp | `server/ai.c`, `server/match.c`, `server/chess.c`, `desktop/widgets/eval_bar.py` |
+| 17d | **Nâng cao — Ghép trận Elo + Chịu tải 128 clients (`stress_test` 64 clients) + Server Heartbeat `PING_PROBE` + Web Gateway** | 2đ | **Đinh Ngọc Khánh** | Demo và vấn đáp | `server/matchmake.c`, `server/main.c`, `tests/stress_test.py`, `web_gateway/` |
 | 18 | **Giao diện đồ họa** (Kaio Desktop PySide6 Light/Dark + SVG + C bridge + GTK 4 thuần C) | 3đ | **Nguyễn Sĩ Lộc** | Demo và vấn đáp | `desktop/*`, `client/bridge.c`, `client/*` |
 
 **Tổng điểm theo thành viên:** **Đinh Ngọc Khánh = 14đ** · **Tạ Hoàng Việt = 14đ** · **Nguyễn Sĩ Lộc = 13đ** (**Tổng = 41 / 41đ**, mỗi thành viên đều vượt mốc 10đ tối đa).
@@ -81,17 +82,16 @@ Mở sẵn đúng **5 cửa sổ** (chạy tại thư mục dự án `Thuc-hanh-
 
 Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giây**:
 
-### 01:30 – 02:30 | Khánh (Tổng quan, Công nghệ, Server `poll()`, AI `pthread` & Ghép trận Elo)
+### 01:30 – 02:30 | Khánh (Tổng quan, Công nghệ, Server `poll()`, Log 2 chiều & Ghép trận Elo)
 - **Kiến trúc Client–Server lai TCP + UDP**, toàn bộ tầng mạng và Backend viết **100% thuần C11** bằng POSIX Socket / Winsock (không dùng framework mạng cấp cao).
 - **2 kênh song song:** TCP `:5555` cho mọi luồng tin cậy (Auth, Lobby, Nước đi, Chat, Replay, Giải đấu) và UDP `:5556` cho khán giả vãng lai xem trận.
 - **Thư viện chuẩn được phép:** OpenSSL (`-lcrypto` cho PBKDF2 & `RAND_bytes`), `pthread` (tách AI chạy nền), SQLite 3 (`-lsqlite3` với 6 bảng), `cJSON`.
-- **Event loop đơn luồng `poll()` non-blocking** phục vụ tối đa **128 TCP clients / 64 phòng / 128 khán giả UDP**, bảo vệ slow client (`SEND_OVERFLOW`), chủ động `PING_PROBE` sau 20s im lặng để phát hiện rớt mạng ngầm, và hỗ trợ **Ghép trận Elo** (`server/matchmake.c`).
-- **Xử lý song song:** AI Alpha-Beta chạy trên luồng nền `pthread` độc lập (copy `Chess`, không đụng socket/DB), trả nước đi qua mutex queue để không làm khựng trận PvP khác.
+- **Event loop đơn luồng `poll()` non-blocking** phục vụ tối đa **128 TCP clients / 64 phòng / 128 khán giả UDP**, bảo vệ slow client (`SEND_OVERFLOW`), chủ động `PING_PROBE` sau 20s im lặng để phát hiện rớt mạng ngầm, ghi **log TCP 2 chiều** (ẩn mật khẩu/token) và hỗ trợ **Ghép trận Elo** (`server/matchmake.c`).
 
-### 02:30 – 03:30 | Việt (Framing TCP, Luật FIDE, Log 2 chiều, SQLite 6 bảng, Elo K-động & Custom FEN)
+### 02:30 – 03:30 | Việt (Framing TCP, Luật FIDE, SQLite 6 bảng, Elo K-động, AI `pthread` & Custom FEN)
 - **Framing TCP:** `[4-byte uint32 big-endian (htonl/ntohl)][N-byte JSON UTF-8]` (`1 ≤ N ≤ 65536`) qua `Stream` 256 KB xử lý trọn vẹn tách gói (split) và gộp gói (coalesced).
 - **Authoritative Server & Copy-then-Commit:** Mọi nước đi kiểm tra luật FIDE trên bản sao `Chess` → commit nguyên tử vào SQLite 6 bảng (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`) → cập nhật Elo K-động rồi mới trả trạng thái để phát đi.
-- **Ghi log 2 chiều realtime & Custom FEN:** ghi đồng bộ `RECV`/`SEND` kèm số byte, timestamp, mức log (tuyệt đối ẩn mật khẩu/token) và validate thế cờ FEN 6 trường tùy biến trước khi tạo phòng.
+- **Xử lý song song & Custom FEN:** AI dùng thuật toán Minimax Alpha-Beta chuẩn chạy trên luồng nền `pthread` độc lập (copy `Chess`, không đụng socket/DB), trả kết quả qua mutex queue để không làm khựng trận PvP khác; đồng thời validate đủ 6 trường khi nhận thế cờ Custom FEN.
 
 ### 03:30 – 04:30 | Lộc (Đồng bộ trận đấu, UDP Spectator, Giải đấu Knockout & Kiến trúc Client bất đồng bộ)
 - **Đồng bộ 1–1, Giải đấu Knockout & UDP Spectator:** Luồng `MOVE`/`STATE`/`GAME_OVER`/`PGN` đảm bảo Idempotency theo `request_id`; `server/tournament.c` quản lý nhánh đấu loại trực tiếp tự động ghép cặp. Với khán giả vãng lai: `WATCH_JOIN` (TCP) lấy `token` + `udp_port` → gửi `UDP_HELLO` (UDP) keep-alive 5s (server xóa sau 15s im lặng) → nhận `UDP_STATE ≤ 1400B` (không phân mảnh MTU) có `seq` tăng dần chống đảo gói.
@@ -112,7 +112,7 @@ Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giâ
    - Cả `Loc` và `Khach` cùng thách đấu `Viet` (chọn `10 phút` / `3 phút + 2s`).
 2. **Bằng chứng chỉ cho thầy:**
    - **DB Browser (`users`):** `password_hash` dạng `pbkdf2$100000$...` (không lưu plaintext).
-   - **Terminal 1 (Server Log — Việt chỉ nhanh):** `[NET] RECV ... REGISTER` & `[NET] SEND ... AUTH_OK bytes=...` — **không lộ mật khẩu/token**.
+   - **Terminal 1 (Server Log):** `[NET] RECV ... REGISTER` & `[NET] SEND ... AUTH_OK bytes=...` — **không lộ mật khẩu/token**.
    - **Cửa sổ `Viet`:** danh sách lời mời có thứ tự **`#1 · Loc`**, **`#2 · Khach`** → `Viet` chọn `Loc` bấm **Chấp nhận** → lời mời `Khach` tự đóng (`accepted_other`).
 
 ### Cảnh 2 — Đồng bộ 1–1, Điều khiển ván, PGN, Âm thanh & UDP Live (06:00 – 08:30 | **Lộc**)
@@ -127,25 +127,22 @@ Mở sơ đồ tại `docs/KIEN_TRUC.md`, mỗi bạn nói đúng **50–60 giâ
    - **Wireshark:** cột Protocol **`CHESS-TCP`** (bung cây `Frame Length 4B`, `Message Type`, `Request ID`, `JSON`) và **`CHESS-UDP`** (`UDP_HELLO`, `UDP_STATE room=#1 seq=2 ply=1 (294B ≤ 1400B)`).
    - **Bàn cờ:** **vua sáng đỏ**, **EvalBar**, **SFX**, và kết quả **`0-1 · checkmate · Elo 1200 → 1216 (+16)`**.
 
-### Cảnh 3 — Luật FIDE, Elo K-động, Replay, Custom FEN, Log 2 chiều & AI `pthread` (08:30 – 10:00 | **Việt & Khánh**)
-1. **Thao tác (Việt):**
+### Cảnh 3 — Luật FIDE, Elo K-động, Replay, AI `pthread` & Custom FEN (08:30 – 10:00 | **Việt**)
+1. **Thao tác:**
    - Sang tab **Bảng xếp hạng**: chỉ bảng 6 cột (Hạng, Kỳ thủ, **Huy hiệu 5 màu bậc Rank**, Elo, W/L/D, Win%). Chọn `Viet` bấm **Xem hồ sơ đã chọn**.
    - Sang tab **Hồ sơ & Xem lại**: chỉ **Biểu đồ đường biến động Elo**, nhấp đúp ván vừa đấu → kéo **thanh trượt Replay** tua lại từng nước.
-   - Sang tab **Sàn đấu** chọn **Thế cờ mẫu → Phong cấp tốt (`a7-a8`)** → đi `a7a8` kiểm chứng validate FEN và chọn quân phong cấp.
-   - Chỉ nhanh **Terminal 1 (`server.log`)**: log 2 chiều `RECV`/`SEND` kèm số byte, timestamp, mức log và không lộ mật khẩu/token.
-2. **Thao tác (Khánh):**
-   - Vào **Đấu AI (Medium)** → đi nước mở đầu + bấm **Tùy chọn → Gợi ý (`Hint`)** và chỉ **`EvalBar`** (nếu thầy hỏi **Ghép trận Elo**, thao tác nhanh hàng đợi `MATCHMAKE_JOIN`).
-3. **Bằng chứng chỉ cho thầy:**
-   - **Terminal 1 (Server Log):** `[INFO] AI_THREAD start ...` và `[INFO] AI_THREAD done ...` (Khánh chỉ) chứng minh AI chạy `pthread` không chặn event loop.
-   - **DB Browser:** bảng `games`, `moves` (`uci`, `san`, `eval_cp`) và `elo_history` (Việt chỉ).
+   - Sang tab **Sàn đấu** chọn **Thế cờ mẫu → Phong cấp tốt (`a7-a8`)** → sang **Đấu AI (Medium)** → đi `a7a8` chọn quân phong cấp + bấm **Tùy chọn → Gợi ý (`Hint`)** và chỉ thanh **`EvalBar`**. *(Nếu thầy hỏi **Ghép trận Elo**, Khánh thao tác nhanh `MATCHMAKE_JOIN`.)*
+2. **Bằng chứng chỉ cho thầy:**
+   - **Terminal 1 (Server Log):** `[INFO] AI_THREAD start ...` và `[INFO] AI_THREAD done ...` chứng minh AI chạy `pthread` không chặn event loop.
+   - **DB Browser:** bảng `games`, `moves` (`uci`, `san`, `eval_cp`) và `elo_history`.
 
 ### Cảnh 4 — Chứng minh 7 ca tầng mạng không thấy trên GUI (10:00 – 11:45 | **Việt & Khánh**)
 Chạy 1 lệnh trên Terminal 3:
 ```powershell
 wsl python3 scripts/demo_network_proof.py
 ```
-- **Việt** giải thích mục **1, 4**: Framing 4B big-endian + gửi tách từng **1 byte/lần (95 lần `send()`)** + gửi **gộp 2 frame**; chặn gian lận sai lượt/sai luật. *(Lộc bổ sung nhanh 1 câu về Idempotency `request_id` & `UDP_STATE` ở mục 4.)*
-- **Khánh** giải thích mục **2, 3, 5, 6, 7**: Hash PBKDF2 trong SQLite; ngắt riêng client gửi gói **`> 65536B`**; rớt mạng giữa trận + chặn chiếm tên `NAME_TAKEN` + `RESUME` 15s; **AI `pthread` chạy nền**; **Server chủ động `PING_PROBE` khi client im lặng và ngắt client treo không trả `PONG`**.
+- **Việt** giải thích mục **1, 4, 6**: Framing 4B big-endian + gửi tách từng **1 byte/lần (95 lần `send()`)** + gửi **gộp 2 frame**; chặn gian lận sai lượt/sai luật; **AI `pthread` chạy nền**. *(Lộc bổ sung nhanh 1 câu về Idempotency `request_id` & `UDP_STATE` ở mục 4.)*
+- **Khánh** giải thích mục **2, 3, 5, 7**: Hash PBKDF2 trong SQLite; ngắt riêng client gửi gói **`> 65536B`**; rớt mạng giữa trận + chặn chiếm tên `NAME_TAKEN` + `RESUME` 15s; **Server chủ động `PING_PROBE` khi client im lặng và ngắt client treo không trả `PONG`**.
 
 ### Cảnh 5 — Mô phỏng chịu tải 64 client (Cả lớp thử) & Cấu hình phần cứng (11:45 – 13:00 | **Khánh**)
 Chạy 1 lệnh trên Terminal 3:
@@ -162,25 +159,25 @@ wsl python3 tests/stress_test.py --clients 64
 
 ## PHẦN 4 — CHUẨN BỊ VẤN ĐÁP CÁ NHÂN (13:30 – 18:30 | 5–6 PHÚT)
 
-### A. Đinh Ngọc Khánh (14đ) — Server `poll()`, Kết nối, Phiên, AI `pthread`, Ghép trận Elo & Chịu tải
+### A. Đinh Ngọc Khánh (14đ) — Server `poll()`, Kết nối, Phiên, Log 2 chiều, Ghép trận Elo & Chịu tải
 
 | Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
 |---|---|---|
 | **1. Luồng xử lý Server & Lý do chọn `poll()` đơn luồng** | `net_listen()` → `poll(30ms)` theo dõi đồng thời `listener + 128 TCP clients + 1 UDP socket` với `O_NONBLOCK`. Chọn `poll()` đơn luồng để tránh overhead tạo hàng trăm thread và tránh race condition/deadlock trên `clients[]`/`rooms[]`. | `server/main.c` (`main`, vòng `while (running)`) |
 | **2. Xử lý slow client & rớt mạng ngầm (ngoại lệ)** | Socket non-blocking nên `send()` không bao giờ chặn client khác; tràn buffer gửi `256 KB` → ghi `SEND_OVERFLOW` và ngắt riêng slow client đó. Với mất mạng ngầm (không có FIN/RST): im lặng 20s → server gửi `PING_PROBE`; quá 10s không có `PONG` → `HEARTBEAT_TIMEOUT`, ngắt socket và giữ phòng **15s grace** cho `RESUME` (chặn chiếm tên `NAME_TAKEN`). | `server/main.c` (`emit`, heartbeat), `server/auth.c` |
-| **3. Bảo mật PBKDF2 & Khôi phục phiên 15s** | Mật khẩu băm bằng OpenSSL `PKCS5_PBKDF2_HMAC` (SHA-256, 100.000 vòng + salt ngẫu nhiên 16 byte), token phiên 64-hex từ `RAND_bytes`. Khi rớt mạng giữa trận, bảng session token + `auth_name_in_grace()` chặn chiếm tên và phát lại `STATE` ngay khi `RESUME` hợp lệ. | `server/crypto.c`, `server/auth.c` |
-| **4. Phối hợp AI `pthread` không gây Race Condition** | Luồng chính copy struct `Chess` độc lập (kèm `game_id`, `expected_ply`) đưa cho luồng `ai_worker_main` (chỉ tính CPU, không đụng socket/DB). Tính xong worker khóa `pthread_mutex_t` ghi kết quả vào `g_ai_results[]`; event loop chính thu ở `match_tick()`, bỏ kết quả cũ nếu phòng đã đóng/đổi lượt rồi mới commit DB & gửi `STATE`. | `server/match.c` (`ai_worker_main`, `poll_ai_results`), `server/ai.c` |
-| **5. Hàng đợi thách đấu, Ghép trận Elo & Chịu tải** | Mỗi `Client` có mảng `invites[8]` gắn `invite_id`, `queue_pos`, hết hạn 30s (`accepted_other` khi nhận 1 lời). Ghép trận Elo mở rộng cửa sổ `100 → 400` (`+50` mỗi 5s chờ). Với 128 slot `poll()` rất nhẹ (`Peak RSS 9.6 MB` cho 64 client); nếu mở rộng C10K sẽ chuyển sang `epoll` (O(1)) + PostgreSQL. | `server/app.h`, `server/matchmake.c`, `tests/stress_test.py` |
+| **3. Bảo mật PBKDF2 & Ghi log 2 chiều** | Mật khẩu băm bằng OpenSSL `PKCS5_PBKDF2_HMAC` (SHA-256, 100.000 vòng + salt ngẫu nhiên 16 byte), token phiên 64-hex từ `RAND_bytes`. Log ghi đồng bộ ra `stderr` + `server.log` đủ 2 chiều `RECV`/`SEND` (kèm số byte khớp Wireshark) và lọc bỏ hoàn toàn password/token. | `server/crypto.c`, `server/log.c`, `server/main.c` |
+| **4. Hàng đợi thách đấu, Ghép trận Elo & Chịu tải** | Mỗi `Client` có mảng `invites[8]` gắn `invite_id`, `queue_pos`, hết hạn 30s (`accepted_other` khi nhận 1 lời). Ghép trận Elo mở rộng cửa sổ `100 → 400` (`+50` mỗi 5s chờ). Với 128 slot `poll()` rất nhẹ (`Peak RSS 9.6 MB` cho 64 client); nếu mở rộng C10K sẽ chuyển sang `epoll` (O(1)) + PostgreSQL. | `server/app.h`, `server/matchmake.c`, `tests/stress_test.py` |
+| **5. Khó khăn giữ chỗ 15s khi rớt mạng & cách giải quyết** | Đồng bộ trạng thái khi rớt mạng giữa trận (tránh mất ván nhưng vẫn không cho người khác chiếm tên). Giải quyết bằng bảng session token + kiểm tra `auth_name_in_grace()` và phát lại `STATE` ngay khi `RESUME`. | `server/auth.c` |
 
-### B. Tạ Hoàng Việt (14đ) — Framing, Luật FIDE, Log 2 chiều, SQLite 6 bảng, Elo K-động & Custom FEN
+### B. Tạ Hoàng Việt (14đ) — Framing, Luật FIDE, SQLite 6 bảng, Elo K-động, AI `pthread` & Custom FEN
 
 | Chủ đề thầy hỏi | Ý trả lời chuẩn & súc tích | File mở nhanh |
 |---|---|---|
 | **1. Vì sao cần Framing 4-byte trên TCP? Lỗi khung vs lỗi nghiệp vụ** | TCP là dòng byte không giữ ranh giới bản tin → gói có thể bị tách nhỏ (split) hoặc gộp chung (coalesced). Dùng header 4-byte `uint32` big-endian (`htonl`/`ntohl`) + `Stream` 256 KB để cắt đúng JSON. Lỗi tầng khung (`len == 0`, `> 65536B`, JSON hỏng) → **ngắt kết nối ngay**; lỗi nghiệp vụ (`ILLEGAL_MOVE`, `NOT_YOUR_TURN`) → trả `ERROR` giữ kết nối. | `common/protocol.c` (`stream_feed`, `stream_next`, `stream_queue`) |
 | **2. Kiểm tra luật FIDE & Copy-then-Commit** | Thử `chess_move(&next)` trên bản sao `Chess` → commit SQLite transaction (`storage_move_ex`) → thành công mới cập nhật `rooms[r]` để tránh sai lệch RAM và DB khi lỗi ghi đĩa. | `server/chess.c`, `server/match.c` (`commit_room_move`) |
 | **3. Vì sao vẫn dùng SQLite 6 bảng?** | Đã nâng cấp lên **6 bảng chuẩn hóa** có Foreign Key (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`), 100% Prepared Statement + Atomic Transaction. Vì server là `poll()` đơn luồng tuần tự hóa truy vấn DB nên SQLite3 C API rất gọn và ổn định; toàn bộ truy vấn đã trừu tượng hóa qua `server/storage.h` nên dễ đổi sang PostgreSQL (`libpq`) mà không sửa tầng mạng hay luật cờ. | `server/storage.h`, `server/storage.c` |
-| **4. Ghi log 2 chiều realtime & Custom FEN validate** | Log ghi đồng bộ ra `stderr` + `server.log` với timestamp, mức `NET/INFO/WARN/ERROR`, đối xứng 2 chiều `RECV`/`SEND` kèm số byte (khớp Wireshark) và tuyệt đối ẩn password/token. Với Custom FEN: parse và validate đủ 6 trường (bàn cờ 8×8, lượt đi, quyền nhập thành, en passant, 2 vua hợp lệ) trước khi cho tạo phòng. | `server/log.c`, `server/main.c`, `server/chess.c` |
-| **5. Hệ thống Elo K-động & Khó khăn giải quyết** | Công thức kỳ vọng chuẩn `E = 1 / (1 + 10^((Rb - Ra)/400))` với K-factor động (`K=32` <1600, `K=24` 1600–1999, `K=16` ≥2000) + 5 bậc Rank (`bronze` → `master`), ghi `elo_history` vẽ biểu đồ. Khó khăn lớn nhất là các nước FIDE đặc biệt (en passant hở vua, nhập thành qua ô bị chiếu, hòa 3 lần lặp) — giải quyết bằng 264 unit checks & perft. | `server/rating.c`, `server/chess.c`, `tests/test_core.c` |
+| **4. Phối hợp AI `pthread` không gây Race Condition** | Phần thuật toán cờ áp dụng Minimax Alpha-Beta chuẩn độ sâu 1–3; trọng tâm kỹ thuật hệ thống/mạng là luồng chính copy struct `Chess` độc lập (kèm `game_id`, `expected_ply`) đưa cho `ai_worker_main` (chỉ tính CPU, không đụng socket/DB). Tính xong worker khóa `pthread_mutex_t` ghi kết quả vào `g_ai_results[]`; event loop chính thu ở `match_tick()`, bỏ kết quả cũ nếu phòng đã đóng/đổi lượt rồi mới commit DB & gửi `STATE`. | `server/match.c` (`ai_worker_main`, `poll_ai_results`), `server/ai.c` |
+| **5. Hệ thống Elo K-động, Custom FEN & Khó khăn giải quyết** | Công thức `E = 1 / (1 + 10^((Rb - Ra)/400))` với K-factor động (`K=32` <1600, `K=24` 1600–1999, `K=16` ≥2000) + 5 bậc Rank (`bronze` → `master`), ghi `elo_history` vẽ biểu đồ. Custom FEN parse & validate đủ 6 trường trước khi tạo phòng. Khó khăn lớn nhất là các nước FIDE đặc biệt (en passant hở vua, nhập thành qua ô bị chiếu, hòa 3 lần lặp) — giải quyết bằng 264 unit checks & perft. | `server/rating.c`, `server/chess.c`, `tests/test_core.c` |
 
 ### C. Nguyễn Sĩ Lộc (13đ) — Đồng bộ trận, UDP Spectator, Giải đấu Knockout, Client Socket C, Giao diện Kaio & Âm thanh
 
