@@ -1,15 +1,30 @@
 /*
- * client/ui_lobby.c - Thanh ket noi/Auth, danh sach nguoi choi, hang doi loi moi, AI & Matchmaking
+ * client/ui_lobby.c - Thanh kết nối/xác thực, danh sách người chơi, hàng đợi lời mời, AI & Matchmaking
+ *
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích: cung cấp giao diện đăng nhập/đăng ký/khách, duyệt người chơi online,
+ *           quản lý hàng đợi lời mời thách đấu và khởi tạo trận PvP / AI / ghép trận tự động.
+ * Luồng xử lý chính:
+ *   - Bước 1: Kiểm tra cổng và thông tin tài khoản, gọi luồng nền client_start_auth_worker().
+ *   - Bước 2: Nhận danh sách người chơi online và lưu đệm JSON để hỗ trợ đổi ngôn ngữ tức thì.
+ *   - Bước 3: Quản lý hàng đợi lời mời đến (thêm/xóa/chọn) và gửi lệnh CHALLENGE / AI_START / MATCHMAKE.
  */
 
 #include "app.h"
 #include <stdlib.h>
 #include <string.h>
 
+/* Giữ tham chiếu widget của thanh kết nối và bản sao danh sách người chơi để đổi ngôn ngữ. */
 static GtkWidget *lbl_ipv4 = NULL, *lbl_port = NULL, *lbl_user = NULL;
 static GtkWidget *lbl_online = NULL, *lbl_clock = NULL, *lbl_ai = NULL;
 static cJSON *cached_lobby_players = NULL;
 
+/**
+ * @brief Kiểm tra và chuyển chuỗi cổng trong ô nhập liệu sang số nguyên hợp lệ (1..65535).
+ *
+ * @param out_port Con trỏ nhận giá trị cổng sau khi phân tích thành công.
+ * @return 1 nếu cổng hợp lệ, 0 nếu rỗng/sai định dạng/ngoài phạm vi.
+ */
 static int parse_port_text(unsigned short *out_port) {
     const char *port = gtk_editable_get_text(GTK_EDITABLE(app.port));
     char *end = NULL;
@@ -19,20 +34,33 @@ static int parse_port_text(unsigned short *out_port) {
     return 1;
 }
 
+/* Ngữ cảnh dùng chung cho các callback của hộp thoại Đăng nhập / Đăng ký. */
 typedef struct {
-    GtkWidget *dialog;
-    GtkWidget *user_entry;
-    GtkWidget *pass_entry;
-    GtkWidget *confirm_entry;
-    GtkWidget *err_lbl;
-    int auth_mode;
+    GtkWidget *dialog;        /* Cửa sổ hộp thoại modal đang mở */
+    GtkWidget *user_entry;    /* Ô nhập tên đăng nhập */
+    GtkWidget *pass_entry;    /* Ô nhập mật khẩu (ẩn ký tự) */
+    GtkWidget *confirm_entry; /* Ô xác nhận mật khẩu (chỉ dùng khi đăng ký) */
+    GtkWidget *err_lbl;       /* Nhãn hiển thị lỗi kiểm tra dữ liệu đầu vào */
+    int auth_mode;            /* 1 = Đăng nhập, 2 = Đăng ký */
 } AuthDialogCtx;
 
+/**
+ * @brief Callback đóng hộp thoại xác thực khi người dùng nhấn Hủy.
+ *
+ * @param btn Nút Hủy.
+ * @param dialog Con trỏ cửa sổ hộp thoại cần đóng.
+ */
 static void on_auth_dialog_cancel(GtkButton *btn, gpointer dialog) {
     (void)btn;
     gtk_window_destroy(GTK_WINDOW(dialog));
 }
 
+/**
+ * @brief Callback kiểm tra dữ liệu đầu vào và khởi chạy worker xác thực từ hộp thoại.
+ *
+ * @param widget Nút xác nhận hoặc ô nhập liệu khi nhấn Enter.
+ * @param data Con trỏ AuthDialogCtx chứa các ô nhập của hộp thoại.
+ */
 static void on_auth_dialog_submit(GtkWidget *widget, gpointer data) {
     (void)widget;
     AuthDialogCtx *ctx = (AuthDialogCtx *)data;
@@ -75,6 +103,11 @@ static void on_auth_dialog_submit(GtkWidget *widget, gpointer data) {
     gtk_window_destroy(GTK_WINDOW(ctx->dialog));
 }
 
+/**
+ * @brief Mở hộp thoại modal Đăng nhập hoặc Đăng ký khi người dùng chưa nhập mật khẩu ở thanh trên.
+ *
+ * @param auth_mode Chế độ xác thực (1 = Đăng nhập, 2 = Đăng ký).
+ */
 static void open_auth_dialog(int auth_mode) {
     if (app.worker || app.connected) return;
 
@@ -87,6 +120,7 @@ static void open_auth_dialog(int auth_mode) {
     gtk_window_set_transient_for(GTK_WINDOW(ctx->dialog), GTK_WINDOW(app.window));
     gtk_window_set_modal(GTK_WINDOW(ctx->dialog), TRUE);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(ctx->dialog), TRUE);
+    /* Gắn ngữ cảnh vào dialog để tự động g_free() khi cửa sổ bị hủy. */
     g_object_set_data_full(G_OBJECT(ctx->dialog), "auth-ctx", ctx, g_free);
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -136,6 +170,16 @@ static void open_auth_dialog(int auth_mode) {
     gtk_widget_grab_focus((cur_name && *cur_name) ? ctx->pass_entry : ctx->user_entry);
 }
 
+/**
+ * @brief Kiểm tra tham số kết nối trên thanh công cụ và khởi tạo phiên kết nối theo chế độ.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra không có worker nào đang chạy và phân tích cổng hợp lệ.
+ *   - Bước 2: Chế độ 3 (Khôi phục) yêu cầu có session_token đã lưu.
+ *   - Bước 3: Chế độ 1/2 (Đăng nhập/Đăng ký) nếu thiếu mật khẩu sẽ mở hộp thoại modal.
+ *
+ * @param auth_mode 0 = Khách, 1 = Đăng nhập, 2 = Đăng ký, 3 = Khôi phục phiên bằng token.
+ */
 static void start_connection(int auth_mode) {
     if (app.worker) return;
     unsigned short port = 5555;
@@ -169,17 +213,36 @@ static void start_connection(int auth_mode) {
     client_start_auth_worker(host, port, name, pass, auth_mode, "");
 }
 
+/**
+ * @brief Callback chung cho các nút Khách / Đăng nhập / Đăng ký / Khôi phục phiên.
+ *
+ * @param button Nút kết nối được nhấn.
+ * @param data Mã auth_mode đóng gói qua GINT_TO_POINTER.
+ */
 static void on_connect(GtkButton *button, gpointer data) {
     (void)button;
     start_connection(GPOINTER_TO_INT(data));
 }
 
+/**
+ * @brief Callback yêu cầu ngắt kết nối khỏi server hiện tại.
+ *
+ * @param button Nút Ngắt kết nối.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_disconnect_click(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
     client_request_disconnect();
 }
 
+/**
+ * @brief Callback điền tự động tên đối thủ vào ô thách đấu khi chọn một dòng trong sảnh.
+ *
+ * @param box GtkListBox danh sách người chơi online.
+ * @param row Dòng vừa được chọn.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_player_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
     (void)box;
     (void)data;
@@ -190,6 +253,13 @@ static void on_player_selected(GtkListBox *box, GtkListBoxRow *row, gpointer dat
     }
 }
 
+/**
+ * @brief Callback ghi nhận invite_id đang được chọn trong hàng đợi lời mời đến.
+ *
+ * @param box GtkListBox hàng đợi lời mời.
+ * @param row Dòng lời mời vừa được chọn.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_invite_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
     (void)box;
     (void)data;
@@ -197,6 +267,12 @@ static void on_invite_selected(GtkListBox *box, GtkListBoxRow *row, gpointer dat
     app.pending_invite_id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "invite-id"));
 }
 
+/**
+ * @brief Callback gửi lệnh CHALLENGE kèm tên đối thủ, thể thức thời gian và FEN tùy chọn.
+ *
+ * @param button Nút Thách đấu.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_challenge(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
@@ -210,6 +286,12 @@ static void on_challenge(GtkButton *button, gpointer data) {
     client_send_command(j);
 }
 
+/**
+ * @brief Callback gửi phản hồi ACCEPT hoặc DECLINE cho lời mời đang chọn.
+ *
+ * @param button Nút Chấp nhận hoặc Từ chối.
+ * @param data Chuỗi lệnh giao thức ("ACCEPT" hoặc "DECLINE").
+ */
 static void on_invite(GtkButton *button, gpointer data) {
     (void)button;
     const char *cmd = (const char *)data;
@@ -220,6 +302,12 @@ static void on_invite(GtkButton *button, gpointer data) {
     client_send_command(j);
 }
 
+/**
+ * @brief Callback gửi lệnh AI_START theo độ khó, màu quân, thể thức và FEN tùy chọn.
+ *
+ * @param button Nút Chơi với máy.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_ai_start(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
@@ -237,6 +325,12 @@ static void on_ai_start(GtkButton *button, gpointer data) {
     client_send_command(j);
 }
 
+/**
+ * @brief Callback bật/tắt hàng đợi ghép trận tự động (MATCHMAKE_JOIN / MATCHMAKE_CANCEL).
+ *
+ * @param button Nút Tìm trận / Hủy tìm trận.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_matchmake_toggle(GtkButton *button, gpointer data) {
     (void)button;
     (void)data;
@@ -249,6 +343,9 @@ static void on_matchmake_toggle(GtkButton *button, gpointer data) {
     client_send_command(j);
 }
 
+/**
+ * @brief Dựng lại danh sách GtkListBox lời mời đến và cập nhật trạng thái nút Chấp nhận/Từ chối.
+ */
 static void refresh_invite_widgets(void) {
     if (!app.invites_list) return;
     GtkWidget *child;
@@ -289,6 +386,11 @@ static void refresh_invite_widgets(void) {
     gtk_widget_set_sensitive(app.decline, app.connected && count > 0);
 }
 
+/**
+ * @brief Thêm mới hoặc cập nhật một lời mời đến trong hàng đợi cục bộ từ JSON của server.
+ *
+ * @param msg Đối tượng JSON bản tin INVITE.
+ */
 void ui_lobby_add_invite(const cJSON *msg) {
     int iid = (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(msg, "invite_id"));
     int slot = -1;
@@ -316,6 +418,12 @@ void ui_lobby_add_invite(const cJSON *msg) {
     refresh_invite_widgets();
 }
 
+/**
+ * @brief Đóng một lời mời cụ thể (hoặc toàn bộ nếu invite_id <= 0) và hiện lý do nếu hàng đợi trống.
+ *
+ * @param invite_id Mã lời mời cần xóa; <= 0 để xóa toàn bộ.
+ * @param reason Chuỗi mã lý do đóng từ server (có thể NULL/rỗng).
+ */
 void ui_lobby_close_invite(int invite_id, const char *reason) {
     for (int k = 0; k < CLIENT_MAX_INVITES; k++) {
         if (!app.invites[k].active) continue;
@@ -329,12 +437,18 @@ void ui_lobby_close_invite(int invite_id, const char *reason) {
     }
 }
 
+/**
+ * @brief Xóa sạch toàn bộ hàng đợi lời mời đến khi ngắt kết nối hoặc đăng xuất.
+ */
 void ui_lobby_clear_invites(void) {
     memset(app.invites, 0, sizeof(app.invites));
     app.pending_invite_id = 0;
     refresh_invite_widgets();
 }
 
+/**
+ * @brief Đồng bộ trạng thái kích hoạt nút bấm và huy hiệu tài khoản theo trạng thái kết nối/auth.
+ */
 void ui_lobby_on_auth_state(void) {
     gboolean idle = !app.connected && !app.worker;
     gtk_widget_set_sensitive(app.connect, idle);
@@ -366,6 +480,11 @@ void ui_lobby_on_auth_state(void) {
     }
 }
 
+/**
+ * @brief Xây dựng thanh kết nối IPv4/cổng, ô tài khoản và các nút xác thực phía trên cửa sổ.
+ *
+ * @return Widget khung chứa thanh kết nối.
+ */
 GtkWidget *ui_build_connection_bar(void) {
     GtkWidget *wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
 
@@ -414,6 +533,11 @@ GtkWidget *ui_build_connection_bar(void) {
     return wrap;
 }
 
+/**
+ * @brief Xây dựng panel sảnh chờ bên phải gồm danh sách online, thách đấu, hàng đợi lời mời và AI.
+ *
+ * @return Widget panel sảnh chờ.
+ */
 GtkWidget *ui_build_lobby_panel(void) {
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_size_request(right, 295, -1);
@@ -459,7 +583,7 @@ GtkWidget *ui_build_lobby_panel(void) {
     gtk_box_append(GTK_BOX(ch_row), app.matchmake_btn);
     gtk_box_append(GTK_BOX(right), ch_row);
 
-    /* Hang doi loi moi den. */
+    /* Hàng đợi lời mời đến. */
     app.invite = ui_label(tr(T_NO_INVITE));
     gtk_box_append(GTK_BOX(right), app.invite);
     app.invites_list = gtk_list_box_new();
@@ -483,7 +607,7 @@ GtkWidget *ui_build_lobby_panel(void) {
     gtk_box_append(GTK_BOX(inv_btns), app.decline);
     gtk_box_append(GTK_BOX(right), inv_btns);
 
-    /* Dau voi may AI. */
+    /* Đấu với máy AI. */
     lbl_ai = ui_label(tr(T_HDR_AI));
     gtk_box_append(GTK_BOX(right), lbl_ai);
     GtkWidget *ai_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -503,6 +627,11 @@ GtkWidget *ui_build_lobby_panel(void) {
     return right;
 }
 
+/**
+ * @brief Vẽ lại các dòng người chơi online (tên, Elo, trạng thái, độ trễ RTT) từ mảng JSON.
+ *
+ * @param players Mảng JSON danh sách người chơi từ server.
+ */
 static void render_lobby_rows(const cJSON *players) {
     if (!app.players) return;
     GtkWidget *child;
@@ -537,12 +666,20 @@ static void render_lobby_rows(const cJSON *players) {
     }
 }
 
+/**
+ * @brief Lưu bản sao danh sách người chơi online và cập nhật hiển thị sảnh chờ.
+ *
+ * @param players Mảng JSON danh sách người chơi mới nhất (có thể NULL).
+ */
 void ui_update_lobby(const cJSON *players) {
     if (cached_lobby_players) cJSON_Delete(cached_lobby_players);
     cached_lobby_players = players ? cJSON_Duplicate(players, 1) : NULL;
     render_lobby_rows(cached_lobby_players);
 }
 
+/**
+ * @brief Cập nhật toàn bộ nhãn, placeholder và danh sách trong sảnh chờ khi chuyển đổi ngôn ngữ.
+ */
 void ui_lobby_apply_lang(void) {
     if (lbl_ipv4) gtk_label_set_text(GTK_LABEL(lbl_ipv4), tr(T_LBL_IPV4));
     if (lbl_port) gtk_label_set_text(GTK_LABEL(lbl_port), tr(T_LBL_PORT));

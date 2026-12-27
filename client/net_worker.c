@@ -1,10 +1,13 @@
 /*
- * client/net_worker.c - Luong mang nen TCP + UDP va hang doi JSON khong chan cua client
+ * client/net_worker.c - Luồng mạng nền TCP + UDP và hàng đợi JSON không chặn của client
  *
- * Chuc nang:
- *   - So huu socket TCP chinh va socket UDP non-blocking cho che do khach xem (Spectator).
- *   - Chay net_poll() trong luong rieng, gui UDP_HELLO moi 5 giay khi dang xem tran.
- *   - Trao doi ban tin JSON voi luong GTK chinh qua GAsyncQueue (incoming/outgoing).
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Chức năng:
+ *   - Sở hữu socket TCP chính và socket UDP non-blocking cho chế độ khách xem (Spectator).
+ *   - Chạy net_poll() tối đa 2 fd (TCP + UDP) trong luồng riêng, tự động phản hồi PONG
+ *     và gửi keep-alive UDP_HELLO mỗi 5 giây khi đang xem trận trực tiếp.
+ *   - Lọc các gói UDP cũ/sai thứ tự theo số thứ tự seq trước khi đẩy sang luồng giao diện.
+ *   - Trao đổi bản tin JSON với luồng GTK chính (hoặc bridge IPC) qua GAsyncQueue.
  */
 
 #ifdef CHESS_HEADLESS
@@ -14,7 +17,14 @@
 #endif
 #include <string.h>
 
-/* Day mot ban tin JSON vao hang doi incoming cho luong GTK xu ly. */
+/**
+ * @brief Đẩy một bản tin JSON vào hàng đợi incoming để luồng UI/bridge xử lý.
+ *
+ * Khi hàng đợi đầy (128 phần tử), riêng bản tin DISCONNECTED vẫn được ưu tiên
+ * chèn bằng cách loại bỏ một bản tin cũ nhằm đảm bảo UI không bỏ lỡ sự kiện ngắt kết nối.
+ *
+ * @param j Đối tượng cJSON cần chuyển giao (hàm tiếp nhận quyền sở hữu bộ nhớ).
+ */
 static void enqueue_event(cJSON *j) {
     if (g_async_queue_length(app.incoming) < 128) {
         g_async_queue_push(app.incoming, j);
@@ -28,12 +38,22 @@ static void enqueue_event(cJSON *j) {
     }
 }
 
+/**
+ * @brief Sinh một sự kiện nội bộ (không đến từ server) và đẩy vào hàng đợi incoming.
+ * @param type Loại sự kiện nội bộ (vd "DISCONNECTED").
+ * @param detail Chuỗi mã chi tiết (vd "conn_failed", "closed").
+ */
 static void local_event(const char *type, const char *detail) {
     cJSON *j = message(type);
     cJSON_AddStringToObject(j, "detail", detail);
     enqueue_event(j);
 }
 
+/**
+ * @brief Đóng gói bản tin bắt tay ban đầu tương ứng với chế độ xác thực đã chọn.
+ * @param config Cấu hình kết nối chứa chế độ auth_mode và thông tin người dùng.
+ * @return Đối tượng cJSON bản tin LOGIN, REGISTER, RESUME hoặc HELLO.
+ */
 static cJSON *build_handshake_message(const Connection *config) {
     cJSON *msg = NULL;
     if (config->auth_mode == 1) {
@@ -58,6 +78,13 @@ static cJSON *build_handshake_message(const Connection *config) {
     return msg;
 }
 
+/**
+ * @brief Gửi gói UDP_HELLO tới server để đăng ký hoặc gia hạn phiên khán giả (keep-alive).
+ * @param udp_fd Socket UDP non-blocking phía client.
+ * @param addr Địa chỉ IPv4 và cổng UDP của server.
+ * @param room_id Mã phòng đang theo dõi.
+ * @param token Token khán giả được cấp trong bản tin WATCH_OK.
+ */
 static void send_udp_hello(socket_t udp_fd, const struct sockaddr_in *addr,
                            int room_id, const char *token) {
     if (udp_fd == NET_INVALID || room_id <= 0 || !*token) return;
@@ -75,13 +102,35 @@ static void send_udp_hello(socket_t udp_fd, const struct sockaddr_in *addr,
 }
 
 /**
- * @brief Luong nen so huu socket TCP/UDP va thuc hien vong lap doc/ghi khong chan.
+ * @brief Luồng nền sở hữu socket TCP/UDP và thực hiện vòng lặp đọc/ghi không chặn.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Mở kết nối TCP có timeout 3000ms tới server và tạo socket UDP non-blocking.
+ *   - Bước 2: Cấp phát 2 bộ đệm Stream trên heap (tránh tràn stack mặc định 512KB của thread
+ *             trên macOS) và xếp hàng bản tin bắt tay ban đầu rồi giải phóng config.
+ *   - Bước 3: Mỗi vòng lặp, rút hết lệnh từ app.outgoing để đóng gói vào bộ đệm out;
+ *             nếu gặp WATCH_LEAVE thì tắt chế độ theo dõi UDP ngay lập tức.
+ *   - Bước 4: Nếu đang xem trực tiếp, gửi keep-alive UDP_HELLO định kỳ mỗi 5 giây
+ *             (5.000.000 us) để NAT và server không đóng phiên khán giả.
+ *   - Bước 5: Gọi net_poll() tối đa 2 fd (p[0] = TCP luôn theo dõi, bật POLLOUT khi out còn
+ *             dữ liệu; p[1] = UDP chỉ gắn vào poll khi đang xem phòng) với timeout 30ms.
+ *   - Bước 6: Đọc dòng byte TCP vào Stream, tách từng frame JSON; tự động phản hồi PONG ngay
+ *             trong luồng mạng khi server gửi PING (không chờ luồng GTK bị bận làm lệch RTT)
+ *             và kích hoạt phiên UDP ngay khi nhận WATCH_OK.
+ *   - Bước 7: Rút toàn bộ datagram UDP đang sẵn sàng, kiểm tra magic/type/room_id và chỉ nhận
+ *             gói có seq > last_udp_seq để loại bỏ gói trùng hoặc đến trễ.
+ *   - Bước 8: Đẩy dữ liệu còn tồn trong out ra socket TCP qua stream_flush().
+ *   - Bước 9: Dọn heap, đóng cả hai socket và phát sự kiện DISCONNECTED cho UI.
+ *
+ * @param data Con trỏ Connection cấp phát trên heap (luồng chịu trách nhiệm giải phóng).
+ * @return Luôn trả về NULL khi luồng mạng kết thúc.
  */
 static gpointer network_worker(gpointer data) {
     Connection *config = data;
     char server_host[64];
     g_strlcpy(server_host, config->host, sizeof(server_host));
 
+    /* Bước 1: Kết nối TCP có timeout 3s và chuẩn bị socket UDP dự phòng cho Spectator. */
     socket_t fd = net_connect(config->host, config->port, 3000);
     if (fd == NET_INVALID) {
         local_event("DISCONNECTED", "conn_failed");
@@ -98,7 +147,7 @@ static gpointer network_worker(gpointer data) {
     unsigned last_udp_seq = 0;
     gint64 last_hello_us = 0;
 
-    /* Cap phat Stream tren heap de tranh tran stack cua worker thread (512 KB tren macOS). */
+    /* Bước 2: Cấp phát Stream trên heap để tránh tràn stack của worker thread (512 KB trên macOS). */
     Stream *in = g_new0(Stream, 1);
     Stream *out = g_new0(Stream, 1);
     cJSON *handshake = build_handshake_message(config);
@@ -107,6 +156,7 @@ static gpointer network_worker(gpointer data) {
     g_free(config);
 
     while (!g_atomic_int_get(&app.stop)) {
+        /* Bước 3: Rút lệnh từ luồng UI đưa vào hàng đợi gửi TCP. */
         cJSON *j;
         while ((j = g_async_queue_try_pop(app.outgoing)) != NULL) {
             if (!strcmp(json_string(j, "type"), "WATCH_LEAVE")) {
@@ -119,6 +169,7 @@ static gpointer network_worker(gpointer data) {
             if (rc) goto done;
         }
 
+        /* Bước 4: Gửi keep-alive UDP_HELLO mỗi 5 giây để giữ ánh xạ NAT và trạng thái khán giả trên server. */
         if (udp_watching && udp_fd != NET_INVALID) {
             gint64 now_us = g_get_monotonic_time();
             if (now_us - last_hello_us >= 5000000) {
@@ -127,6 +178,7 @@ static gpointer network_worker(gpointer data) {
             }
         }
 
+        /* Bước 5: Theo dõi tối đa 2 fd bằng net_poll() (p[0]: TCP, p[1]: UDP khi đang xem phòng). */
         net_pollfd p[2];
         memset(p, 0, sizeof(p));
         p[0].fd = fd;
@@ -144,6 +196,7 @@ static gpointer network_worker(gpointer data) {
         }
         if (p[0].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
 
+        /* Bước 6: Nhận dòng byte TCP, tách khung bản tin JSON và xử lý gói điều khiển tại chỗ. */
         if (p[0].revents & POLLIN) {
             unsigned char bytes[4096];
             int n = net_recv(fd, bytes, sizeof(bytes));
@@ -152,7 +205,8 @@ static gpointer network_worker(gpointer data) {
                 if (stream_feed(in, bytes, (size_t)n)) break;
                 int rc;
                 while ((rc = stream_next(in, &j)) == 1) {
-                    /* Tu dong phan hoi PONG ngay tai luong mang C khi server chu dong PING tham do. */
+                    /* Tự động phản hồi PONG ngay tại luồng mạng C khi server chủ động PING thăm dò,
+                     * giúp tránh trễ nhân tạo do luồng giao diện GTK đang vẽ hoặc xử lý sự kiện nặng. */
                     if (!strcmp(json_string(j, "type"), "PING")) {
                         cJSON *pong = message("PONG");
                         const char *rid = json_string(j, "request_id");
@@ -168,6 +222,7 @@ static gpointer network_worker(gpointer data) {
                         cJSON_Delete(j);
                         continue;
                     }
+                    /* Khi nhận WATCH_OK, phân giải địa chỉ UDP của server và gửi ngay UDP_HELLO đầu tiên. */
                     if (!strcmp(json_string(j, "type"), "WATCH_OK")) {
                         const cJSON *rid_j = cJSON_GetObjectItemCaseSensitive(j, "room_id");
                         const cJSON *port_j = cJSON_GetObjectItemCaseSensitive(j, "udp_port");
@@ -189,6 +244,7 @@ static gpointer network_worker(gpointer data) {
             }
         }
 
+        /* Bước 7: Nhận toàn bộ datagram UDP hiện có và lọc bỏ gói cũ/trùng lặp theo số thứ tự seq. */
         if (nfds == 2 && (p[1].revents & POLLIN)) {
             char ubuf[1408];
             for (;;) {
@@ -200,6 +256,7 @@ static gpointer network_worker(gpointer data) {
                 const cJSON *rid_j = cJSON_GetObjectItemCaseSensitive(uj, "room_id");
                 const cJSON *seq_j = cJSON_GetObjectItemCaseSensitive(uj, "seq");
                 unsigned seq = cJSON_IsNumber(seq_j) ? (unsigned)seq_j->valuedouble : 0;
+                /* UDP không bảo đảm thứ tự; chỉ chấp nhận gói đúng phòng và có seq lớn hơn gói đã hiển thị. */
                 if (!strcmp(json_string(uj, "magic"), "CHESSUDP") &&
                     !strcmp(json_string(uj, "type"), "UDP_STATE") &&
                     cJSON_IsNumber(rid_j) && rid_j->valueint == watch_room_id &&
@@ -212,10 +269,12 @@ static gpointer network_worker(gpointer data) {
             }
         }
 
+        /* Bước 8: Xả dữ liệu còn lại trong bộ đệm gửi TCP (xử lý partial send không chặn). */
         if (stream_flush(out, fd)) break;
     }
 
 done:
+    /* Bước 9: Giải phóng tài nguyên mạng, bộ đệm heap và thông báo mất kết nối lên UI. */
     g_free(in);
     g_free(out);
     net_close(udp_fd);
@@ -225,6 +284,11 @@ done:
 }
 
 #ifndef CHESS_HEADLESS
+/**
+ * @brief Khởi tạo bản tin lệnh JSON kèm request_id tự tăng duy nhất phía GUI.
+ * @param type Tên loại bản tin giao thức.
+ * @return Đối tượng cJSON mới cấp phát.
+ */
 cJSON *client_command(const char *type) {
     cJSON *j = message(type);
     char id[32];
@@ -233,6 +297,10 @@ cJSON *client_command(const char *type) {
     return j;
 }
 
+/**
+ * @brief Kiểm tra trạng thái kết nối, giới hạn hàng đợi (128) và xếp lệnh gửi sang worker.
+ * @param j Đối tượng cJSON cần gửi (hàm tiếp nhận quyền sở hữu bộ nhớ).
+ */
 void client_send_command(cJSON *j) {
     if (!app.connected) {
         cJSON_Delete(j);
@@ -247,6 +315,15 @@ void client_send_command(cJSON *j) {
     g_async_queue_push(app.outgoing, j);
 }
 
+/**
+ * @brief Khởi chạy luồng mạng nền với chế độ xác thực chỉ định và khóa tạm các nút đăng nhập.
+ * @param host Địa chỉ IPv4 hoặc hostname của server.
+ * @param port Cổng TCP của server.
+ * @param name Tên tài khoản hoặc tên khách.
+ * @param password Mật khẩu (nếu auth_mode là LOGIN/REGISTER).
+ * @param auth_mode Chế độ bắt tay (0=HELLO, 1=LOGIN, 2=REGISTER, 3=RESUME).
+ * @param session_token Token phiên cũ (nếu auth_mode là RESUME).
+ */
 void client_start_auth_worker(const char *host, unsigned short port,
                               const char *name, const char *password,
                               int auth_mode, const char *session_token) {
@@ -271,16 +348,29 @@ void client_start_auth_worker(const char *host, unsigned short port,
     app.worker = g_thread_new("chess-network", network_worker, c);
 }
 
+/**
+ * @brief Khởi chạy luồng mạng ở chế độ khách (gửi HELLO không cần mật khẩu).
+ * @param host Địa chỉ IPv4 hoặc hostname của server.
+ * @param port Cổng TCP của server.
+ * @param name Tên hiển thị của người chơi khách.
+ */
 void client_start_worker(const char *host, unsigned short port, const char *name) {
     client_start_auth_worker(host, port, name, "", 0, "");
 }
 
+/**
+ * @brief Gửi tín hiệu dừng an toàn tới luồng mạng nền thông qua cờ atomic stop.
+ */
 void client_request_disconnect(void) {
     if (!app.worker) return;
     g_atomic_int_set(&app.stop, 1);
     client_set_status(tr(T_ST_DISCONNECTING));
 }
 
+/**
+ * @brief Thu hồi luồng mạng, xóa lệnh tồn đọng và đặt lại toàn bộ giao diện khi mất kết nối.
+ * @param detail Mã chi tiết ngắt kết nối (vd "conn_failed", "closed").
+ */
 void client_on_disconnected(const char *detail) {
     app.connected = app.playing = app.matching = FALSE;
     app.selected = -1;
@@ -295,6 +385,7 @@ void client_on_disconnected(const char *detail) {
         g_thread_join(app.worker);
         app.worker = NULL;
     }
+    /* Giải phóng mọi lệnh chưa kịp gửi đi để tránh rò rỉ bộ nhớ hoặc gửi nhầm ở phiên sau. */
     cJSON *pending;
     while ((pending = g_async_queue_try_pop(app.outgoing))) cJSON_Delete(pending);
 

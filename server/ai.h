@@ -1,9 +1,11 @@
 /*
- * ai.h - Bo may AI co vua phia server (Viet phu trach)
+ * ai.h - Bộ máy AI cờ vua phía server
  *
- * Chuc nang: danh gia the co tinh (centipawn cho Trang) va tim nuoc di tot nhat
- *            bang Minimax + cat tia Alpha-Beta (phuc vu ca choi voi may lan goi y Hint).
- * Ghi chu: thuan C11, chi phu thuoc server/chess.h de unit test doc lap.
+ * Người phụ trách: Tạ Hoàng Việt
+ * Chức năng: đánh giá thế cờ tĩnh (centipawn theo góc nhìn Trắng) và tìm nước đi tốt nhất
+ *            bằng Negamax + cắt tỉa Alpha-Beta kèm tìm kiếm tĩnh Quiescence
+ *            (phục vụ cả chế độ chơi với máy lẫn gợi ý Hint).
+ * Ghi chú: thuần C11, chỉ phụ thuộc server/chess.h để unit test độc lập.
  */
 
 #ifndef CHESS_AI_H
@@ -12,25 +14,26 @@
 #include "chess.h"
 
 /**
- * @brief Chuyen ten do kho ("easy", "medium", "hard") thanh do sau tim kiem.
- * @return 1 (easy), 2 (medium), 3 (hard), hoac 0 neu chuoi khong hop le.
+ * @brief Chuyển tên độ khó ("easy", "medium", "hard") thành độ sâu tìm kiếm tương ứng.
+ * @param diff Chuỗi tên độ khó (NULL hoặc rỗng mặc định là "medium").
+ * @return 1 (easy), 2 (medium), 3 (hard), hoặc 0 nếu chuỗi không hợp lệ.
  */
 int ai_parse_difficulty(const char *diff);
 
 /**
- * @brief Danh gia loi the the co hien tai (don vi centipawn; >0 la Trang uu the).
- * @param g Trang thai ban co can danh gia.
- * @return Diem loi the tinh bang centipawn.
+ * @brief Đánh giá lợi thế thế cờ hiện tại (đơn vị centipawn; >0 là Trắng ưu thế).
+ * @param g Trạng thái bàn cờ cần đánh giá.
+ * @return Điểm lợi thế tính bằng centipawn.
  */
 int ai_eval(const Chess *g);
 
 /**
- * @brief Tim nuoc di tot nhat cho ben dang den luot o do sau chi dinh.
- * @param g Trang thai ban co hien tai.
- * @param depth Do sau tim kiem (vd 1=Easy, 2=Medium, 3=Hard).
- * @param out_uci Bo dem nhan nuoc di UCI tot nhat (it nhat 6 byte).
- * @param out_eval_cp Con tro nhan diem danh gia cho Trang (co the NULL).
- * @return 1 neu tim duoc nuoc di hop le, 0 neu khong con nuoc di.
+ * @brief Tìm nước đi tốt nhất cho bên đang đến lượt ở độ sâu chỉ định.
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param depth Độ sâu tìm kiếm (giới hạn 1..4; vd 1=Easy, 2=Medium, 3=Hard).
+ * @param out_uci Bộ đệm nhận nước đi UCI tốt nhất (ít nhất 6 byte).
+ * @param out_eval_cp Con trỏ nhận điểm đánh giá theo góc nhìn Trắng (có thể NULL).
+ * @return 1 nếu tìm được nước đi hợp lệ, 0 nếu không còn nước đi.
  */
 int ai_best_move(const Chess *g, int depth, char out_uci[6], int *out_eval_cp);
 

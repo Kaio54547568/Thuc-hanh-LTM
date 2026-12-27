@@ -1,37 +1,40 @@
 /*
- * log.h - Ghi nhat ky hoat dong he thong (co timestamp va muc do)
+ * log.h - Giao diện ghi nhật ký hoạt động hệ thống có timestamp và mức độ
  *
- * Chuc nang: ghi log ra stderr va tuy chon ghi song song ra file log
- *            phuc vu theo doi ket noi mang, van dau va go loi.
+ * Người phụ trách: Đinh Ngọc Khánh
+ * Mục đích module: định nghĩa các mức log (INFO/WARN/ERROR/NET) và API ghi log
+ *                  đồng bộ ra stderr kèm tùy chọn ghi song song ra file log.
+ * Luồng xử lý chính: log_init() mở file ở chế độ nối tiếp -> log_write() gắn mốc
+ *                    thời gian và xả bộ đệm ngay -> log_close() đóng file khi tắt server.
  */
 
 #ifndef CHESS_LOG_H
 #define CHESS_LOG_H
 
-/* Cac muc do nhat ky he thong. */
+/* Các mức độ nhật ký hệ thống dùng để lọc và phân loại sự kiện. */
 typedef enum {
-    LOG_INFO = 0,
-    LOG_WARN = 1,
-    LOG_ERROR = 2,
-    LOG_NET = 3
+    LOG_INFO = 0,   /* Sự kiện hoạt động bình thường (đăng nhập, vào phòng, v.v.) */
+    LOG_WARN = 1,   /* Cảnh báo bất thường nhưng server vẫn tiếp tục chạy */
+    LOG_ERROR = 2,  /* Lỗi nghiêm trọng ảnh hưởng kết nối, DB hoặc xử lý gói tin */
+    LOG_NET = 3     /* Sự kiện tầng mạng (socket, TCP/UDP, timeout) */
 } LogLevel;
 
 /**
- * @brief Khoi tao he thong ghi log; co the chi dinh duong dan file log.
- * @param file_path Duong dan file log (truyen NULL neu chi in ra stderr).
- * @return 0 neu thanh cong (hoac khong mo file), -1 neu mo file that bai (van in stderr).
+ * @brief Khởi tạo hệ thống ghi log; có thể chỉ định đường dẫn file log.
+ * @param file_path Đường dẫn file log (truyền NULL nếu chỉ in ra stderr).
+ * @return 0 nếu thành công (hoặc không mở file), -1 nếu mở file thất bại (vẫn in stderr).
  */
 int log_init(const char *file_path);
 
 /**
- * @brief Dong file log (neu da mo) khi server tat.
+ * @brief Đóng file log (nếu đang mở) khi server tắt.
  */
 void log_close(void);
 
 /**
- * @brief Ghi mot dong log kem thoi gian thuc va muc do.
- * @param level Muc do log (INFO, WARN, ERROR, NET).
- * @param fmt Chuoi dinh dang kieu printf.
+ * @brief Ghi một dòng log đồng bộ ra stderr và file log kèm thời gian thực và mức độ.
+ * @param level Mức độ log (LOG_INFO, LOG_WARN, LOG_ERROR, LOG_NET).
+ * @param fmt Chuỗi định dạng kiểu printf.
  */
 void log_write(LogLevel level, const char *fmt, ...);
 

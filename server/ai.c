@@ -1,21 +1,24 @@
 /*
- * ai.c - Bo may AI co vua dung Minimax + Alpha-Beta, MVV-LVA va Piece-Square Tables (Viet phu trach)
+ * ai.c - Bộ máy AI cờ vua dùng Negamax + Alpha-Beta, Quiescence, MVV-LVA và bảng vị trí PST
  *
- * Luong xu ly:
- *   - ai_eval(): ket hop gia tri chat quan va bang vi tri PST (board[0]=a8 .. board[63]=h1).
- *   - order_moves(): sap xep nuoc an quan (MVV-LVA) va phong cap de tang toc cat tia Alpha-Beta.
- *   - negamax() + quiescence(): tim kiem co cat tia Alpha-Beta, uu tien chieu het nhanh (30000 - ply).
+ * Người phụ trách: Tạ Hoàng Việt
+ * Luồng xử lý chính:
+ *   - ai_eval(): kết hợp điểm vật chất chuẩn và bảng vị trí PST (board[0]=a8 .. board[63]=h1).
+ *   - score_move_order() / sort_moves(): ưu tiên nước ăn quân (MVV-LVA) và phong cấp để cắt tỉa sớm.
+ *   - negamax() + quiescence(): tìm kiếm Alpha-Beta, mở rộng nước ồn ào tránh hiệu ứng chân trời
+ *     (horizon effect) và ưu tiên chiếu hết sớm thông qua điểm (AI_MATE_SCORE - ply).
  */
 
 #include "ai.h"
 #include <ctype.h>
 #include <string.h>
 
-#define AI_MATE_SCORE 30000
-#define AI_INF_SCORE  100000
-#define AI_MAX_NODES  200000
+#define AI_MATE_SCORE 30000   /* Điểm chiếu hết cơ sở; trừ ply để ưu tiên chiếu hết sớm và kéo dài khi bị chiếu */
+#define AI_INF_SCORE  100000  /* Cận vô cực (±alpha/beta) khi khởi tạo cửa sổ tìm kiếm Alpha-Beta */
+#define AI_MAX_NODES  200000  /* Giới hạn số nút duyệt tối đa để tránh chặn event loop server quá lâu */
 
-/* Bang vi tri cho quan Trang (hang 8 -> hang 1); quan Den doi xung doc bang chi so (sq ^ 56). */
+/* Bảng vị trí PST cho quân Trắng (hàng 8 -> hàng 1); cộng thưởng/phạt centipawn theo ô đứng.
+ * Quân Đen dùng chung bảng nhưng lật dọc bằng chỉ số (sq ^ 56) do 56 = 7 * 8. */
 static const int PST_PAWN[64] = {
      0,  0,  0,  0,  0,  0,  0,  0,
     50, 50, 50, 50, 50, 50, 50, 50,
@@ -82,6 +85,11 @@ static const int PST_KING[64] = {
     20, 30, 10,  0,  0, 10, 30, 20
 };
 
+/**
+ * @brief Trả về giá trị vật chất chuẩn của một quân cờ tính bằng centipawn.
+ * @param p Ký tự quân cờ (không phân biệt hoa/thường).
+ * @return 100 (Tốt), 320 (Mã), 330 (Tượng), 500 (Xe), 900 (Hậu), hoặc 0 (Vua/trống).
+ */
 static int piece_value(char p) {
     switch (tolower((unsigned char)p)) {
     case 'p': return 100;
@@ -93,6 +101,16 @@ static int piece_value(char p) {
     }
 }
 
+/**
+ * @brief Tra cứu điểm vị trí từ bảng Piece-Square Table (PST) cho một quân tại ô sq.
+ *
+ * Dùng phép XOR (sq ^ 56) để lật dọc bàn cờ cho quân Đen: vì mỗi hàng có 8 ô (56 = 0b111000),
+ * thao tác này đảo hàng r thành (7 - r) và giữ nguyên cột c mà không cần phép nhân/chia.
+ *
+ * @param p Ký tự quân cờ (chữ HOA = Trắng, chữ thường = Đen).
+ * @param sq Chỉ số ô trên bàn cờ (0..63).
+ * @return Điểm thưởng/phạt vị trí (centipawn) theo góc nhìn của phe sở hữu quân.
+ */
 static int piece_pst(char p, int sq) {
     int idx = isupper((unsigned char)p) ? sq : (sq ^ 56);
     switch (tolower((unsigned char)p)) {
@@ -106,6 +124,11 @@ static int piece_pst(char p, int sq) {
     }
 }
 
+/**
+ * @brief Chuyển chuỗi tên độ khó thành độ sâu tìm kiếm cho AI.
+ * @param diff Tên độ khó ("easy", "medium", "hard"); NULL hoặc rỗng mặc định là "medium".
+ * @return 1 (easy), 2 (medium), 3 (hard), hoặc 0 nếu không hợp lệ.
+ */
 int ai_parse_difficulty(const char *diff) {
     if (!diff || !*diff || strcmp(diff, "medium") == 0) return 2;
     if (strcmp(diff, "easy") == 0) return 1;
@@ -113,6 +136,11 @@ int ai_parse_difficulty(const char *diff) {
     return 0;
 }
 
+/**
+ * @brief Đánh giá tĩnh thế cờ hiện tại bằng tổng (vật chất + PST) của hai phe.
+ * @param g Trạng thái bàn cờ cần đánh giá.
+ * @return Điểm centipawn theo góc nhìn Trắng (>0: Trắng ưu thế, <0: Đen ưu thế).
+ */
 int ai_eval(const Chess *g) {
     int score = 0;
     for (int i = 0; i < 64; i++) {
@@ -124,7 +152,16 @@ int ai_eval(const Chess *g) {
     return score;
 }
 
-/* Cham diem uu tien cho nuoc di theo MVV-LVA + phong cap de tang hieu qua cat tia. */
+/**
+ * @brief Chấm điểm ưu tiên sắp xếp nước đi theo MVV-LVA (nạn nhân giá trị nhất - quân tấn công rẻ nhất) và phong cấp.
+ *
+ * Việc duyệt các nước ăn quân lớn bằng quân nhỏ và nước phong cấp trước giúp Alpha-Beta
+ * nhanh chóng tìm được cận tốt hơn, tăng mạnh tỷ lệ cắt tỉa nhánh.
+ *
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param uci Chuỗi nước đi UCI cần chấm điểm.
+ * @return Điểm ưu tiên (>0 với nước ăn quân/phong cấp, 0 với nước yên tĩnh).
+ */
 static int score_move_order(const Chess *g, const char *uci) {
     int from = chess_square(uci);
     int to = chess_square(uci + 2);
@@ -135,8 +172,10 @@ static int score_move_order(const Chess *g, const char *uci) {
     int score = 0;
 
     if (victim != '.') {
+        /* Nhân 10 giá trị nạn nhân để ăn quân lớn luôn xếp trên cách chọn quân tấn công. */
         score += 10000 + 10 * piece_value(victim) - piece_value(attacker);
     } else if (tolower((unsigned char)attacker) == 'p' && to == g->ep) {
+        /* Bắt tốt qua đường: ô đích trống nhưng thực tế ăn một Tốt (100 cp). */
         score += 10000 + 10 * 100 - 100;
     }
     if (uci[4] != '\0') {
@@ -145,6 +184,14 @@ static int score_move_order(const Chess *g, const char *uci) {
     return score;
 }
 
+/**
+ * @brief Sắp xếp danh sách nước đi giảm dần theo điểm MVV-LVA (dùng selection sort gọn nhẹ cho <=256 nước).
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param moves Mảng chuỗi nước đi UCI sẽ được sắp xếp tại chỗ.
+ * @param count Số lượng nước đi trong mảng.
+ * @param only_noisy_first Nếu khác 0, chỉ dồn và sắp xếp các nước ồn ào (score > 0) lên đầu cho Quiescence.
+ * @param noisy_count Con trỏ nhận số lượng nước ồn ào (có thể NULL).
+ */
 static void sort_moves(const Chess *g, char moves[][6], int count, int only_noisy_first, int *noisy_count) {
     int scores[256];
     int n_noisy = 0;
@@ -184,12 +231,28 @@ static void sort_moves(const Chess *g, char moves[][6], int count, int only_nois
     if (noisy_count) *noisy_count = n_noisy;
 }
 
+/**
+ * @brief Tìm kiếm tĩnh (Quiescence Search) chỉ duyệt các nước ăn quân và phong cấp tại lá.
+ *
+ * Mục tiêu: tránh hiệu ứng chân trời (horizon effect) khi AI dừng đánh giá đúng lúc
+ * giữa một chuỗi đổi quân dang dở. Điểm 'stand_pat' giả định bên đến lượt có thể
+ * không cần ăn tiếp nếu thế cờ hiện tại đã đủ tốt (>= beta).
+ *
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param alpha Cận dưới cửa sổ Alpha-Beta (góc nhìn bên đến lượt).
+ * @param beta Cận trên cửa sổ Alpha-Beta (góc nhìn bên đến lượt).
+ * @param qply Độ sâu riêng của nhánh Quiescence (giới hạn tối đa 4 ply).
+ * @param ply Độ sâu tính từ nút gốc (dùng tính điểm chiếu hết sớm).
+ * @param nodes Con trỏ bộ đếm số nút đã duyệt.
+ * @return Điểm đánh giá tĩnh ổn định theo góc nhìn bên đang đến lượt.
+ */
 static int quiescence(const Chess *g, int alpha, int beta, int qply, int ply, int *nodes) {
     (*nodes)++;
     int sign = (g->turn == 0) ? 1 : -1;
     int stand_pat = sign * ai_eval(g);
 
     if (qply >= 4 || *nodes >= AI_MAX_NODES) return stand_pat;
+    /* Stand-pat cutoff: nếu không làm gì đã vượt beta thì đối thủ sẽ không để đi tới nhánh này. */
     if (stand_pat >= beta) return beta;
     if (stand_pat > alpha) alpha = stand_pat;
 
@@ -212,6 +275,21 @@ static int quiescence(const Chess *g, int alpha, int beta, int qply, int ply, in
     return alpha;
 }
 
+/**
+ * @brief Tìm kiếm Negamax kết hợp cắt tỉa Alpha-Beta (tận dụng tính đối xứng của trò chơi tổng bằng không).
+ *
+ * Điểm chiếu hết được mã hóa là -(AI_MATE_SCORE - ply) để AI luôn ưu tiên chiếu hết
+ * trong ít nước nhất và cố trì hoãn nếu đang ở thế bị chiếu hết.
+ *
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param depth Độ sâu còn lại cần tìm kiếm.
+ * @param ply Độ sâu đã đi từ nút gốc.
+ * @param alpha Cận dưới tốt nhất đã đảm bảo cho bên đến lượt.
+ * @param beta Cận trên mà đối thủ sẽ cắt nhánh nếu vượt qua.
+ * @param use_qsearch Khác 0 để gọi quiescence() tại lá thay vì dừng cứng ở ai_eval().
+ * @param nodes Con trỏ bộ đếm số nút đã duyệt.
+ * @return Điểm tốt nhất theo góc nhìn bên đang đến lượt.
+ */
 static int negamax(const Chess *g, int depth, int ply, int alpha, int beta, int use_qsearch, int *nodes) {
     if (chess_is_insufficient_material(g) || chess_is_fifty_move_draw(g)) return 0;
 
@@ -237,6 +315,7 @@ static int negamax(const Chess *g, int depth, int ply, int alpha, int beta, int 
     for (int i = 0; i < count; i++) {
         Chess next = *g;
         if (!chess_move(&next, moves[i], NULL, 0)) continue;
+        /* Đảo dấu điểm và hoán đổi cửa sổ (-beta, -alpha) khi chuyển sang lượt đối thủ. */
         int score = -negamax(&next, depth - 1, ply + 1, -beta, -alpha, use_qsearch, nodes);
         if (score > best) best = score;
         if (score > alpha) alpha = score;
@@ -245,6 +324,14 @@ static int negamax(const Chess *g, int depth, int ply, int alpha, int beta, int 
     return best;
 }
 
+/**
+ * @brief Tìm nước đi tốt nhất ở nút gốc bằng Negamax Alpha-Beta (bật Quiescence khi depth >= 2).
+ * @param g Trạng thái bàn cờ hiện tại.
+ * @param depth Độ sâu yêu cầu (tự kẹp vào khoảng 1..4).
+ * @param out_uci Bộ đệm nhận chuỗi nước đi UCI tốt nhất (ít nhất 6 byte).
+ * @param out_eval_cp Con trỏ nhận điểm đánh giá quy chiếu về góc nhìn Trắng (có thể NULL).
+ * @return 1 nếu tìm được nước đi hợp lệ, 0 nếu hết nước (chiếu hết hoặc hòa pat).
+ */
 int ai_best_move(const Chess *g, int depth, char out_uci[6], int *out_eval_cp) {
     char moves[256][6];
     int count = chess_legal_moves(g, moves, 256);
@@ -285,7 +372,7 @@ int ai_best_move(const Chess *g, int depth, char out_uci[6], int *out_eval_cp) {
 
     memcpy(out_uci, moves[best_idx], 6);
     if (out_eval_cp) {
-        /* Quy chieu diem tu goc nhin Negamax ve goc nhin Trang (>0 la Trang uu the). */
+        /* Quy chiếu điểm từ góc nhìn Negamax (bên đến lượt) về góc nhìn Trắng (>0 là Trắng ưu thế). */
         *out_eval_cp = (g->turn == 0) ? best_score : -best_score;
     }
     return 1;

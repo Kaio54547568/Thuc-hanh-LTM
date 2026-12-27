@@ -1,11 +1,13 @@
 /*
- * client/ui_replay.c - Giao dien Ho so, Bieu do Elo, BXH, Lich su & Phat lai van (Loc phu trach)
+ * client/ui_replay.c - Giao diện Hồ sơ, Biểu đồ Elo, BXH, Lịch sử & Phát lại ván cờ
  *
- * Chuc nang:
- *   - PROFILE / PROFILE_DATA: xem Elo, W/L/D va ve bieu do bien dong Elo bang Cairo.
- *   - LEADERBOARD / LEADERBOARD_DATA: bang xep hang Top nguoi choi theo Elo.
- *   - HISTORY / HISTORY_DATA: danh sach van dau phan trang theo page/limit.
- *   - REPLAY / REPLAY_DATA: phat lai tung nuoc di (|<, <, Auto-play, >, >|) & Export PGN.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích: cung cấp tab tra cứu thống kê người chơi, xếp hạng và xem lại biên bản từng nước đi.
+ * Chức năng & Luồng xử lý chính:
+ *   - Bước 1 (PROFILE / PROFILE_DATA): hiển thị Elo, W/L/D và vẽ biểu đồ biến động Elo bằng Cairo.
+ *   - Bước 2 (LEADERBOARD / LEADERBOARD_DATA): bảng xếp hạng Top người chơi theo Elo; click để tra nhanh.
+ *   - Bước 3 (HISTORY / HISTORY_DATA): danh sách ván đấu phân trang theo page/limit; click để tải Replay.
+ *   - Bước 4 (REPLAY / REPLAY_DATA): phát lại từng nước đi (|<, <, Auto-play, >, >|) & xuất PGN.
  */
 
 #include "app.h"
@@ -13,36 +15,41 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define REPLAY_MAX_FRAMES 513
+#define REPLAY_MAX_FRAMES 513 /* Số khung hình tối đa (1 thế cờ đầu + tối đa 512 nửa nước) */
 
+/* Một khung hình bàn cờ tại một nửa nước đi (ply) trong trình phát lại Replay. */
 typedef struct {
-    char board[64];
-    char san[16];
-    char uci[8];
-    int eval_cp;
+    char board[64]; /* Bố cục 64 ô cờ sau nước đi (không kèm '\0') */
+    char san[16];   /* Ký hiệu nước đi dạng SAN (ví dụ "Nf3") */
+    char uci[8];    /* Ký hiệu nước đi dạng UCI dự phòng khi thiếu SAN */
+    int eval_cp;    /* Điểm đánh giá vị trí tính bằng centipawn */
 } ReplayFrame;
 
+/* Trạng thái toàn bộ tab Hồ sơ / BXH / Lịch sử / Replay. */
 static struct {
     GtkWidget *lbl_profile, *lbl_lb, *lbl_history;
     GtkWidget *prof_entry, *prof_btn, *prof_summary, *elo_chart;
     GtkWidget *lb_btn, *lb_list;
     GtkWidget *hist_user, *hist_load_btn, *hist_prev_btn, *hist_next_btn, *hist_page_lbl, *hist_list;
     GtkWidget *rep_squares[64], *rep_info, *rep_first, *rep_prev, *rep_play, *rep_next, *rep_last, *rep_pgn;
-    int elo_values[32];
-    int elo_count;
-    int hist_page;
-    int game_id;
-    int total_frames;
-    int cursor;
-    gboolean auto_playing, has_prof;
-    guint auto_timer_id;
-    ReplayFrame frames[REPLAY_MAX_FRAMES];
+    int elo_values[32];                /* Chuỗi tối đa 32 mốc Elo để vẽ biểu đồ đường */
+    int elo_count;                     /* Số điểm Elo hợp lệ hiện có */
+    int hist_page;                     /* Trang lịch sử đang xem (bắt đầu từ 1) */
+    int game_id;                       /* Mã ván đang tải trong trình Replay */
+    int total_frames;                  /* Tổng số khung hình của ván hiện tại */
+    int cursor;                        /* Chỉ số khung hình đang hiển thị (0..total_frames-1) */
+    gboolean auto_playing, has_prof;   /* Cờ tự động phát & cờ đã có dữ liệu hồ sơ */
+    guint auto_timer_id;               /* ID timer GLib tự chuyển nước đi (750 ms) */
+    ReplayFrame frames[REPLAY_MAX_FRAMES]; /* Bộ đệm toàn bộ khung hình ván cờ */
     char white[25], black[25], result[16], reason[32];
     char prof_name[25];
     int prof_elo, prof_wins, prof_losses, prof_draws;
-    cJSON *cached_history;
+    cJSON *cached_history;             /* Bản sao JSON danh sách lịch sử để dịch lại khi đổi ngôn ngữ */
 } rp;
 
+/**
+ * @brief Hiển thị khung hình Replay hiện tại (rp.cursor) lên bàn cờ nhỏ và nhãn thông tin.
+ */
 static void render_replay_frame(void) {
     if (rp.total_frames <= 0) {
         char start_b[65];
@@ -76,6 +83,9 @@ static void render_replay_frame(void) {
     gtk_label_set_text(GTK_LABEL(rp.rep_info), info);
 }
 
+/**
+ * @brief Dừng chế độ tự động phát Replay, hủy timer GLib và cập nhật lại nhãn nút Play.
+ */
 static void stop_autoplay(void) {
     rp.auto_playing = FALSE;
     if (rp.auto_timer_id) {
@@ -85,6 +95,12 @@ static void stop_autoplay(void) {
     if (rp.rep_play) gtk_button_set_label(GTK_BUTTON(rp.rep_play), tr(T_BTN_PLAY));
 }
 
+/**
+ * @brief Timer tự động tiến thêm một nước đi mỗi 750 ms khi đang bật Auto-play.
+ *
+ * @param data Dữ liệu người dùng (không dùng).
+ * @return G_SOURCE_CONTINUE nếu còn nước kế tiếp, G_SOURCE_REMOVE khi hết ván hoặc đóng app.
+ */
 static gboolean on_autoplay_tick(gpointer data) {
     (void)data;
     if (app.closing || !rp.auto_playing || rp.total_frames <= 1) {
@@ -102,6 +118,15 @@ static gboolean on_autoplay_tick(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+/**
+ * @brief Vẽ biểu đồ đường biến động Elo bằng Cairo (đường tham chiếu giữa, đường nối và điểm mốc).
+ *
+ * @param area Vùng vẽ biểu đồ Elo.
+ * @param cr Ngữ cảnh vẽ Cairo.
+ * @param width Chiều rộng vùng vẽ (pixel).
+ * @param height Chiều cao vùng vẽ (pixel).
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void draw_elo_chart(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
     (void)area;
     (void)data;
@@ -120,6 +145,7 @@ static void draw_elo_chart(GtkDrawingArea *area, cairo_t *cr, int width, int hei
         if (rp.elo_values[k] < min_e) min_e = rp.elo_values[k];
         if (rp.elo_values[k] > max_e) max_e = rp.elo_values[k];
     }
+    /* Mở rộng biên khi mọi mốc bằng nhau để tránh phép chia cho 0 khi chuẩn hóa trục Y. */
     if (max_e == min_e) { min_e -= 25; max_e += 25; }
 
     double pad_x = 18.0, pad_y = 16.0;
@@ -155,6 +181,12 @@ static void draw_elo_chart(GtkDrawingArea *area, cairo_t *cr, int width, int hei
     }
 }
 
+/**
+ * @brief Callback gửi lệnh PROFILE để tra cứu hồ sơ người chơi nhập trong ô hoặc chính mình.
+ *
+ * @param btn Nút Tra cứu.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_lookup_profile(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -164,6 +196,12 @@ static void on_lookup_profile(GtkButton *btn, gpointer data) {
     client_send_command(req);
 }
 
+/**
+ * @brief Callback gửi lệnh LEADERBOARD lấy Top 20 người chơi có Elo cao nhất.
+ *
+ * @param btn Nút Làm mới BXH.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_refresh_leaderboard(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -172,6 +210,11 @@ static void on_refresh_leaderboard(GtkButton *btn, gpointer data) {
     client_send_command(req);
 }
 
+/**
+ * @brief Gửi lệnh HISTORY để tải một trang danh sách ván đấu (10 ván/trang).
+ *
+ * @param page Số trang cần tải (tự ép về tối thiểu 1).
+ */
 static void request_history_page(int page) {
     if (page < 1) page = 1;
     rp.hist_page = page;
@@ -187,11 +230,24 @@ static void request_history_page(int page) {
     gtk_label_set_text(GTK_LABEL(rp.hist_page_lbl), ptxt);
 }
 
+/**
+ * @brief Callback cho các nút Tải lại lịch sử (0), Trang trước (-1) và Trang sau (+1).
+ *
+ * @param btn Nút phân trang được nhấn.
+ * @param data Độ dịch trang đóng gói qua GINT_TO_POINTER (0 để quay về trang 1).
+ */
 static void on_hist_load(GtkButton *btn, gpointer data) {
     (void)btn;
     request_history_page(GPOINTER_TO_INT(data) == 0 ? 1 : (rp.hist_page + GPOINTER_TO_INT(data)));
 }
 
+/**
+ * @brief Callback tải nhanh hồ sơ và trang 1 lịch sử khi chọn một người chơi trên BXH.
+ *
+ * @param box GtkListBox bảng xếp hạng.
+ * @param row Dòng người chơi vừa được chọn.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_lb_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
     (void)box;
     (void)data;
@@ -206,6 +262,13 @@ static void on_lb_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointer dat
     request_history_page(1);
 }
 
+/**
+ * @brief Callback gửi lệnh REPLAY để tải toàn bộ nước đi của ván vừa chọn trong lịch sử.
+ *
+ * @param box GtkListBox danh sách lịch sử ván đấu.
+ * @param row Dòng ván đấu vừa được chọn.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_hist_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
     (void)box;
     (void)data;
@@ -217,6 +280,12 @@ static void on_hist_row_selected(GtkListBox *box, GtkListBoxRow *row, gpointer d
     client_send_command(req);
 }
 
+/**
+ * @brief Callback điều hướng khung hình Replay thủ công (về đầu, lùi 1, tiến 1, tới cuối).
+ *
+ * @param btn Nút điều khiển (|<, <, >, >|).
+ * @param data Mã thao tác: -2 (đầu), -1 (lùi), 1 (tiến), 2 (cuối).
+ */
 static void on_replay_step(GtkButton *btn, gpointer data) {
     (void)btn;
     if (rp.total_frames <= 0) return;
@@ -229,6 +298,12 @@ static void on_replay_step(GtkButton *btn, gpointer data) {
     render_replay_frame();
 }
 
+/**
+ * @brief Callback bật/tắt tự động phát từng nước đi trong trình Replay.
+ *
+ * @param btn Nút Phát / Tạm dừng.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_replay_play_toggle(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -243,6 +318,12 @@ static void on_replay_play_toggle(GtkButton *btn, gpointer data) {
     rp.auto_timer_id = g_timeout_add(750, on_autoplay_tick, NULL);
 }
 
+/**
+ * @brief Callback yêu cầu server xuất biên bản PGN của ván đang mở trong Replay.
+ *
+ * @param btn Nút Xuất PGN.
+ * @param data Dữ liệu người dùng (không dùng).
+ */
 static void on_replay_export_pgn(GtkButton *btn, gpointer data) {
     (void)btn;
     (void)data;
@@ -252,6 +333,11 @@ static void on_replay_export_pgn(GtkButton *btn, gpointer data) {
     client_send_command(req);
 }
 
+/**
+ * @brief Bật/tắt các nút trong tab Hồ sơ/BXH/Replay theo trạng thái kết nối và dữ liệu đang tải.
+ *
+ * @param online TRUE khi client đang kết nối tới server.
+ */
 static void set_replay_buttons_enabled(gboolean online) {
     if (rp.prof_btn) gtk_widget_set_sensitive(rp.prof_btn, online);
     if (rp.lb_btn) gtk_widget_set_sensitive(rp.lb_btn, online);
@@ -268,11 +354,16 @@ static void set_replay_buttons_enabled(gboolean online) {
     if (rp.rep_pgn) gtk_widget_set_sensitive(rp.rep_pgn, online && rp.game_id > 0);
 }
 
+/**
+ * @brief Xây dựng toàn bộ giao diện tab Hồ sơ, Biểu đồ Elo, BXH, Lịch sử và trình phát lại Replay.
+ *
+ * @return Widget gốc của tab Replay.
+ */
 GtkWidget *ui_build_replay_panel(void) {
     rp.hist_page = 1;
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
 
-    /* Nua trai: Ho so, bieu do Elo & Bang xep hang. */
+    /* Nửa trái: Hồ sơ, biểu đồ Elo & Bảng xếp hạng. */
     GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_size_request(left, 440, -1);
     gtk_widget_add_css_class(left, "panel");
@@ -316,7 +407,7 @@ GtkWidget *ui_build_replay_panel(void) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(lb_scroll), rp.lb_list);
     gtk_box_append(GTK_BOX(left), lb_scroll);
 
-    /* Nua phai: Lich su van dau & Trinh phat lai Replay. */
+    /* Nửa phải: Lịch sử ván đấu & Trình phát lại Replay. */
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_hexpand(right, TRUE);
     gtk_widget_add_css_class(right, "panel");
@@ -396,6 +487,11 @@ GtkWidget *ui_build_replay_panel(void) {
     return root;
 }
 
+/**
+ * @brief Dựng lại danh sách các dòng ván đấu trong lịch sử từ mảng JSON đã nhận.
+ *
+ * @param arr Mảng JSON các ván đấu (có thể NULL).
+ */
 static void render_history_rows(const cJSON *arr) {
     if (!rp.hist_list) return;
     GtkWidget *child;
@@ -418,6 +514,9 @@ static void render_history_rows(const cJSON *arr) {
     }
 }
 
+/**
+ * @brief Cập nhật nhãn tóm tắt hồ sơ (tên, Elo, thắng-thua-hòa) từ dữ liệu đã lưu trong rp.
+ */
 static void render_profile_summary(void) {
     if (!rp.prof_summary) return;
     if (!rp.has_prof) {
@@ -430,6 +529,9 @@ static void render_profile_summary(void) {
     gtk_label_set_text(GTK_LABEL(rp.prof_summary), sum);
 }
 
+/**
+ * @brief Cập nhật lại toàn bộ nhãn, placeholder và nội dung đã cache của tab Replay khi đổi ngôn ngữ.
+ */
 void ui_replay_apply_lang(void) {
     if (rp.lbl_profile) gtk_label_set_text(GTK_LABEL(rp.lbl_profile), tr(T_HDR_PROFILE));
     if (rp.prof_entry) gtk_entry_set_placeholder_text(GTK_ENTRY(rp.prof_entry), tr(T_PH_PROF_USER));
@@ -457,6 +559,12 @@ void ui_replay_apply_lang(void) {
     render_replay_frame();
 }
 
+/**
+ * @brief Phân phối và xử lý các bản tin sự kiện mạng liên quan đến Hồ sơ, BXH, Lịch sử và Replay.
+ *
+ * @param type Chuỗi loại bản tin (ví dụ "PROFILE_DATA", "REPLAY_DATA").
+ * @param msg Đối tượng JSON bản tin nhận từ server.
+ */
 void ui_replay_handle_event(const char *type, const cJSON *msg) {
     if (!strcmp(type, "WELCOME") || !strcmp(type, "AUTH_OK")) {
         set_replay_buttons_enabled(TRUE);

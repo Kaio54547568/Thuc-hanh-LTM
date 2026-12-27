@@ -1,8 +1,22 @@
 /*
- * match.c - Dieu phoi van dau giua mang, luat co vua, dong ho va luu tru SQLite
+ * match.c - Điều phối ván đấu giữa mạng, luật cờ vua, đồng hồ, AI và lưu trữ SQLite
  *
- * Nguyen tac an toan: luon kiem tra nuoc di tren ban sao (copy) va ghi DB thanh cong
- * truoc khi cap nhat Room va phat STATE/GAME_OVER toi hai client.
+ * Người phụ trách: Dùng chung cả nhóm (ranh giới từng phần):
+ *   - Đinh Ngọc Khánh : Reconnect grace 15 giây (`match_reconnect_grace_sec`, nhánh hết hạn trong `match_tick`).
+ *   - Tạ Hoàng Việt   : Mẫu Copy-then-Commit, AI chạy nền bằng `pthread` (`AiJob`/`AiResult`/`ai_worker_main`/
+ *                       `poll_ai_results`), ván Custom FEN, Profile/Leaderboard/History/Replay,
+ *                       và xác định kết quả ván đấu (chiếu hết, hòa, hết giờ).
+ *   - Lộc             : Đồng bộ `MOVE`/`STATE`/Idempotency (`last_game_req_id`), `GAME_OVER`,
+ *                       `EXPORT_PGN`, điều khiển ván (cầu hòa, tạm dừng, tái đấu),
+ *                       `CHAT` 2 kênh (match/spectator) và phát `UDP_STATE` qua `udp_hub_broadcast_room`.
+ *
+ * Mục đích module:
+ *   Làm lớp trung gian giữa tầng mạng TCP/UDP, engine cờ `chess.*`, engine AI `ai.*`
+ *   và kho SQLite `storage.*`.
+ *
+ * Nguyên tắc an toàn (Copy-then-Commit):
+ *   Luôn thử nước đi trên bản sao bàn cờ `next` và ghi transaction vào SQLite thành công
+ *   rồi mới cập nhật trạng thái `Room` và phát `STATE`/`GAME_OVER` tới hai client.
  */
 
 #include "app.h"
@@ -19,44 +33,60 @@
 #include <unistd.h>
 #endif
 
-#define STD_INITIAL_FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+#define STD_INITIAL_FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" /* Thế cờ chuẩn ban đầu để nhận biết ván Custom FEN khi xuất PGN */
 
 static int commit_room_move(int r, int side, int actor_idx, const char *uci,
                             const char *req_id, const cJSON *req_for_err, int *out_ended);
 static void perform_ai_turn(int r);
 
 #ifndef _WIN32
-/* Tac vu tinh nuoc di AI chay song song tren luong nen pthread (khong chan event loop poll). */
+/* Gói công việc cấp phát trên heap truyền vào luồng nền pthread để tính nước đi AI không chặn event loop poll(). */
 typedef struct {
-    int room_idx;
-    int game_id;
-    int expected_ply;
-    int ai_side;
-    int depth;
-    Chess board;
+    int room_idx;      /* Chỉ số phòng trong mảng `rooms[]` để đối chiếu khi nhận kết quả */
+    int game_id;       /* Mã ván DB giúp loại bỏ kết quả cũ nếu phòng đã bị tái sử dụng cho ván khác */
+    int expected_ply;  /* Số nửa nước tại thời điểm giao việc; tránh áp dụng stale result nếu bàn cờ đã đổi */
+    int ai_side;       /* Phe AI cầm (0 = trắng, 1 = đen) */
+    int depth;         /* Độ sâu tìm kiếm Minimax/Alpha-Beta */
+    Chess board;       /* Bản sao độc lập của bàn cờ để luồng AI đọc mà không race condition với main thread */
 } AiJob;
 
+/* Kết quả do luồng AI ghi lại vào hàng đợi `g_ai_results[]` để main thread lấy về áp dụng an toàn. */
 typedef struct {
-    int valid;
-    int room_idx;
-    int game_id;
-    int expected_ply;
-    int ai_side;
-    int ok;
-    int eval_cp;
-    char uci[6];
+    int valid;         /* Cờ 1 nếu ô đang chứa kết quả chưa được main thread thu hoạch */
+    int room_idx;      /* Chỉ số phòng tương ứng */
+    int game_id;       /* Mã ván DB để chống áp dụng nhầm sang ván mới */
+    int expected_ply;  /* Số nửa nước kỳ vọng để phát hiện kết quả lỗi thời (stale) */
+    int ai_side;       /* Phe AI tương ứng với nước đi được tính */
+    int ok;            /* 1 nếu `ai_best_move()` tìm được nước đi hợp lệ, 0 nếu thất bại */
+    int eval_cp;       /* Điểm đánh giá thế cờ tính theo centipawn */
+    char uci[6];       /* Nước đi tốt nhất theo chuẩn UCI (vd "e2e4", "e7e8q") */
 } AiResult;
 
-static pthread_mutex_t g_ai_mutex = PTHREAD_MUTEX_INITIALIZER;
-static AiResult g_ai_results[MAX_ROOMS];
-static int g_ai_active_jobs = 0;
+static pthread_mutex_t g_ai_mutex = PTHREAD_MUTEX_INITIALIZER; /* Mutex bảo vệ `g_ai_results[]` và bộ đếm `g_ai_active_jobs` giữa main thread và các worker AI */
+static AiResult g_ai_results[MAX_ROOMS];                       /* Bộ đệm kết quả chờ main thread thu thập trong `poll_ai_results()` */
+static int g_ai_active_jobs = 0;                               /* Số luồng AI đang chạy nền; dùng khi server tắt để chờ hoàn tất an toàn */
 
+/**
+ * @brief Hàm thực thi của luồng nền POSIX (`pthread`) tính nước đi AI cho một phòng.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Gọi `ai_best_move()` trên bản sao `job->board` (không giữ mutex khi tính
+ *     toán nặng để tránh chặn event loop chính).
+ *   - Bước 2: Khóa `g_ai_mutex`, ghi kết quả vào ô trống đầu tiên trong `g_ai_results[]`
+ *     và giảm `g_ai_active_jobs`.
+ *   - Bước 3: Mở khóa và giải phóng vùng nhớ `job` đã cấp phát bằng `malloc()`.
+ *
+ * @param arg Con trỏ tới `AiJob` đã cấp phát trên heap.
+ * @return Luôn trả `NULL` theo quy ước `pthread_create`.
+ */
 static void *ai_worker_main(void *arg) {
+    /* Bước 1: Tính nước đi tốt nhất trên bản sao bàn cờ độc lập ngoài vùng khóa mutex. */
     AiJob *job = (AiJob *)arg;
     char best_uci[6] = "";
     int eval_cp = 0;
     int ok = ai_best_move(&job->board, job->depth, best_uci, &eval_cp);
 
+    /* Bước 2: Đẩy kết quả vào bộ đệm dùng chung dưới sự bảo vệ của `g_ai_mutex`. */
     pthread_mutex_lock(&g_ai_mutex);
     for (int k = 0; k < MAX_ROOMS; k++) {
         if (!g_ai_results[k].valid) {
@@ -74,14 +104,30 @@ static void *ai_worker_main(void *arg) {
     if (g_ai_active_jobs > 0) g_ai_active_jobs--;
     pthread_mutex_unlock(&g_ai_mutex);
 
+    /* Bước 3: Giải phóng gói việc vì luồng chạy ở chế độ detached. */
     free(job);
     return NULL;
 }
 
+/**
+ * @brief Thu hoạch kết quả từ các luồng AI nền và áp dụng vào phòng trên main thread.
+ *
+ * Vì chỉ main thread được phép sửa `rooms[]`, ghi SQLite và gọi `emit()`,
+ * hàm này gom kết quả dưới mutex rồi mới kiểm tra tính mới (freshness) và commit.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Khóa `g_ai_mutex`, chép toàn bộ kết quả `valid` ra mảng cục bộ `ready[]`
+ *     và xóa cờ để giải phóng mutex thật nhanh.
+ *   - Bước 2: Với từng kết quả, đối chiếu `room->active`, `room->game == game_id`
+ *     (tránh kết quả của ván cũ khi slot phòng bị tái sử dụng), xóa cờ `ai_thinking`.
+ *   - Bước 3: Kiểm tra `ok`, `!paused`, `room->ply == expected_ply` và đúng lượt AI
+ *     để loại bỏ hoàn toàn stale result trước khi gọi `commit_room_move()`.
+ */
 static void poll_ai_results(void) {
     AiResult ready[MAX_ROOMS];
     int count = 0;
 
+    /* Bước 1: Sao chép nhanh các kết quả sẵn sàng rồi nhả mutex ngay. */
     pthread_mutex_lock(&g_ai_mutex);
     for (int k = 0; k < MAX_ROOMS; k++) {
         if (g_ai_results[k].valid) {
@@ -91,6 +137,7 @@ static void poll_ai_results(void) {
     }
     pthread_mutex_unlock(&g_ai_mutex);
 
+    /* Bước 2 & 3: Lọc stale result theo `game_id`, `expected_ply`, `paused` và lượt đi rồi mới commit. */
     for (int k = 0; k < count; k++) {
         int r = ready[k].room_idx;
         if (r < 0 || r >= MAX_ROOMS) continue;
@@ -109,6 +156,11 @@ static void poll_ai_results(void) {
     }
 }
 
+/**
+ * @brief Chờ tối đa ~2 giây cho các luồng AI nền đang chạy kết thúc trước khi tắt server.
+ *
+ * Giúp tránh trường hợp luồng detached vẫn truy cập tài nguyên đã đóng khi `main()` thoát.
+ */
 void match_wait_ai_jobs(void) {
     struct timespec ts = {0, 10000000L};
     for (int step = 0; step < 200; step++) {
@@ -124,7 +176,15 @@ static void poll_ai_results(void) {}
 void match_wait_ai_jobs(void) {}
 #endif
 
-/* Dem so lan vi tri 'key' da xuat hien truoc do trong lich su phong. */
+/**
+ * @brief Đếm số lần thế cờ có khóa `key` đã xuất hiện trong lịch sử lặp vị trí của phòng.
+ *
+ * Dùng để phát hiện hòa do lặp lại thế cờ 3 lần (threefold repetition).
+ *
+ * @param room Con trỏ tới phòng đấu đang hoạt động.
+ * @param key Khóa vị trí đã rút gọn từ `chess_position_key()`.
+ * @return Số lần `key` xuất hiện trước đó trong `room->pos_history`.
+ */
 static int count_position_repeats(const Room *room, const char *key) {
     int count = 0;
     for (int i = 0; i < room->pos_count; i++) {
@@ -133,13 +193,29 @@ static int count_position_repeats(const Room *room, const char *key) {
     return count;
 }
 
+/**
+ * @brief Chuyển mã phe (0 hoặc 1) sang chuỗi JSON `"white"`/`"black"`.
+ *
+ * @param side Mã phe (0 = trắng, 1 = đen, giá trị khác trả chuỗi rỗng).
+ * @return Chuỗi hằng mô tả phe.
+ */
 static const char *offer_side_str(int side) {
     if (side == 0) return "white";
     if (side == 1) return "black";
     return "";
 }
 
-/* Tinh thoi gian con lai theo thoi gian thuc (khong am) cho phe 'side'. */
+/**
+ * @brief Tính thời gian còn lại theo thời gian thực (mili-giây, không âm) cho phe `side`.
+ *
+ * Nếu ván đang chạy và đúng lượt của `side`, trừ thêm khoảng thời gian đã trôi qua
+ * kể từ `room->last_turn_ms` để giá trị gửi cho client/UDP luôn chính xác.
+ *
+ * @param room Con trỏ tới phòng đấu.
+ * @param side Phe cần tính đồng hồ (0 = trắng, 1 = đen).
+ * @param now_ms Mốc thời gian monotonic hiện tại (ms).
+ * @return Số ms còn lại (>= 0), hoặc 0 nếu ván không tính giờ.
+ */
 int64_t match_room_time_left_ms(const Room *room, int side, int64_t now_ms) {
     if (!room->timed) return 0;
     int64_t rem = room->time_left_ms[side];
@@ -149,11 +225,29 @@ int64_t match_room_time_left_ms(const Room *room, int side, int64_t now_ms) {
     return rem > 0 ? rem : 0;
 }
 
+/**
+ * @brief Wrapper nội bộ gọi `match_room_time_left_ms()` trong `match.c`.
+ *
+ * @param room Con trỏ tới phòng đấu.
+ * @param side Phe cần tính (0 = trắng, 1 = đen).
+ * @param now_ms Mốc thời gian monotonic hiện tại (ms).
+ * @return Số ms còn lại (>= 0).
+ */
 static int64_t live_time_left_ms(const Room *room, int side, int64_t now_ms) {
     return match_room_time_left_ms(room, side, now_ms);
 }
 
-/* Kiem tra phong va room_id khop voi socket hien tai. */
+/**
+ * @brief Xác minh client `i` đang ở trong phòng hợp lệ và khớp `room_id` gửi kèm.
+ *
+ * Nếu không khớp, hàm tự gửi mã lỗi `NOT_IN_GAME` hoặc `BAD_ROOM` cho client.
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON chứa trường `room_id`.
+ * @param out_room_idx Con trỏ nhận chỉ số phòng trong `rooms[]` (có thể NULL).
+ * @param out_side Con trỏ nhận phe của client: 0 = trắng, 1 = đen (có thể NULL).
+ * @return 1 nếu hợp lệ, 0 nếu đã trả lỗi cho client.
+ */
 static int require_active_room(int i, const cJSON *req, int *out_room_idx, int *out_side) {
     int r = clients[i].room;
     if (r < 0 || !rooms[r].active) {
@@ -171,13 +265,33 @@ static int require_active_room(int i, const cJSON *req, int *out_room_idx, int *
     return 1;
 }
 
+/**
+ * @brief Khởi tạo phòng đấu mới, nạp bàn cờ (mặc định hoặc Custom FEN) và ghi bản ghi DB.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra cú pháp chế độ thời gian `time_control` qua `clock_parse_control()`.
+ *   - Bước 2: Tìm slot trống đầu tiên trong mảng `rooms[]`.
+ *   - Bước 3: Dựng đối tượng `Room` cục bộ và nạp bàn cờ từ `custom_fen` (nếu có) hoặc thế chuẩn.
+ *   - Bước 4: Lưu bản ghi ván mới vào SQLite bằng `storage_start_ex()` (chưa kích hoạt `rooms[r]` nếu lỗi DB).
+ *   - Bước 5: Ghi nhận phòng vào `rooms[r]`, liên kết hai client (xóa `last_game_req_id` cũ để
+ *     tránh đụng độ Idempotency với ván trước) và khởi động mốc `last_turn_ms`.
+ *
+ * @param white_idx Slot client cầm trắng (`-1` nếu là AI).
+ * @param black_idx Slot client cầm đen (`-1` nếu là AI).
+ * @param mode Chế độ chơi (`"pvp"`, `"vs_ai"`, `"custom"`, `"tournament"`).
+ * @param time_control Chuỗi cấu hình đồng hồ (vd `"300+5"`, rỗng hoặc `"untimed"`).
+ * @param custom_fen Chuỗi FEN tùy chỉnh (có thể NULL/rỗng để dùng thế chuẩn).
+ * @return Chỉ số phòng `r >= 0` nếu thành công; `-1` hết phòng, `-2` lỗi DB, `-3` FEN lỗi, `-4` time_control lỗi.
+ */
 int match_create_room(int white_idx, int black_idx, const char *mode,
                       const char *time_control, const char *custom_fen) {
+    /* Bước 1: Phân tích cấu hình đồng hồ thời gian. */
     int timed = 0;
     int64_t base_ms = 0, inc_ms = 0;
     const char *tc = (time_control && *time_control) ? time_control : "untimed";
     if (!clock_parse_control(tc, &timed, &base_ms, &inc_ms)) return -4;
 
+    /* Bước 2: Tìm slot phòng trống. */
     int r = -1;
     for (int k = 0; k < MAX_ROOMS; k++) {
         if (!rooms[k].active) {
@@ -187,6 +301,7 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
     }
     if (r < 0) return -1;
 
+    /* Bước 3: Dựng bản sao `Room` cục bộ và khởi tạo thế cờ (chuẩn hoặc Custom FEN). */
     Room room;
     memset(&room, 0, sizeof(room));
     room.players[0] = white_idx;
@@ -226,11 +341,13 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
     room.player_elos[0] = w_elo;
     room.player_elos[1] = b_elo;
 
+    /* Bước 4: Ghi bản ghi khởi tạo ván vào SQLite trước khi công bố phòng đang hoạt động. */
     room.game = storage_start_ex(&db, w_id, b_id, w_name, b_name,
                                  room.mode, room.time_control, w_elo, b_elo,
                                  room.initial_fen);
     if (room.game == 0) return -2;
 
+    /* Bước 5: Kích hoạt phòng và cập nhật liên kết/trạng thái ván gần nhất cho hai người chơi. */
     room.active = 1;
     rooms[r] = room;
 
@@ -261,6 +378,17 @@ int match_create_room(int white_idx, int black_idx, const char *mode,
     return r;
 }
 
+/**
+ * @brief Phát bản tin `STATE` đồng bộ toàn bộ trạng thái bàn cờ tới hai người chơi và kênh UDP.
+ *
+ * Gửi cả chuỗi 64 ký tự `board` lẫn chuỗi `fen` chuẩn, đồng hồ thời gian thực,
+ * trạng thái tạm dừng/cầu hòa, điểm đánh giá `eval_cp`, sau đó gọi
+ * `udp_hub_broadcast_room()` để phát `UDP_STATE` tới khán giả vãng lai.
+ *
+ * @param r Chỉ số phòng đấu trong `rooms[]`.
+ * @param last Nước đi vừa thực hiện dạng UCI (chuỗi rỗng nếu không có).
+ * @param request_id Mã `request_id` để gắn vào bản tin (có thể NULL/rỗng).
+ */
 void state(int r, const char *last, const char *request_id) {
     Room *room = &rooms[r];
     Chess *g = &room->chess;
@@ -302,10 +430,27 @@ void state(int r, const char *last, const char *request_id) {
     udp_hub_broadcast_room(&udp_hub, r, last, "", "");
 }
 
-/* Cap nhat Elo sau tran neu che do xep hang (pvp/tournament) va ca hai ben co tai khoan. */
+/**
+ * @brief Tính toán và lưu biến động điểm Elo sau ván xếp hạng cho hai tài khoản.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Gán mặc định `before == after` và bỏ qua nếu không phải chế độ xếp hạng
+ *     (`pvp`/`tournament`) hoặc một trong hai bên là khách/AI (`user_id <= 0`).
+ *   - Bước 2: Quy đổi kết quả `"1-0"`, `"0-1"`, `"1/2-1/2"` sang điểm thực tế `w_score`.
+ *   - Bước 3: Đọc lại Elo mới nhất từ DB để tránh dùng giá trị cache cũ trong phòng.
+ *   - Bước 4: Gọi `rating_calc_elo_dynamic()`, ghi DB hai người chơi rồi mới cập nhật RAM.
+ *
+ * @param r Chỉ số phòng đấu vừa kết thúc.
+ * @param result Chuỗi kết quả (`"1-0"`, `"0-1"`, `"1/2-1/2"`).
+ * @param w_before Đầu ra Elo trắng trước trận.
+ * @param w_after Đầu ra Elo trắng sau trận.
+ * @param b_before Đầu ra Elo đen trước trận.
+ * @param b_after Đầu ra Elo đen sau trận.
+ */
 static void apply_match_rating(int r, const char *result,
                                int *w_before, int *w_after,
                                int *b_before, int *b_after) {
+    /* Bước 1: Khởi tạo giá trị mặc định và kiểm tra điều kiện ván xếp hạng. */
     Room *room = &rooms[r];
     int w_idx = room->players[0];
     int b_idx = room->players[1];
@@ -318,6 +463,7 @@ static void apply_match_rating(int r, const char *result,
     int ranked_mode = (strcmp(room->mode, "pvp") == 0 || strcmp(room->mode, "tournament") == 0);
     if (!ranked_mode || room->player_user_ids[0] <= 0 || room->player_user_ids[1] <= 0) return;
 
+    /* Bước 2: Ánh xạ chuỗi kết quả sang điểm số thực tế và bộ đếm thắng/thua/hòa. */
     double w_score = -1.0;
     int w_win = 0, w_loss = 0, w_draw = 0;
     int b_win = 0, b_loss = 0, b_draw = 0;
@@ -331,6 +477,7 @@ static void apply_match_rating(int r, const char *result,
         return;
     }
 
+    /* Bước 3: Lấy lại Elo hiện hành từ SQLite rồi tính Elo mới. */
     StorageUser wu, bu;
     if (storage_find_user(&db, room->player_names[0], &wu)) w_elo = wu.elo;
     if (storage_find_user(&db, room->player_names[1], &bu)) b_elo = bu.elo;
@@ -338,6 +485,7 @@ static void apply_match_rating(int r, const char *result,
     int next_w = w_elo, next_b = b_elo;
     rating_calc_elo_dynamic(w_elo, b_elo, w_score, &next_w, &next_b);
 
+    /* Bước 4: Ghi kết quả Elo xuống DB thành công rồi mới đồng bộ lên bộ nhớ `clients[]`. */
     if (storage_record_elo(&db, room->game, room->player_user_ids[0], next_w, w_win, w_loss, w_draw) &&
         storage_record_elo(&db, room->game, room->player_user_ids[1], next_b, b_win, b_loss, b_draw)) {
         if (w_idx >= 0) {
@@ -359,12 +507,27 @@ static void apply_match_rating(int r, const char *result,
     }
 }
 
+/**
+ * @brief Kết thúc phòng đấu, cập nhật Elo, phát `GAME_OVER` và dọn tài nguyên liên quan.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Tính và lưu Elo mới qua `apply_match_rating()`.
+ *   - Bước 2: Đóng gói và gửi `GAME_OVER` cho hai người chơi, đồng thời trả `clients[i].room = -1`.
+ *   - Bước 3: Xóa phiên reconnect gắn với phòng, phát `UDP_STATE` kết thúc tới khán giả,
+ *     báo giải đấu (`tournament_on_game_finish`), tắt `room->active` và cập nhật `LOBBY`.
+ *
+ * @param r Chỉ số phòng đấu trong `rooms[]`.
+ * @param result Kết quả ván (`"1-0"`, `"0-1"`, `"1/2-1/2"`).
+ * @param reason Nguyên nhân kết thúc (`"checkmate"`, `"timeout"`, `"resign"`, `"disconnect"`, ...).
+ */
 void end_room(int r, const char *result, const char *reason) {
+    /* Bước 1: Cập nhật Elo nếu đủ điều kiện xếp hạng. */
     Room *room = &rooms[r];
     int w_before = ELO_DEFAULT, w_after = ELO_DEFAULT;
     int b_before = ELO_DEFAULT, b_after = ELO_DEFAULT;
     apply_match_rating(r, result, &w_before, &w_after, &b_before, &b_after);
 
+    /* Bước 2: Gửi bản tin GAME_OVER kèm Elo trước/sau cho cả hai người chơi. */
     cJSON *j = message("GAME_OVER");
     cJSON_AddNumberToObject(j, "room_id", room->game);
     cJSON_AddStringToObject(j, "result", result);
@@ -383,6 +546,7 @@ void end_room(int r, const char *result, const char *reason) {
     }
     cJSON_Delete(j);
 
+    /* Bước 3: Xóa session reconnect, phát kết quả qua kênh UDP, thông báo giải đấu và cập nhật lobby. */
     auth_clear_room_sessions(room->game);
     udp_hub_broadcast_room(&udp_hub, r, "", result, reason);
     tournament_on_game_finish(room->game, result);
@@ -392,6 +556,14 @@ void end_room(int r, const char *result, const char *reason) {
     lobby();
 }
 
+/**
+ * @brief Đọc thời gian ân hạn reconnect (giây) trước khi xử thua người chơi mất kết nối.
+ *
+ * Đọc từ biến môi trường `CHESS_RECONNECT_GRACE_SEC` (0 để xử thua ngay lập tức).
+ * Mặc định 15 giây nếu không đặt hoặc giá trị nằm ngoài khoảng [0, 300].
+ *
+ * @return Số giây reconnect grace.
+ */
 int match_reconnect_grace_sec(void) {
     const char *env = getenv("CHESS_RECONNECT_GRACE_SEC");
     if (!env || !*env) return 15;
@@ -401,7 +573,18 @@ int match_reconnect_grace_sec(void) {
     return (int)v;
 }
 
+/**
+ * @brief Cập nhật định kỳ mọi phòng đấu trong event loop (thu kết quả AI, reconnect grace, hết giờ).
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Gọi `poll_ai_results()` để thu hoạch nước đi AI đã tính xong trên luồng nền.
+ *   - Bước 2: Với từng phòng đang hoạt động, kiểm tra người chơi đang mất kết nối có quá
+ *     hạn `match_reconnect_grace_sec()` hay không; nếu quá hạn thì ghi DB rồi xử thua.
+ *   - Bước 3: Với ván có đồng hồ và không tạm dừng, kiểm tra phe đang đến lượt đã cạn giờ
+ *     chưa; nếu hết giờ thì lưu DB, gửi `STATE` cuối (0ms) và gọi `end_room(..., "timeout")`.
+ */
 void match_tick(void) {
+    /* Bước 1: Áp dụng kết quả từ các luồng AI nền (nếu có) trên main thread. */
     poll_ai_results();
     int64_t now_ms = clock_now_ms();
     time_t now_t = time(NULL);
@@ -411,7 +594,7 @@ void match_tick(void) {
         Room *room = &rooms[r];
         if (!room->active) continue;
 
-        /* Buoc 1: Kiem tra het han grace period reconnect neu co nguoi choi dang mat ket noi. */
+        /* Bước 2: Kiểm tra hết hạn grace period reconnect nếu có người chơi đang mất kết nối. */
         int expired_side = -1;
         for (int side = 0; side < 2; side++) {
             if (room->players[side] < 0 && room->disconnect_at[side] > 0 &&
@@ -428,7 +611,7 @@ void match_tick(void) {
             continue;
         }
 
-        /* Buoc 2: Kiem tra het gio dong ho neu van co dong ho va khong tam dung. */
+        /* Bước 3: Kiểm tra hết giờ đồng hồ nếu ván có tính giờ và không tạm dừng. */
         if (!room->timed || room->paused) continue;
 
         int turn = room->chess.turn;
@@ -444,6 +627,12 @@ void match_tick(void) {
     }
 }
 
+/**
+ * @brief Kiểm tra tên lệnh giao thức có thuộc nhóm xử lý của `match.c` hay không.
+ *
+ * @param type Giá trị trường `"type"` của bản tin JSON.
+ * @return 1 nếu là lệnh ván đấu/AI/hồ sơ/lịch sử/replay, 0 nếu không.
+ */
 int match_is_command(const char *type) {
     return strcmp(type, "MOVE") == 0 ||
            strcmp(type, "RESIGN") == 0 ||
@@ -466,6 +655,12 @@ int match_is_command(const char *type) {
            strcmp(type, "REPLAY") == 0;
 }
 
+/**
+ * @brief Trả về danh sách toàn bộ nước đi hợp lệ (UCI) của thế cờ hiện tại trong phòng.
+ *
+ * @param i Chỉ số slot client yêu cầu.
+ * @param req Bản tin JSON `LEGAL_MOVES` chứa `room_id`.
+ */
 static void handle_legal_moves(int i, const cJSON *req) {
     int r = -1;
     if (!require_active_room(i, req, &r, NULL)) return;
@@ -483,6 +678,13 @@ static void handle_legal_moves(int i, const cJSON *req) {
     cJSON_Delete(j);
 }
 
+/**
+ * @brief Xử lý quy trình đề nghị, chấp nhận hoặc từ chối hòa (`DRAW_OFFER`/`ACCEPT`/`DECLINE`).
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param type Loại lệnh (`"DRAW_OFFER"`, `"DRAW_ACCEPT"` hoặc `"DRAW_DECLINE"`).
+ * @param req Bản tin JSON yêu cầu.
+ */
 static void handle_draw(int i, const char *type, const cJSON *req) {
     int r = -1, side = 0;
     if (!require_active_room(i, req, &r, &side)) return;
@@ -534,6 +736,17 @@ static void handle_draw(int i, const char *type, const cJSON *req) {
     end_room(r, "1/2-1/2", "draw_agreed");
 }
 
+/**
+ * @brief Xử lý tạm dừng và tiếp tục ván đấu (`PAUSE_REQ`/`PAUSE_RES`/`RESUME_GAME`).
+ *
+ * Với ván đấu AI (`players[1 - side] < 0`), cho phép tạm dừng trực tiếp mà không cần
+ * chờ đối thủ đồng ý. Khi tiếp tục (`RESUME_GAME`), đặt lại `last_turn_ms` để khoảng
+ * thời gian tạm dừng không bị trừ vào đồng hồ người chơi.
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param type Loại lệnh tạm dừng/tiếp tục.
+ * @param req Bản tin JSON yêu cầu.
+ */
 static void handle_pause(int i, const char *type, const cJSON *req) {
     int r = -1, side = 0;
     if (!require_active_room(i, req, &r, &side)) return;
@@ -573,7 +786,7 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
         const cJSON *acc = cJSON_GetObjectItemCaseSensitive(req, "accept");
         room->pause_offer_side = -1;
         if (cJSON_IsTrue(acc)) {
-            /* Dong bang thoi gian con lai cua nguoi dang den luot truoc khi tam dung. */
+            /* Đóng băng thời gian còn lại của người đang đến lượt trước khi tạm dừng. */
             if (room->timed) {
                 room->time_left_ms[room->chess.turn] =
                     live_time_left_ms(room, room->chess.turn, clock_now_ms());
@@ -591,7 +804,7 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
         return;
     }
 
-    /* RESUME_GAME: dat lai moc bat dau luot de thoi gian tam dung khong bi tinh. */
+    /* RESUME_GAME: đặt lại mốc bắt đầu lượt để thời gian tạm dừng không bị trừ. */
     if (!room->paused) {
         error(i, "BUSY", req);
         return;
@@ -605,6 +818,13 @@ static void handle_pause(int i, const char *type, const cJSON *req) {
     }
 }
 
+/**
+ * @brief Xử lý đề nghị và phản hồi tái đấu (`REMATCH_REQ`/`REMATCH_RES`), tự động đảo màu quân.
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param type Loại lệnh (`"REMATCH_REQ"` hoặc `"REMATCH_RES"`).
+ * @param req Bản tin JSON chứa `room_id` của ván vừa kết thúc.
+ */
 static void handle_rematch(int i, const char *type, const cJSON *req) {
     Client *c = &clients[i];
     if (c->room >= 0) {
@@ -676,6 +896,14 @@ static void handle_rematch(int i, const char *type, const cJSON *req) {
     lobby();
 }
 
+/**
+ * @brief Xử lý trò chuyện 2 kênh tách biệt: `"match"` (hai đấu thủ) và `"spectator"` (khán giả phòng).
+ *
+ * Tách riêng hai kênh giúp khán giả không thể tiết lộ nước đi/chiến thuật cho người đang thi đấu.
+ *
+ * @param i Chỉ số slot client gửi tin nhắn.
+ * @param req Bản tin JSON `CHAT` chứa `channel`, `room_id` và `text` (1..500 byte).
+ */
 static void handle_chat(int i, const cJSON *req) {
     const char *raw_channel = json_string(req, "channel");
     const char *channel = (*raw_channel) ? raw_channel : "match";
@@ -744,7 +972,24 @@ static void handle_chat(int i, const cJSON *req) {
     reply(i, "OK", req, NULL);
 }
 
+/**
+ * @brief Xuất biên bản ván đấu chuẩn PGN (`EXPORT_PGN`) từ dữ liệu lịch sử trong SQLite.
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra `game_id` và nạp thông tin ván đấu từ SQLite (`storage_get_game`).
+ *   - Bước 2: Cấp phát bộ đệm động trên heap cho danh sách nước đi và văn bản PGN
+ *     (tránh chiếm quá lớn stack frame của server).
+ *   - Bước 3: Dựng header PGN; nếu ván khởi tạo từ Custom FEN thì thêm cặp thẻ
+ *     `[SetUp "1"]` và `[FEN "..."]` theo đúng chuẩn PGN quốc tế.
+ *   - Bước 4: Mô phỏng lại từ `initial_fen` để chuyển từng nước UCI sang ký hiệu SAN
+ *     (nếu DB chưa lưu sẵn SAN) và đánh số lượt trắng/đen.
+ *   - Bước 5: Lưu cache PGN vào SQLite, gửi `PGN_DATA` cho client và giải phóng bộ nhớ.
+ *
+ * @param i Chỉ số slot client yêu cầu xuất PGN.
+ * @param req Bản tin JSON `EXPORT_PGN` chứa `game_id`.
+ */
 static void handle_export_pgn(int i, const cJSON *req) {
+    /* Bước 1: Xác minh `game_id` và đọc bản ghi ván đấu từ DB. */
     const cJSON *gid = cJSON_GetObjectItemCaseSensitive(req, "game_id");
     if (!cJSON_IsNumber(gid) || gid->valueint <= 0) {
         error(i, "BAD_ROOM", req);
@@ -757,6 +1002,7 @@ static void handle_export_pgn(int i, const cJSON *req) {
         return;
     }
 
+    /* Bước 2: Cấp phát heap cho mảng nước đi và chuỗi PGN (tối đa 16 KB). */
     StorageMove *moves = (StorageMove *)calloc(512, sizeof(StorageMove));
     char *pgn = (char *)malloc(16384);
     if (!moves || !pgn) {
@@ -766,6 +1012,7 @@ static void handle_export_pgn(int i, const cJSON *req) {
         return;
     }
 
+    /* Bước 3: Đọc toàn bộ nước đi và ghi phần header PGN (kèm SetUp/FEN nếu là ván Custom FEN). */
     int n = storage_game_moves(&db, gid->valueint, moves, 512);
     if (n < 0) n = 0;
 
@@ -781,6 +1028,7 @@ static void handle_export_pgn(int i, const cJSON *req) {
     }
     pos += snprintf(pgn + pos, (size_t)(16384 - pos), "\n");
 
+    /* Bước 4: Mô phỏng bàn cờ để sinh ký hiệu SAN cho từng nước đi và nối kết quả cuối ván. */
     Chess sim;
     if (!chess_from_fen(&sim, game.initial_fen, NULL, 0)) chess_init(&sim);
     for (int k = 0; k < n && pos < 16000; k++) {
@@ -799,6 +1047,7 @@ static void handle_export_pgn(int i, const cJSON *req) {
     }
     snprintf(pgn + pos, (size_t)(16384 - pos), "%s%s\n", (n > 0 && n % 2 == 1) ? " " : "", game.result);
 
+    /* Bước 5: Lưu cache PGN xuống SQLite, trả phản hồi PGN_DATA và giải phóng bộ nhớ tạm. */
     storage_set_pgn(&db, gid->valueint, pgn);
     cJSON *resp = message("PGN_DATA");
     cJSON_AddStringToObject(resp, "request_id", json_string(req, "request_id"));
@@ -811,6 +1060,12 @@ static void handle_export_pgn(int i, const cJSON *req) {
     free(pgn);
 }
 
+/**
+ * @brief Truy vấn hồ sơ tài khoản kèm tối đa 32 điểm lịch sử biến động Elo (`PROFILE_DATA`).
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON `PROFILE` (nếu thiếu `username` thì lấy chính client `i`).
+ */
 static void handle_profile(int i, const cJSON *req) {
     const char *uname = json_string(req, "username");
     if (!uname || !*uname) uname = clients[i].name;
@@ -856,6 +1111,12 @@ static void handle_profile(int i, const cJSON *req) {
     cJSON_Delete(resp);
 }
 
+/**
+ * @brief Truy vấn bảng xếp hạng theo Elo (`LEADERBOARD_DATA`, giới hạn 1..100 người chơi).
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON `LEADERBOARD` có trường tùy chọn `limit` (mặc định 20).
+ */
 static void handle_leaderboard(int i, const cJSON *req) {
     const cJSON *lim_item = cJSON_GetObjectItemCaseSensitive(req, "limit");
     int limit = cJSON_IsNumber(lim_item) ? lim_item->valueint : 20;
@@ -898,6 +1159,12 @@ static void handle_leaderboard(int i, const cJSON *req) {
     free(users);
 }
 
+/**
+ * @brief Truy vấn lịch sử các ván đấu đã chơi có phân trang (`HISTORY_DATA`).
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON `HISTORY` chứa `username`, `page` và `limit` (1..50).
+ */
 static void handle_history(int i, const cJSON *req) {
     const char *uname = json_string(req, "username");
     if (!uname || !*uname) uname = clients[i].name;
@@ -954,6 +1221,12 @@ static void handle_history(int i, const cJSON *req) {
     free(games);
 }
 
+/**
+ * @brief Trả về dữ liệu phát lại (replay) đầy đủ của một ván đấu kèm từng bước FEN và `eval_cp`.
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON `REPLAY` chứa `game_id`.
+ */
 static void handle_replay(int i, const cJSON *req) {
     const cJSON *gid = cJSON_GetObjectItemCaseSensitive(req, "game_id");
     if (!cJSON_IsNumber(gid) || gid->valueint <= 0) {
@@ -1007,13 +1280,32 @@ static void handle_replay(int i, const cJSON *req) {
     free(moves);
 }
 
-/* Thuc thi, kiem tra va ghi DB mot nuoc di (dung chung cho nguoi choi va may AI). */
+/**
+ * @brief Thực thi, kiểm chứng và ghi DB một nước đi theo mẫu Copy-then-Commit (dùng chung cho người và AI).
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra đồng hồ; nếu phe đi đã hết giờ thì ghi kết quả `timeout`, phát `STATE` và kết thúc phòng.
+ *   - Bước 2: Thử nước đi trên bản sao bàn cờ `next` và sinh ký hiệu SAN trước khi đụng vào `rooms[r]`.
+ *   - Bước 3: Xác định kết quả kết thúc ván (chiếu hết, hòa bí nước, thiếu lực lượng,
+ *     luật 50 nước, lặp thế 3 lần) và điểm đánh giá `eval_cp`.
+ *   - Bước 4: Ghi transaction SQLite qua `storage_move_ex()` thành công rồi mới cập nhật
+ *     `Room`, lưu `last_game_req_id` (phục vụ Idempotency), phát `STATE` và gọi `end_room()` nếu hết ván.
+ *
+ * @param r Chỉ số phòng đấu trong `rooms[]`.
+ * @param side Phe đi quân (0 = trắng, 1 = đen).
+ * @param actor_idx Slot client thực hiện nước đi (`-1` nếu là AI).
+ * @param uci Chuỗi nước đi dạng UCI (vd `"e2e4"`).
+ * @param req_id Mã `request_id` gốc của client (chuỗi rỗng nếu do AI đi).
+ * @param req_for_err Bản tin yêu cầu gốc để trả lỗi nếu có (`NULL` nếu AI đi).
+ * @param out_ended Con trỏ nhận cờ `1` nếu ván đấu kết thúc sau nước đi này (có thể NULL).
+ * @return 1 nếu xử lý thành công (kể cả timeout đã chốt), 0 nếu nước đi bị từ chối hoặc lỗi DB.
+ */
 static int commit_room_move(int r, int side, int actor_idx, const char *uci,
                             const char *req_id, const cJSON *req_for_err, int *out_ended) {
     Room *room = &rooms[r];
     if (out_ended) *out_ended = 0;
 
-    /* Buoc 1: Kiem tra va cap nhat dong ho truoc khi thu nuoc di. */
+    /* Bước 1: Kiểm tra và tính lại đồng hồ còn lại (cộng increment) trước khi thử nước đi. */
     int64_t now_ms = clock_now_ms();
     int64_t next_time_ms = 0;
     if (room->timed) {
@@ -1033,7 +1325,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
         next_time_ms = rem + room->increment_ms;
     }
 
-    /* Buoc 2: Thu nuoc di tren ban sao 'next' va sinh SAN truoc khi doi Room. */
+    /* Bước 2: Thử nước đi trên bản sao `next` và sinh SAN trước khi sửa `Room`. */
     char san[16] = "";
     Chess next = room->chess;
     char why[100];
@@ -1052,7 +1344,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     }
     chess_move_san(&room->chess, uci, san);
 
-    /* Buoc 3: Xac dinh ket qua van dau va diem danh gia the co eval_cp. */
+    /* Bước 3: Xác định kết quả kết thúc ván và điểm đánh giá thế cờ `eval_cp`. */
     const char *res = NULL;
     const char *reason = NULL;
     char pos_key[96];
@@ -1082,7 +1374,7 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
         eval_cp = ai_eval(&next);
     }
 
-    /* Buoc 4: Ghi DB truoc (transaction kem SAN, dong ho va eval_cp), roi moi cap nhat Room. */
+    /* Bước 4: Ghi transaction DB trước (kèm SAN, đồng hồ và eval_cp), thành công mới cập nhật `Room`. */
     char fen[128];
     chess_fen(&next, fen);
     if (!storage_move_ex(&db, room->game, room->ply + 1, uci, san, fen,
@@ -1122,14 +1414,28 @@ static int commit_room_move(int r, int side, int actor_idx, const char *uci,
     return 1;
 }
 
-/* Cho AI tinh va thuc hien nuoc di (song song tren pthread POSIX de khong chan poll). */
+/**
+ * @brief Kích hoạt AI tính và thực hiện nước đi (ưu tiên luồng nền `pthread` trên POSIX).
+ *
+ * Luồng xử lý:
+ *   - Bước 1: Kiểm tra phòng đang mở, đến lượt AI, không tạm dừng và chưa có job AI đang chạy.
+ *   - Bước 2: Trên POSIX, cấp phát `AiJob` chứa bản sao bàn cờ và tạo luồng detached
+ *     `ai_worker_main()` để tránh chặn event loop `poll()`; nếu tạo luồng thành công thì
+ *     bật `room->ai_thinking = 1` và quay lại ngay.
+ *   - Bước 3: Fallback đồng bộ (Windows hoặc khi `malloc`/`pthread_create` thất bại):
+ *     tính trực tiếp rồi gọi `commit_room_move()`.
+ *
+ * @param r Chỉ số phòng đấu trong `rooms[]`.
+ */
 static void perform_ai_turn(int r) {
+    /* Bước 1: Kiểm tra điều kiện khởi chạy lượt AI. */
     Room *room = &rooms[r];
     if (!room->active || room->ai_side < 0) return;
     if (room->chess.turn != room->ai_side || room->paused || room->ai_thinking) return;
 
     int depth = (room->ai_difficulty > 0) ? room->ai_difficulty : 2;
 #ifndef _WIN32
+    /* Bước 2: Đẩy việc tính nước đi sang luồng nền `pthread` để event loop không bị đứng. */
     AiJob *job = (AiJob *)malloc(sizeof(AiJob));
     if (job) {
         job->room_idx = r;
@@ -1158,6 +1464,7 @@ static void perform_ai_turn(int r) {
     }
 #endif
 
+    /* Bước 3: Nhánh dự phòng đồng bộ khi không dùng được pthread (hoặc trên Windows). */
     char ai_uci[6] = "";
     int eval_cp = 0;
     if (!ai_best_move(&room->chess, depth, ai_uci, &eval_cp)) return;
@@ -1167,6 +1474,13 @@ static void perform_ai_turn(int r) {
     commit_room_move(r, room->ai_side, -1, ai_uci, "", NULL, &ended);
 }
 
+/**
+ * @brief Gắn cấu hình AI vào phòng đấu có sẵn và kích hoạt lượt AI nếu AI đi trước.
+ *
+ * @param r Chỉ số phòng đấu trong `rooms[]`.
+ * @param ai_difficulty Độ sâu tìm kiếm AI (> 0, mặc định 2 nếu <= 0).
+ * @param ai_side Phe AI cầm (0 = trắng, 1 = đen).
+ */
 void match_bind_ai(int r, int ai_difficulty, int ai_side) {
     if (r < 0 || r >= MAX_ROOMS || !rooms[r].active) return;
     rooms[r].ai_difficulty = (ai_difficulty > 0) ? ai_difficulty : 2;
@@ -1176,6 +1490,12 @@ void match_bind_ai(int r, int ai_difficulty, int ai_side) {
     }
 }
 
+/**
+ * @brief Khởi tạo ván đấu với máy AI (`AI_START`), hỗ trợ chọn độ khó, màu quân, đồng hồ và Custom FEN.
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON `AI_START`.
+ */
 static void handle_ai_start(int i, const cJSON *req) {
     Client *c = &clients[i];
     if (c->room >= 0 || lobby_has_invite(i) || matchmake_is_queued(i)) {
@@ -1227,6 +1547,12 @@ static void handle_ai_start(int i, const cJSON *req) {
     }
 }
 
+/**
+ * @brief Gợi ý nước đi tốt nhất (`HINT`) ở độ sâu 2 — chỉ cho phép trong chế độ `vs_ai` và `custom`.
+ *
+ * @param i Chỉ số slot client yêu cầu gợi ý.
+ * @param req Bản tin JSON `HINT` chứa `room_id`.
+ */
 static void handle_hint(int i, const cJSON *req) {
     int r = -1, side = 0;
     if (!require_active_room(i, req, &r, &side)) return;
@@ -1262,6 +1588,17 @@ static void handle_hint(int i, const cJSON *req) {
     cJSON_Delete(resp);
 }
 
+/**
+ * @brief Bộ điều phối trung tâm cho mọi lệnh nghiệp vụ trong ván đấu, AI, hồ sơ và lịch sử.
+ *
+ * Riêng với hai lệnh thay đổi trạng thái ván đấu (`MOVE` và `RESIGN`), hàm áp dụng
+ * cơ chế **Idempotency** dựa trên `clients[i].last_game_req_id`: nếu client gửi lại
+ * cùng `request_id` của lệnh gần nhất vừa commit thành công (do rớt mạng/timeout trước
+ * khi nhận phản hồi), server lập tức trả `OK` mà không thực thi hay ghi DB lần hai.
+ *
+ * @param i Chỉ số slot client gửi yêu cầu.
+ * @param req Bản tin JSON yêu cầu.
+ */
 void handle_game(int i, cJSON *req) {
     Client *c = &clients[i];
     const char *type = json_string(req, "type");
@@ -1326,6 +1663,11 @@ void handle_game(int i, cJSON *req) {
     if (!require_active_room(i, req, &r, &side)) return;
     Room *room = &rooms[r];
 
+    /*
+     * Idempotency: nếu request_id trùng với lệnh MOVE/RESIGN cuối cùng đã commit thành công
+     * của chính client này trong ván hiện tại (vd client retry do mất gói OK), trả OK ngay
+     * để tránh đi quân hai lần hoặc ghi trùng vào SQLite.
+     */
     if (*id && strcmp(c->last_game_req_id, id) == 0) {
         reply(i, "OK", req, NULL);
         return;

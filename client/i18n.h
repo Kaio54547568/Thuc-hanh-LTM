@@ -1,8 +1,12 @@
 /*
- * client/i18n.h - Quan ly da ngon ngu (Tieng Viet mac dinh / English) cho GTK 4 client
+ * client/i18n.h - Quản lý đa ngôn ngữ song ngữ Việt / Anh cho client GTK 4
  *
- * Nguyen tac: chi dich chuoi hien thi phia UI; giu nguyen toan bo ban tin JSON giao thuc
- *             de dam bao tuong thich hoan toan voi server va bo kiem thu tu dong.
+ * Người phụ trách: Nguyễn Sĩ Lộc
+ * Mục đích:
+ *   - Hỗ trợ chuyển đổi trực tiếp Tiếng Việt (mặc định) và English trên giao diện GTK 4.
+ * Nguyên tắc thiết kế:
+ *   - Chỉ dịch chuỗi hiển thị phía UI; giữ nguyên toàn bộ bản tin JSON giao thức
+ *     để đảm bảo tương thích hoàn toàn với server và bộ kiểm thử tự động.
  */
 
 #ifndef CHESS_CLIENT_I18N_H
@@ -10,10 +14,13 @@
 
 #include <gtk/gtk.h>
 
+/* Mã ngôn ngữ giao diện đang hỗ trợ. */
 typedef enum {
-    LANG_VI = 0,
-    LANG_EN = 1
+    LANG_VI = 0, /* Tiếng Việt (mặc định) */
+    LANG_EN = 1  /* Tiếng Anh */
 } UiLang;
+
+/* Danh sách khóa văn bản giao diện ánh xạ sang bảng từ điển DICT trong i18n.c. */
 
 typedef enum {
     T_WIN_TITLE = 0,
@@ -184,77 +191,102 @@ typedef enum {
 } TextKey;
 
 /**
- * @brief Khoi tao ngon ngu theo bien moi truong CHESS_LANG (mac dinh Tieng Viet).
+ * @brief Khởi tạo ngôn ngữ theo biến môi trường CHESS_LANG (mặc định Tiếng Việt).
  */
 void i18n_init(void);
 
 /**
- * @brief Lay ngon ngu dang kich hoat.
- * @return LANG_VI hoac LANG_EN.
+ * @brief Lấy mã ngôn ngữ đang kích hoạt.
+ * @return LANG_VI hoặc LANG_EN.
  */
 UiLang i18n_get_lang(void);
 
 /**
- * @brief Chuyen doi qua lai giua Tieng Viet va Tieng Anh.
+ * @brief Chuyển đổi qua lại giữa Tiếng Việt và Tiếng Anh.
  */
 void i18n_toggle_lang(void);
 
 /**
- * @brief Tra chuoi giao dien theo khoa va ngon ngu hien tai.
- * @param key Khoa van ban.
- * @return Con tro chuoi UTF-8 tinh.
+ * @brief Tra chuỗi giao diện theo khóa và ngôn ngữ hiện tại.
+ * @param key Khóa văn bản trong enum TextKey.
+ * @return Con trỏ chuỗi UTF-8 tĩnh (rỗng nếu khóa không hợp lệ).
  */
 const char *tr(TextKey key);
 
 /**
- * @brief Dich chuoi mau quan / luot di tu giao thuc ("white"/"black").
+ * @brief Dịch chuỗi màu quân hoặc lượt đi từ giao thức ("white"/"black").
+ * @param side Chuỗi phe nhận từ server.
+ * @return Chuỗi hiển thị đã dịch (hoặc chuỗi gốc nếu không khớp).
  */
 const char *i18n_side(const char *side);
 
 /**
- * @brief Dich ly do ket thuc van tu server ("checkmate", "timeout", ...).
+ * @brief Dịch lý do kết thúc ván từ server ("checkmate", "timeout", ...).
+ * @param reason Mã lý do kết thúc ván.
+ * @return Chuỗi hiển thị đã dịch theo ngôn ngữ hiện tại.
  */
 const char *i18n_reason(const char *reason);
 
 /**
- * @brief Dich trang thai nguoi choi trong LOBBY ("idle", "playing", ...).
+ * @brief Dịch trạng thái người chơi trong bản tin LOBBY ("idle", "playing", ...).
+ * @param status Chuỗi trạng thái từ server.
+ * @return Chuỗi hiển thị đã dịch theo ngôn ngữ hiện tại.
  */
 const char *i18n_lobby_status(const char *status);
 
 /**
- * @brief Dich che do choi ("pvp", "vs_ai", "custom", "tournament").
+ * @brief Dịch chế độ chơi ("pvp", "vs_ai", "custom", "tournament").
+ * @param mode Mã chế độ chơi từ giao thức.
+ * @return Chuỗi hiển thị đã dịch theo ngôn ngữ hiện tại.
  */
 const char *i18n_mode(const char *mode);
 
 /**
- * @brief Dich trang thai giai dau / cap dau ("waiting", "running", "finished").
+ * @brief Dịch trạng thái giải đấu hoặc cặp đấu ("waiting", "running", "finished").
+ * @param status Mã trạng thái giải đấu.
+ * @return Chuỗi hiển thị đã dịch theo ngôn ngữ hiện tại.
  */
 const char *i18n_tourney_status(const char *status);
 
 /**
- * @brief Dich ly do dong loi moi ("declined", "expired", ...).
+ * @brief Dịch lý do đóng lời mời ("declined", "expired", ...).
+ * @param reason Mã lý do đóng lời mời.
+ * @return Chuỗi hiển thị đã dịch theo ngôn ngữ hiện tại.
  */
 const char *i18n_invite_close_reason(const char *reason);
 
 /**
- * @brief Dinh dang ma loi tu server sang thong bao than thien theo ngon ngu hien tai.
+ * @brief Định dạng mã lỗi từ server sang thông báo thân thiện theo ngôn ngữ hiện tại.
+ * @param code Mã lỗi giao thức (vd "AUTH_FAILED", "NAME_TAKEN").
+ * @param detail Mô tả gốc từ server (dùng khi ở tiếng Anh hoặc mã chưa ánh xạ).
+ * @return Chuỗi thông báo phù hợp để hiện lên thanh trạng thái.
  */
 const char *i18n_error_detail(const char *code, const char *detail);
 
 /**
- * @brief Cap nhat danh sach chuoi cho GtkDropDown va giu nguyen muc dang chon.
- * @param dropdown Widget GtkDropDown.
- * @param items Mang chuoi ket thuc bang NULL.
+ * @brief Cập nhật danh sách chuỗi cho GtkDropDown và giữ nguyên chỉ số đang chọn.
+ * @param dropdown Widget GtkDropDown cần cập nhật.
+ * @param items Mảng chuỗi kết thúc bằng NULL.
  */
 void i18n_dropdown_set_strings(GtkWidget *dropdown, const char *const *items);
 
-/** @brief Tao danh sach thoi gian moi ben, mac dinh 10 phut. */
+/**
+ * @brief Tạo danh sách chọn thời gian mỗi bên, mặc định 10 phút ("10+0").
+ * @return Con trỏ widget GtkDropDown mới tạo.
+ */
 GtkWidget *i18n_time_control_dropdown(void);
 
-/** @brief Cap nhat nhan thoi gian sau khi doi ngon ngu. */
+/**
+ * @brief Cập nhật nhãn thời gian trong dropdown sau khi đổi ngôn ngữ.
+ * @param dropdown Widget GtkDropDown thời gian.
+ */
 void i18n_time_control_apply_lang(GtkWidget *dropdown);
 
-/** @brief Lay gia tri time_control de gui server tu lua chon hien tai. */
+/**
+ * @brief Lấy giá trị giao thức time_control tương ứng với mục đang chọn.
+ * @param dropdown Widget GtkDropDown thời gian.
+ * @return Chuỗi giá trị gửi server (vd "10+0", "20+0", "30+0").
+ */
 const char *i18n_time_control_selected(GtkWidget *dropdown);
 
 #endif
