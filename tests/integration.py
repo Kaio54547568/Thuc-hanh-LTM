@@ -1,4 +1,18 @@
-"""Real TCP integration; Python is test tooling, application code is C."""
+"""
+integration.py - Kiểm thử tích hợp đầu-cuối (end-to-end) giao thức TCP/UDP thực tế
+
+Mục đích: Xác minh toàn bộ luồng nghiệp vụ và mạng của máy chủ C (chess-server)
+          trên socket TCP/UDP thật và cơ sở dữ liệu SQLite tạm, không dùng mock.
+Luồng xử lý chính:
+  - Giai đoạn 1 (run): Framing TCP (tách từng byte/gộp khung), sảnh chờ, mời đấu,
+    nước đi/SAN, hòa 3 lần, idempotency, tạm dừng/tiếp tục, chat, tái đấu,
+    Custom FEN, đồng hồ, lịch sử/replay/PGN, matchmaking, AI (pthread) và SQLite.
+  - Giai đoạn 2 (run_auth_and_reconnect): Xác thực PBKDF2, multi-invite queue,
+    đo RTT/SERVER_STATS và khôi phục phiên reconnect grace 15s cho cả user/khách.
+  - Giai đoạn 3 (run_udp_and_tournament): Phát luồng UDP Spectator (<= 1400 byte,
+    seq tăng đơn điệu), chat khán giả cô lập và giải đấu loại trực tiếp 4 người.
+Người phụ trách: Dùng chung cả nhóm (Khánh, Việt, Lộc — kiểm thử tích hợp 3 giai đoạn TCP/UDP).
+"""
 import json
 import os
 from pathlib import Path
@@ -14,23 +28,58 @@ SERVER = ROOT / 'build' / ('chess-server.exe' if os.name == 'nt' else 'chess-ser
 
 
 def encode(message):
+    """Đóng gói bản tin JSON theo định dạng khung TCP (4-byte độ dài + payload).
+
+    Vì TCP là dòng byte không bảo toàn ranh giới bản tin, 4 byte đầu dùng chuẩn
+    big-endian ('!I', network byte order) giúp server xác định đúng độ dài gói.
+
+    Tham số:
+        message (dict): Nội dung bản tin giao thức cần tuần tự hóa JSON.
+    Trả về:
+        bytes: Khung dữ liệu hoàn chỉnh gồm header 4 byte và thân JSON UTF-8.
+    """
     data = json.dumps(message, separators=(',', ':')).encode()
     return struct.pack('!I', len(data)) + data
 
 
 class Peer:
+    """Client TCP mô phỏng dùng trong kiểm thử tích hợp giao thức nhị phân."""
+
     def __init__(self, port):
+        """Mở kết nối TCP tới server cục bộ và thiết lập bộ đếm request_id.
+
+        Tham số:
+            port (int): Cổng TCP của chess-server đang lắng nghe trên 127.0.0.1.
+        """
         self.sock = socket.create_connection(('127.0.0.1', port), timeout=3)
         self.sock.settimeout(4)
         self.seq = 0
 
     def send(self, kind, **fields):
+        """Gửi một bản tin lệnh kèm request_id tự tăng.
+
+        Tham số:
+            kind (str): Loại bản tin (vd 'HELLO', 'MOVE', 'PING').
+            **fields: Các trường dữ liệu bổ sung trong payload JSON.
+        Trả về:
+            str: Giá trị request_id đã gắn vào bản tin để đối chiếu phản hồi.
+        """
         self.seq += 1
         request = dict(type=kind, request_id=str(self.seq), **fields)
         self.sock.sendall(encode(request))
         return str(self.seq)
 
     def exact(self, n):
+        """Đọc đúng n byte từ socket TCP.
+
+        Cần lặp recv() vì một lần đọc trên dòng byte TCP có thể trả về ít hơn
+        số byte yêu cầu khi gói tin bị phân mảnh qua mạng hoặc kernel buffer.
+
+        Tham số:
+            n (int): Số byte chính xác cần nhận.
+        Trả về:
+            bytes: Chuỗi byte đủ độ dài n.
+        """
         data = b''
         while len(data) < n:
             part = self.sock.recv(n - len(data))
@@ -40,11 +89,23 @@ class Peer:
         return data
 
     def receive(self):
+        """Đọc một khung JSON hoàn chỉnh từ server theo giao thức 4-byte prefix.
+
+        Trả về:
+            dict: Bản tin JSON đã giải mã.
+        """
         size, = struct.unpack('!I', self.exact(4))
         assert 0 < size <= 65536
         return json.loads(self.exact(size))
 
     def until(self, kind):
+        """Đọc liên tiếp tối đa 40 bản tin cho tới khi gặp đúng loại sự kiện cần tìm.
+
+        Tham số:
+            kind (str): Tên trường 'type' mong đợi.
+        Trả về:
+            dict: Bản tin sự kiện đầu tiên khớp loại kind.
+        """
         for _ in range(40):
             event = self.receive()
             if event['type'] == kind:
@@ -52,10 +113,17 @@ class Peer:
         raise AssertionError(f'No {kind}')
 
     def close(self):
+        """Đóng socket TCP của client kiểm thử."""
         self.sock.close()
 
 
 def run():
+    """Thực thi kiểm thử tích hợp giai đoạn 1: lõi TCP, luật cờ, AI và SQLite.
+
+    Khởi chạy server với CHESS_RECONNECT_GRACE_SEC=1 để kiểm tra nhánh ngắt
+    kết nối đột ngột nhanh chóng mà không phải chờ hết 15 giây mặc định.
+    """
+    # Bước 1: Xin cổng TCP trống từ hệ điều hành và tạo thư mục/SQLite tạm cô lập.
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
@@ -66,6 +134,7 @@ def run():
         process = subprocess.Popen([str(SERVER), '127.0.0.1', str(port), str(database)], stdout=log, stderr=log, env=env)
         peers = []
         try:
+            # Bước 2: Chờ chess-server sẵn sàng chấp nhận kết nối TCP.
             for _ in range(60):
                 if process.poll() is not None:
                     raise AssertionError('Server exited at startup')
@@ -77,15 +146,16 @@ def run():
                     time.sleep(.05)
             else:
                 raise AssertionError('Server did not listen')
-            # Split every byte, including the length prefix, across writes.
+            # Bước 3: Kiểm thử framing TCP — gửi tách từng byte (gồm cả 4-byte độ dài).
             for byte in encode(dict(type='HELLO', request_id='split', name='Loc')):
                 a.sock.sendall(bytes([byte]))
             assert a.until('WELCOME')['request_id'] == 'split'
             b = Peer(port); peers.append(b)
-            # Coalesce two full application messages into one send.
+            # Gộp 2 bản tin ứng dụng đầy đủ (HELLO + PING) vào một lần ghi socket duy nhất.
             b.sock.sendall(encode(dict(type='HELLO', request_id='join', name='Viet')) + encode(dict(type='PING', request_id='ping')))
             b.until('WELCOME')
             assert b.until('PONG')['request_id'] == 'ping'
+            # Bước 4: Kiểm tra sảnh chờ, chặn trùng tên, mời đấu và từ chối/chấp nhận lời mời.
             a.send('LIST')
             while True:
                 lobby = a.until('LOBBY')
@@ -109,7 +179,7 @@ def run():
             assert a.until('ERROR')['code'] == 'BAD_ROOM'
             a.send('MOVE', room_id=room, uci='e2e5')
             assert a.until('ERROR')['code'] == 'ILLEGAL_MOVE'
-            # Fool's mate verifies move relay, checkmate, stored outcome.
+            # Bước 5: Chiếu hết nhanh (Fool's mate) để kiểm chứng chuyển tiếp nước đi, chiếu bí và lưu kết quả.
             for peer, uci in [(a, 'f2f3'), (b, 'e7e5'), (a, 'g2g4'), (b, 'd8h4')]:
                 reqid = peer.send('MOVE', room_id=room, uci=uci)
                 left, right = a.until('STATE'), b.until('STATE')
@@ -118,29 +188,30 @@ def run():
             assert b.until('GAME_OVER')['result'] == '0-1'
             a.send('MOVE', room_id=room, uci='a2a3')
             assert a.until('ERROR')['code'] == 'NOT_IN_GAME'
-            # New game with opposite colors, then resignation.
+            # Ván mới đổi màu quân, sau đó kiểm tra đầu hàng (RESIGN).
             b.send('CHALLENGE', target='Loc'); b.until('CHALLENGE_SENT'); a.until('INVITE'); a.send('ACCEPT')
             current = a.until('STATE'); b.until('STATE'); assert current['white'] == 'Viet'
             a.send('RESIGN', room_id=current['room_id'])
             assert a.until('GAME_OVER')['result'] == '1-0'
             b.until('GAME_OVER')
-            # Abrupt disconnect releases room and presence.
+            # Ngắt TCP đột ngột phải giải phóng phòng đấu và cập nhật trạng thái sảnh chờ.
             a.send('CHALLENGE', target='Viet'); a.until('CHALLENGE_SENT'); b.until('INVITE'); b.send('ACCEPT')
             a.until('STATE'); b.until('STATE'); b.close(); peers.remove(b)
             assert a.until('GAME_OVER')['reason'] == 'disconnect'
+            # Kiểm tra lại sảnh chờ sau khi đối thủ ngắt kết nối đột ngột (chỉ còn lại Loc).
             a.send('LIST')
             while True:
                 players = a.until('LOBBY')['players']
                 if len(players) == 1:
                     break
             assert players[0] == dict(name='Loc', status='ready', elo=1200, wins=0, losses=0, draws=0, latency_ms=0)
-            # Invalid frame disconnects only the offender.
+            # Khung quá cỡ (> 65536 byte) chỉ được phép ngắt client vi phạm, không ảnh hưởng client khác.
             bad = Peer(port); peers.append(bad)
             bad.sock.sendall(struct.pack('!I', 65537))
             assert bad.sock.recv(1) == b''
             bad.close(); peers.remove(bad)
             a.send('PING'); a.until('PONG')
-            # Threefold repetition draw over real TCP.
+            # Kiểm tra hòa do lặp lại thế cờ 3 lần (threefold repetition) qua TCP thật.
             c = Peer(port); peers.append(c)
             c.send('HELLO', name='Khanh'); c.until('WELCOME')
             a.send('CHALLENGE', target='Khanh'); a.until('CHALLENGE_SENT'); c.until('INVITE'); c.send('ACCEPT')
@@ -154,7 +225,7 @@ def run():
             draw_over = a.until('GAME_OVER')
             assert draw_over['result'] == '1/2-1/2' and draw_over['reason'] == 'threefold_repetition'
             c.until('GAME_OVER')
-            # Rematch (color swap), LEGAL_MOVES, idempotent MOVE, pause/resume, chat, draw offer/accept, EXPORT_PGN.
+            # Bước 6: Tái đấu đổi màu, LEGAL_MOVES, MOVE idempotency, tạm dừng/tiếp tục, chat, cầu hòa và EXPORT_PGN.
             a.send('REMATCH_REQ', room_id=draw_room)
             assert c.until('REMATCH_OFFERED')['from'] == 'Loc'
             a.until('OK')
@@ -167,13 +238,13 @@ def run():
             c.send('LEGAL_MOVES', room_id=r_room)
             legal_resp = c.until('LEGAL_MOVES_LIST')
             assert len(legal_resp['moves']) == 20 and 'e2e4' in legal_resp['moves']
-            # Idempotency: re-sending exact same MOVE request_id returns OK without re-applying.
+            # Tính lũy đẳng (idempotency): gửi lặp lại MOVE có cùng request_id phải trả OK mà không đi lại nước cờ.
             dup_id = c.send('MOVE', room_id=r_room, uci='e2e4')
             assert a.until('STATE')['last_move'] == 'e2e4'
             assert c.until('STATE')['last_move'] == 'e2e4'
             c.sock.sendall(encode(dict(type='MOVE', request_id=dup_id, room_id=r_room, uci='e2e4')))
             assert c.until('OK')['request_id'] == dup_id
-            # Pause / Resume blocks moves while paused.
+            # Tạm dừng / Tiếp tục: phải chặn mọi nước đi mới khi ván đang tạm dừng.
             a.send('PAUSE_REQ', room_id=r_room)
             assert c.until('PAUSE_OFFERED')['from'] == 'Loc'
             a.until('OK')
@@ -187,12 +258,12 @@ def run():
             a.until('OK')
             assert a.until('STATE')['paused'] is False
             assert c.until('STATE')['paused'] is False
-            # Match chat.
+            # Chat nội bộ trong phòng đấu.
             a.send('CHAT', room_id=r_room, channel='match', text='glhf')
             assert c.until('CHAT_MSG')['text'] == 'glhf'
             assert a.until('CHAT_MSG')['from'] == 'Loc'
             a.until('OK')
-            # Draw offer decline then accept.
+            # Đề nghị hòa: kiểm tra nhánh từ chối trước, sau đó chấp nhận.
             a.send('DRAW_OFFER', room_id=r_room)
             assert c.until('DRAW_OFFERED')['from'] == 'black'
             a.until('OK')
@@ -207,16 +278,16 @@ def run():
             agreed = a.until('GAME_OVER')
             assert agreed['result'] == '1/2-1/2' and agreed['reason'] == 'draw_agreed'
             c.until('GAME_OVER')
-            # Export PGN for Fool's mate (game 1).
+            # Xuất PGN của ván chiếu hết nhanh (game_id = 1).
             a.send('EXPORT_PGN', game_id=1)
             pgn_resp = a.until('PGN_DATA')
             assert '1. f3 e5 2. g4 Qh4# 0-1' in pgn_resp['pgn'], pgn_resp['pgn']
-            # Reject invalid time_control and invalid FEN in CHALLENGE.
+            # Từ chối time_control và chuỗi FEN không hợp lệ trong lệnh CHALLENGE.
             a.send('CHALLENGE', target='Khanh', time_control='bad_tc')
             assert a.until('ERROR')['code'] == 'BAD_TIME_CONTROL'
             a.send('CHALLENGE', target='Khanh', time_control='untimed', fen='not-a-fen')
             assert a.until('ERROR')['code'] == 'INVALID_FEN'
-            # Custom FEN challenge (mate in 1: e1e8#).
+            # Bước 7: Thách đấu từ thế cờ tùy biến Custom FEN (chiếu hết trong 1 nước: e1e8#).
             custom_fen = '6k1/5ppp/8/8/8/8/8/4R1K1 w - - 12 30'
             a.send('CHALLENGE', target='Khanh', time_control='untimed', fen=custom_fen)
             a.until('CHALLENGE_SENT')
@@ -231,7 +302,7 @@ def run():
             white_p.send('MOVE', room_id=cs_a['room_id'], uci='e1e8')
             assert white_p.until('GAME_OVER')['reason'] == 'checkmate'
             assert black_p.until('GAME_OVER')['result'] == '1-0'
-            # Server-side chess clock timeout using sec:1+0.
+            # Đồng hồ cờ vua phía server: dùng chế độ thử nghiệm sec:1+0 để xác minh xử thua timeout.
             c.send('CHALLENGE', target='Loc', time_control='sec:1+0')
             c.until('CHALLENGE_SENT')
             assert a.until('INVITE')['time_control'] == 'sec:1+0'
@@ -246,7 +317,7 @@ def run():
             to_c = c.until('GAME_OVER')
             assert to_a['result'] == '0-1' and to_a['reason'] == 'timeout', to_a
             assert to_c['reason'] == 'timeout', to_c
-            # Seed users + elo_history to verify PROFILE and LEADERBOARD.
+            # Khởi tạo dữ liệu users + elo_history trực tiếp để kiểm tra PROFILE và LEADERBOARD.
             with sqlite3.connect(database) as seed_db:
                 seed_db.execute("INSERT INTO users(username,password_hash,elo,wins,losses,draws) VALUES('Viet','h1',1320,3,1,0)")
                 seed_db.execute("INSERT INTO users(username,password_hash,elo,wins,losses,draws) VALUES('Loc','h2',1250,2,2,1)")
@@ -263,7 +334,7 @@ def run():
             a.send('LEADERBOARD', limit=5)
             lb = a.until('LEADERBOARD_DATA')
             assert [p['username'] for p in lb['players']] == ['Viet', 'Loc'], lb
-            # HISTORY pagination and REPLAY over real TCP games.
+            # Phân trang lịch sử (HISTORY) và phát lại biên bản (REPLAY) trên các ván TCP thật đã lưu.
             a.send('HISTORY', username='Loc', page=1, limit=3)
             h1 = a.until('HISTORY_DATA')
             assert [g['game_id'] for g in h1['games']] == [7, 6, 5], h1
@@ -275,7 +346,7 @@ def run():
             assert rep['result'] == '0-1' and [m['san'] for m in rep['moves']] == ['f3', 'e5', 'g4', 'Qh4#'], rep
             a.send('REPLAY', game_id=999)
             assert a.until('ERROR')['code'] == 'BAD_ROOM'
-            # Matchmaking queue: join, cancel, then pair two peers.
+            # Bước 8: Hàng đợi tìm trận tự động (MATCHMAKE_JOIN/CANCEL) rồi ghép cặp hai client.
             a.send('MATCHMAKE_JOIN', time_control='invalid_tc')
             assert a.until('ERROR')['code'] == 'BAD_TIME_CONTROL'
             a.send('MATCHMAKE_JOIN', time_control='3+2')
@@ -293,7 +364,7 @@ def run():
             assert mm_a['mode'] == 'pvp' and mm_a['time_control'] == '3+2'
             assert 175000 <= mm_a['white_time_ms'] <= 180000, mm_a
             assert mm_a['white'] == 'Loc' and mm_c['black'] == 'Khanh'
-            # HINT is forbidden in PvP ranked mode.
+            # Chế độ PvP xếp hạng phải cấm sử dụng gợi ý nước đi (HINT).
             a.send('HINT', room_id=mm_a['room_id'])
             assert a.until('ERROR')['code'] == 'HINT_NOT_ALLOWED'
             c.send('RESIGN', room_id=mm_a['room_id'])
@@ -301,7 +372,7 @@ def run():
             mm_go_c = c.until('GAME_OVER')
             assert mm_go_a['result'] == '1-0' and mm_go_a['reason'] == 'resign'
             assert mm_go_a['white_elo_before'] == 1200 and mm_go_c['black_elo_after'] == 1200
-            # AI_START (player plays Black -> AI makes White's first move immediately) + HINT.
+            # Bước 9: Đấu với AI chạy nền trên luồng pthread (người cầm Đen -> AI chủ động đi nước đầu) kèm HINT.
             a.send('AI_START', difficulty='bad_level', color='black')
             assert a.until('ERROR')['code'] == 'BAD_OPTION'
             a.send('AI_START', difficulty='easy', color='black', time_control='untimed')
@@ -314,7 +385,7 @@ def run():
             assert len(hint['best_uci']) >= 4 and isinstance(hint['eval_cp'], int), hint
             a.send('RESIGN', room_id=ai_open['room_id'])
             assert a.until('GAME_OVER')['result'] == '1-0'
-            # AI_START (player plays White -> sends MOVE, AI responds automatically).
+            # AI_START khi người cầm Trắng: gửi nước đi e2e4 rồi chờ luồng AI phản hồi tự động.
             a.send('AI_START', difficulty='medium', color='white', time_control='untimed')
             ai_w0 = a.until('STATE')
             assert ai_w0['mode'] == 'vs_ai' and ai_w0['white'] == 'Loc' and ai_w0['black'] == 'AI'
@@ -325,6 +396,7 @@ def run():
             assert ai_w2['ply'] == 2 and ai_w2['turn'] == 'white' and ai_w2['last_move'] != ''
             a.send('RESIGN', room_id=ai_w0['room_id'])
             assert a.until('GAME_OVER')['result'] == '0-1'
+            # Bước 10: Đối chiếu toàn bộ kết quả ván đấu, nước đi và kiểm tra toàn vẹn SQLite.
             with sqlite3.connect(database) as db:
                 games = db.execute('SELECT result,reason FROM games ORDER BY id').fetchall()
                 assert games == [
@@ -364,6 +436,13 @@ def run():
 
 
 def run_auth_and_reconnect():
+    """Thực thi kiểm thử giai đoạn 2: xác thực, hàng đợi lời mời và reconnect grace 15s.
+
+    Kiểm tra hash mật khẩu PBKDF2, chọn lời mời theo invite_id trong hàng đợi,
+    đo RTT/SERVER_STATS, khôi phục phiên bằng session_token trong 15s cho cả tài
+    khoản đã đăng nhập lẫn khách vãng lai (HELLO) và chặn chiếm tên khi đang chờ.
+    """
+    # Bước 1: Mở server với cơ sở dữ liệu auth.db tạm và mặc định grace 15 giây.
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
@@ -373,6 +452,7 @@ def run_auth_and_reconnect():
         process = subprocess.Popen([str(SERVER), '127.0.0.1', str(port), str(database)], stdout=log, stderr=log)
         peers = []
         try:
+            # Chờ server xác thực sẵn sàng chấp nhận kết nối TCP.
             for _ in range(60):
                 if process.poll() is not None:
                     raise AssertionError('Auth server exited at startup')
@@ -385,7 +465,7 @@ def run_auth_and_reconnect():
             else:
                 raise AssertionError('Auth server did not listen')
 
-            # REGISTER & validation errors
+            # Bước 2: Kiểm thử đăng ký (REGISTER) và báo lỗi mật khẩu yếu / trùng tên.
             alice.send('REGISTER', username='Alice', password='123')
             assert alice.until('ERROR')['code'] == 'BAD_PASSWORD'
             alice.send('REGISTER', username='Alice', password='secret123')
@@ -402,7 +482,7 @@ def run_auth_and_reconnect():
             charlie.send('REGISTER', username='Charlie', password='secret123')
             c_auth = charlie.until('AUTH_OK')
 
-            # PING RTT tracking + SERVER_STATS
+            # Bước 3: Đo RTT qua PING/PONG và đối chiếu thống kê tổng hợp từ SERVER_STATS.
             alice.send('PING', ts=1733040000123, last_rtt_ms=17)
             pong = alice.until('PONG')
             assert pong['ts'] == 1733040000123 and pong['server_ts'] > 1700000000000
@@ -413,7 +493,7 @@ def run_auth_and_reconnect():
             st = alice.until('STATS_DATA')
             assert st['connections'] == 3 and st['active_rooms'] == 0 and st['avg_rtt_ms'] == 17, st
 
-            # Multi-invite queue: Alice & Charlie both invite Bob; Bob picks Charlie's invite_id
+            # Bước 4: Hàng đợi nhiều lời mời — Alice và Charlie cùng mời Bob; Bob chọn theo invite_id của Charlie.
             alice.send('CHALLENGE', target='Bob', time_control='5+0')
             alice.until('CHALLENGE_SENT')
             inv1 = bob.until('INVITE')
@@ -430,7 +510,7 @@ def run_auth_and_reconnect():
             bs = bob.until('STATE')
             assert cs['mode'] == 'pvp' and cs['time_control'] == '3+2' and cs['white'] == 'Charlie'
 
-            # Play e2e4, drop Charlie's TCP connection, then RESUME within 15s grace!
+            # Bước 5: Đi e2e4, ngắt TCP đột ngột của Charlie rồi khôi phục bằng RESUME trong thời gian ân hạn 15s.
             charlie.send('MOVE', room_id=cs['room_id'], uci='e2e4')
             bob.until('STATE')
             charlie.until('STATE')
@@ -446,14 +526,14 @@ def run_auth_and_reconnect():
             rs = charlie2.until('STATE')
             assert rs['last_move'] == 'e2e4' and rs['turn'] == 'black', rs
 
-            # Finish ranked game -> verify real Elo updates for both logged-in users!
+            # Kết thúc ván xếp hạng -> xác minh điểm Elo thực tế được cộng/trừ cho cả hai tài khoản.
             bob.send('RESIGN', room_id=cs['room_id'])
             go_c = charlie2.until('GAME_OVER')
             go_b = bob.until('GAME_OVER')
             assert go_c['white_elo_before'] == 1200 and go_c['white_elo_after'] == 1216, go_c
             assert go_b['black_elo_before'] == 1200 and go_b['black_elo_after'] == 1184, go_b
 
-            # Verify LOGIN with wrong & right password after disconnect
+            # Kiểm tra đăng nhập lại (LOGIN) với mật khẩu sai và mật khẩu đúng sau khi ngắt kết nối.
             charlie2.close(); peers.remove(charlie2)
             charlie3 = Peer(port); peers.append(charlie3)
             charlie3.send('LOGIN', username='Charlie', password='wrong')
@@ -462,7 +542,7 @@ def run_auth_and_reconnect():
             li = charlie3.until('AUTH_OK')
             assert li['elo'] == 1216 and li['wins'] == 1, li
 
-            # Guest HELLO issues session_token + supports 15s mid-game RESUME & blocks name hijack
+            # Bước 6: Khách vãng lai (HELLO) cũng được cấp session_token hỗ trợ RESUME 15s và chặn chiếm tên.
             dave = Peer(port); peers.append(dave)
             dave.send('HELLO', name='Dave')
             dw = dave.until('WELCOME')
@@ -505,6 +585,14 @@ def run_auth_and_reconnect():
 
 
 def run_udp_and_tournament():
+    """Thực thi kiểm thử giai đoạn 3: phát trực tiếp UDP Spectator và giải đấu Knockout.
+
+    Xác nhận kênh UDP dùng cổng TCP + 1, đăng ký nhận gói (keep-alive phía server
+    kích hoạt từ UDP_HELLO), gói tin UDP_STATE <= 1400 byte (an toàn dưới MTU mạng
+    để tránh phân mảnh IP), seq tăng đơn điệu, chat khán giả tách biệt với người
+    chơi và giải đấu 4 người có AI lấp chỗ trống tự chạy tới hết.
+    """
+    # Bước 1: Mở server tạm và tạo socket UDP để đóng vai khán giả nhận broadcast.
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
@@ -517,6 +605,7 @@ def run_udp_and_tournament():
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.settimeout(3)
         try:
+            # Chờ server UDP/giải đấu sẵn sàng chấp nhận kết nối TCP.
             for _ in range(60):
                 if process.poll() is not None:
                     raise AssertionError('UDP server exited at startup')
@@ -540,7 +629,7 @@ def run_udp_and_tournament():
             st = w.until('STATE'); b.until('STATE')
             rid = st['room_id']
 
-            # LIST_ROOMS & WATCH_JOIN
+            # Bước 2: Liệt kê phòng đang đấu (LIST_ROOMS) và đăng ký theo dõi qua TCP (WATCH_JOIN).
             spec.send('LIST_ROOMS')
             rooms = spec.until('ROOMS_LIST')['rooms']
             assert len(rooms) == 1 and rooms[0]['room_id'] == rid and rooms[0]['mode'] == 'pvp', rooms
@@ -549,7 +638,7 @@ def run_udp_and_tournament():
             wok = spec.until('WATCH_OK')
             assert wok['room_id'] == rid and wok['udp_port'] == port + 1 and wok['state']['ply'] == 0, wok
 
-            # UDP_HELLO -> immediate initial UDP_STATE + live UDP_STATE on MOVE
+            # Bước 3: Gửi UDP_HELLO đăng ký địa chỉ nhận -> nhận ngay UDP_STATE ban đầu và bản cập nhật sau MOVE.
             udp_sock.sendto(json.dumps({
                 'magic': 'CHESSUDP', 'type': 'UDP_HELLO',
                 'room_id': rid, 'token': wok['token']
@@ -566,7 +655,7 @@ def run_udp_and_tournament():
             u1 = json.loads(raw1.decode())
             assert u1['seq'] > u0['seq'] and u1['last_move'] == 'e2e4' and 'eval_cp' in u1, u1
 
-            # Spectator chat is isolated from players.
+            # Chat kênh khán giả (spectator) phải cô lập khỏi luồng chat của người chơi.
             spec.send('CHAT', room_id=rid, channel='spectator', text='nice move')
             cm = spec.until('CHAT_MSG')
             assert cm['channel'] == 'spectator' and cm['text'] == 'nice move'
@@ -577,7 +666,7 @@ def run_udp_and_tournament():
             w.send('RESIGN', room_id=rid)
             w.until('GAME_OVER'); b.until('GAME_OVER')
 
-            # Tournament 4 players with fill_ai=True (2 humans + 2 AI)
+            # Bước 4: Giải đấu loại trực tiếp 4 người với fill_ai=True (2 người thật + 2 AI).
             w.send('TOURNAMENT_CREATE', name='MiniCup', max_players=4, time_control='untimed', fill_ai=True)
             t0 = w.until('TOURNAMENT_STATE')
             tid = t0['tournament_id']
@@ -592,12 +681,13 @@ def run_udp_and_tournament():
             w.send('RESIGN', room_id=w_state['room_id']); w.until('GAME_OVER')
             b.send('RESIGN', room_id=b_state['room_id']); b.until('GAME_OVER')
 
-            # AI_1 vs AI_2 in final finishes automatically!
+            # Trận chung kết AI_1 gặp AI_2 phải tự động chạy nền và kết thúc giải đấu.
             t_end = w.until('TOURNAMENT_STATE')
             while t_end['status'] != 'finished':
                 t_end = w.until('TOURNAMENT_STATE')
             assert t_end['winner'].startswith('AI_'), t_end
 
+            # Bước 5: Xác nhận trạng thái giải đấu đã lưu và kiểm tra toàn vẹn SQLite.
             with sqlite3.connect(database) as db:
                 row = db.execute('SELECT status FROM tournaments WHERE id=?', (tid,)).fetchone()
                 assert row == ('finished',), row
