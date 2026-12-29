@@ -7,12 +7,24 @@ Môi trường kiểm thử thực tế: **Windows 11 + WSL2 Ubuntu 22.04** (`12
 | Bộ kiểm thử | Lệnh chạy | Kết quả thực tế |
 |---|---|---|
 | Biên dịch sạch toàn bộ (`server`, `test-core`, `chess-client`, `chess-bridge`) | `make clean && make all` | **0 warning / 0 error** |
-| Unit test lõi (luật FIDE, perft, FEN, framing, UDP/DNS, SQLite 6 bảng, AI, Elo, clock, PBKDF2) | `make test` | **PASS 254/254 checks** |
+| Unit test lõi (luật FIDE, perft, FEN, framing, UDP/DNS, SQLite 6 bảng, AI, Elo, clock, PBKDF2) | `make test` | **PASS 264/264 checks** |
+| Kiểm thử hồi quy nâng cao (khóa tệp `*.db.lock`, quyết toán Elo nguyên tử, en passant, giải đấu, đồng bộ khung 2 chiều) | `python3 tests/regression_astra.py` | **ALL 5/5 ASTRA REGRESSION SUITES PASSED!** |
 | Kiểm thử tích hợp TCP + UDP toàn trình (Auth/PBKDF2, Multi-invite, Reconnect 15s, UDP Spectator `≤1400B`, AI, Tournament, Replay/PGN) | `make integration` | **PASS toàn bộ 3 giai đoạn (Core + Stage 5 + Stage 6)** |
 | Mô phỏng chịu tải server + kết nối độ trễ cao + đo phần cứng | `python3 tests/stress_test.py --clients 64` | **PASS: 64 client đồng thời** (20 phòng PvP + 16 UDP spectator + 4 giải đấu + 4 client độ trễ cao) · **avg RTT = 32.0 ms · p95 = 55.5 ms · p99 = 134.9 ms · ~101 frames/s · Peak RSS = 9.6 MB** (`MAX_CLIENTS=128`, `MAX_ROOMS=64`) |
 | Kiểm thử chứng minh tầng mạng cho bảo vệ (split/coalesced frame, PBKDF2, frame `>65536B`, idempotency, UDP `seq`, `RESUME` 15s, AI `pthread`, **Server Heartbeat Ping/Pong**) | `python3 scripts/demo_network_proof.py` | **PASS 7/7 kịch bản** (`MOVE` 2.6 ms, `AI_THREAD` pthread 49.7 ms, `UDP_STATE` 289–294B, `PING_PROBE` phát hiện & ngắt client treo sau 2s) |
-| Kiểm thử giao diện Desktop PySide6 (Kaio Light/Dark) ↔ C bridge ↔ C server thật | `python -m unittest discover -s tests -p test_desktop.py -v` | **PASS 2/2 (3.59s)** (3 cửa sổ đồng thời, đăng ký/đăng nhập, mời đấu, đồng hồ, UDP Live, Fool's Mate, PGN, Replay, AI, Custom FEN phong cấp) |
+| Kiểm thử giao diện Desktop PySide6 (CheckNet Light/Dark) ↔ C bridge ↔ C server thật | `python -m unittest discover -s tests -p test_desktop.py -v` | **PASS 2/2 (3.59s)** (3 cửa sổ đồng thời, đăng ký/đăng nhập, mời đấu, đồng hồ, UDP Live, Fool's Mate, PGN, Replay, AI, Custom FEN phong cấp) |
 | Kiểm thử Wireshark 5.0.1 + Lua Dissector (`scripts/chess_dissector.lua`) | `tshark -r ... -Y "chess_tcp \|\| chess_udp"` | **PASS** — giải mã đúng `CHESS-TCP` (split/coalesced/`INVALID_FRAME_LEN=65537`) và `CHESS-UDP` (`UDP_HELLO`, `UDP_STATE`, `seq`, `ply`) |
+
+### Đo kiểm bổ sung trên macOS Apple Silicon (28/12/2026)
+
+Môi trường: **macOS Darwin 27.3.0 (arm64, 8 cores, `ulimit -n = 1048575`)** với Apple clang 21.0.0, OpenSSL 4.1.0, SQLite 3.50.6, GTK 4.24.2, Python 3.14 / PySide6 6.12.1:
+
+- `make clean && make all`: **0 warning / 0 error**.
+- `make test`: **PASS 264 checks**.
+- `make integration`: **PASS 3/3 giai đoạn** (`TCP`, `TCP Stage 5`, `TCP+UDP Stage 6`).
+- `python3 tests/regression_astra.py`: **ALL 5/5 ASTRA REGRESSION SUITES PASSED!**.
+- `test_desktop.py`: **PASS 2/2 (2,15–2,37 s)** (bao gồm nút `←`/`→` và phím mũi tên Replay, nút Nhạc nền/Tiếng riêng).
+- `python3 tests/stress_test.py`: **PASS 64 client đồng thời (100%)** · **avg RTT = 13,9 ms · p95 = 16,2 ms · p99 = 25,1 ms · ~139 frames/s trong 5,38 s**.
 
 ---
 

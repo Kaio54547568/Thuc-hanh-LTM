@@ -1,4 +1,4 @@
-"""main.py - Điểm khởi chạy ứng dụng desktop Kaio PySide6 (`python -m desktop.main`).
+"""main.py - Điểm khởi chạy ứng dụng desktop CheckNet PySide6 (`python -m desktop.main`).
 
 Mục đích module:
     Sở hữu cửa sổ chính `ChessWindow`, điều phối 3 màn hình (Đăng nhập, Sảnh chờ,
@@ -12,7 +12,7 @@ Luồng xử lý chính:
     3. Điều phối xem trực tiếp UDP (`WATCH_OK`/`UDP_STATE`), xem lại (`REPLAY_DATA`)
        và dọn dẹp tài nguyên âm thanh + tiến trình con khi đóng cửa sổ (`closeEvent`).
 
-Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện Kaio PySide6 & chess-bridge).
+Người phụ trách: Nguyễn Sĩ Lộc (STT 18 Giao diện CheckNet PySide6 & chess-bridge).
 """
 import json
 import re
@@ -876,6 +876,7 @@ class ChessWindow(QMainWindow):
         editor.setReadOnly(True)
         box.addWidget(editor)
         def save():
+            """Mở hộp thoại chọn đường dẫn và lưu biên bản PGN ra tệp văn bản UTF-8."""
             path, _ = QFileDialog.getSaveFileName(dialog, "Save PGN", f"game-{self.room}.pgn", "PGN (*.pgn)")
             if path:
                 try:

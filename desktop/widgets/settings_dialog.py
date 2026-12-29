@@ -17,6 +17,7 @@ class SettingsDialog(QDialog):
     """Hộp thoại cấu hình giao diện, bàn cờ, ngôn ngữ và âm lượng thời gian thực."""
 
     def __init__(self, settings, parent=None):
+        """Khởi tạo các điều khiển giao diện, bàn cờ, ngôn ngữ và âm lượng."""
         super().__init__(parent)
         self.setWindowTitle(settings.tr("Cài đặt · CheckNet", "Settings · CheckNet"))
         self.setMinimumWidth(440)
@@ -121,6 +122,7 @@ class SettingsDialog(QDialog):
         root.addLayout(btn_row)
 
     def save(self, **kwargs):
+        """Lưu các tùy chọn thay đổi vào cấu hình và hiển thị lỗi nếu ghi thất bại."""
         if not self.settings.set(**kwargs):
             self.error.setText(self.settings.last_error)
             self.error.show()

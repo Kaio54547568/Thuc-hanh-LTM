@@ -71,6 +71,11 @@ static int storage_acquire_lock(Storage *s, const char *path) {
 #endif
 }
 
+/**
+ * @brief Giải phóng tệp khóa độc quyền `*.db.lock` khi đóng kết nối cơ sở dữ liệu.
+ *
+ * @param s Con trỏ tới đối tượng `Storage` đang nắm giữ khóa tệp.
+ */
 static void storage_release_lock(Storage *s) {
 #ifdef _WIN32
     if (s->lock_handle) {
@@ -540,6 +545,16 @@ static int settle_in_tx(Storage *s, int game, const char *result, const char *re
     return 1;
 }
 
+/**
+ * @brief Quyết toán kết quả ván cờ và cập nhật Elo nguyên tử trong một giao dịch SQLite.
+ *
+ * @param s Con trỏ `Storage`.
+ * @param game Mã ván đấu (`games.id`).
+ * @param result Chuỗi kết quả ("1-0", "0-1", "1/2-1/2", "aborted").
+ * @param reason Lý do kết thúc ván cờ.
+ * @param settle Struct chứa thông tin xếp hạng và nhận lại Elo trước/sau (có thể NULL).
+ * @return 1 nếu `COMMIT` thành công, 0 nếu lỗi và đã `ROLLBACK`.
+ */
 int storage_settle_game(Storage *s, int game, const char *result, const char *reason,
                         StorageSettlement *settle) {
     if (!s || !s->db || game <= 0 || !result || !reason) return 0;
@@ -604,6 +619,21 @@ int storage_move_and_settle(Storage *s, int game, int ply, const char *uci, cons
     return 0;
 }
 
+/**
+ * @brief Hàm bọc lưu nước đi mở rộng kèm tùy chọn chốt kết quả mà không trả về struct settlement.
+ *
+ * @param s Con trỏ `Storage`.
+ * @param game Mã ván đấu.
+ * @param ply Thứ tự nửa nước.
+ * @param uci Ký hiệu nước đi UCI.
+ * @param san Ký hiệu nước đi SAN.
+ * @param fen Chuỗi FEN sau nước đi.
+ * @param time_left_ms Thời gian còn lại của người vừa đi (ms).
+ * @param eval_cp Điểm đánh giá thế cờ (centipawn).
+ * @param result Kết quả kết thúc ván (NULL nếu chưa kết thúc).
+ * @param reason Lý do kết thúc ván (NULL nếu chưa kết thúc).
+ * @return 1 nếu thành công, 0 nếu lỗi và đã rollback.
+ */
 int storage_move_ex(Storage *s, int game, int ply, const char *uci, const char *san,
                     const char *fen, int time_left_ms, int eval_cp,
                     const char *result, const char *reason) {
@@ -1097,6 +1127,14 @@ int storage_tournament_save_match(Storage *s, int tournament_id, int round_num, 
     return ok;
 }
 
+/**
+ * @brief Cập nhật trạng thái hoạt động của một giải đấu (ví dụ "waiting", "running").
+ *
+ * @param s Con trỏ `Storage`.
+ * @param tournament_id Mã giải đấu cần cập nhật.
+ * @param status Chuỗi trạng thái mới.
+ * @return 1 nếu cập nhật đúng 1 bản ghi, 0 nếu lỗi hoặc không tìm thấy.
+ */
 int storage_tournament_set_status(Storage *s, int tournament_id, const char *status) {
     if (!s || !s->db || tournament_id <= 0 || !status) return 0;
 

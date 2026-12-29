@@ -371,7 +371,7 @@ void auth_record_receipt(int i, int game_id, const char *req_id, const char *typ
     snprintf(se->receipt_type, sizeof(se->receipt_type), "%s", type);
 }
 
-// Kiểm tra xem lệnh (game_id, request_id, type) đã được thực thi thành công trước đó chưa
+// Kiểm tra xem lệnh (game_id, request_id, type) đã được xử lý ở phiên này chưa (trả về 1 nếu trùng)
 int auth_has_receipt(int i, int game_id, const char *req_id, const char *type) {
     if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return 0;
     SessionEntry *se = find_session_by_token(clients[i].session_token);

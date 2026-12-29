@@ -1,9 +1,9 @@
 # Hợp đồng Giao thức Chess Network Lab — v1.0
 
-Tài liệu này là hợp đồng giao tiếp chung giữa **Server** (Khánh, Việt) và **Client GTK 4** (Lộc).
-Mọi tính năng mới khi tích hợp phải tuân thủ đúng tên `type`, kiểu trường JSON, mã lỗi và cấu trúc gói UDP dưới đây.
+Tài liệu này là hợp đồng giao tiếp chung giữa **Server C11** (Khánh, Việt, Lộc) và **các Client** (Desktop CheckNet PySide6 qua `chess-bridge`, Client GTK 4 thuần C, và Web Gateway `aiohttp`).
+Mọi tính năng đều tuân thủ đúng tên `type`, kiểu trường JSON, mã lỗi và cấu trúc gói UDP dưới đây.
 
-> **Trạng thái triển khai:** Các lệnh nhóm **v0.1** (`HELLO`, `LIST`, `CHALLENGE`, `ACCEPT`, `DECLINE`, `MOVE`, `RESIGN`, `PING` và các sự kiện tương ứng) đang chạy trên server/client. Các lệnh **v1.0** đã chốt cấu trúc để 3 thành viên triển khai song song trên từng module.
+> **Trạng thái triển khai:** Toàn bộ các lệnh **v0.1** và **v1.0** đã được hoàn thiện trên cả Server và Client, vượt qua đầy đủ kiểm thử đơn vị (`264` checks), tích hợp 3 giai đoạn, hồi quy (`tests/regression_astra.py` 5/5) và kiểm thử giao diện Desktop (`tests/test_desktop.py`).
 
 ---
 
@@ -161,7 +161,7 @@ Các giá trị `status`: `ready`, `playing`, `spectating`, `matching`, `in_tour
 | `check` | bool | Bên đến lượt có đang bị chiếu không |
 | `last_move` | string | UCI nước vừa đi (`""` lúc bắt đầu) |
 | `mode` | string | `"pvp"` / `"vs_ai"` / `"custom"` / `"tournament"` |
-| `time_control` | string | Client cho chọn `"10+0"`, `"20+0"` hoặc `"30+0"` (số phút mỗi bên, không cộng giờ mỗi nước). Server cũng nhận `"untimed"`, `"<phút>[+<giây>]"` và `"sec:<giây>[+<inc>]"` khi test. |
+| `time_control` | string | Client Desktop/Web cho chọn 6 mức: `"10+0"`, `"20+0"`, `"30+0"`, `"3+2"`, `"1+0"`, `"untimed"`. Server cũng nhận `"<phút>[+<giây>]"` và `"sec:<giây>[+<inc>]"` khi test tự động. |
 | `white_time_ms` / `black_time_ms` | int | Thời gian còn lại của mỗi bên (ms, `0` nếu `untimed`) |
 | `paused` | bool | Trận có đang tạm dừng không |
 | `draw_offer_from` | string | `""` / `"white"` / `"black"` |

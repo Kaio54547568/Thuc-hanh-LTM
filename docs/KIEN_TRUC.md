@@ -54,9 +54,9 @@ flowchart LR
 | **Xử lý song song AI** | `server/ai.c/.h`, `server/match.c` | Thuật toán Alpha-Beta + quiescence/eval centipawn chạy trên **luồng nền `pthread`** (copy trạng thái bàn cờ thuần túy → trả kết quả qua mutex queue → event loop commit), **không bao giờ chặn vòng lặp `poll()`**. |
 | **Kênh UDP Spectator** | `server/udp.c/.h` | Quản lý danh sách khán giả `LIST_ROOMS` / `WATCH_JOIN` / `WATCH_LEAVE` qua TCP, phát luồng `UDP_STATE` (`≤ 1400B`, kèm `seq` tăng dần, keep-alive `UDP_HELLO` 5s / timeout 15s) qua UDP `:port+1`. |
 | **Elo, Matchmaking & Giải đấu** | `server/rating.c/.h`, `server/matchmake.c/.h`, `server/tournament.c/.h` | Tính Elo chuẩn ($K=32$), hàng đợi ghép cặp mở rộng ngưỡng Elo theo thời gian chờ, giải đấu Knockout 4/8 người (hỗ trợ `fill_ai`). |
-| **Cơ sở dữ liệu** | `server/storage.c/.h` | SQLite 3 với 6 bảng (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`), 100% prepared statement (`sqlite3_prepare_v2`), transaction đảm bảo tính nguyên tử. |
+| **Cơ sở dữ liệu** | `server/storage.c/.h` | SQLite 3 với 6 bảng (`users`, `games`, `moves`, `elo_history`, `tournaments`, `tournament_matches`), 100% prepared statement (`sqlite3_prepare_v2`), khóa tệp độc quyền `*.db.lock` chống mở trùng tiến trình server, và quyết toán Elo nguyên tử qua `storage_settle_game()`. |
 | **Ghi nhật ký mạng** | `server/log.c/.h` | Ghi đồng bộ ra `stderr` (flush tức thì) và file log (`CHESS_LOG_FILE` / tham số CLI 4) theo chuẩn `[YYYY-MM-DD HH:MM:SS] [NET|INFO|WARN|ERROR]`, tuyệt đối không ghi mật khẩu hay token. |
-| **Client & Giao diện** | `client/*`, `desktop/*` | Cả GTK 4 (`client/main.c`) và PySide6 (`desktop/main.py` qua `client/bridge.c`) đều dùng chung `client/net_worker.c` (C socket TCP+UDP + `GAsyncQueue`). GUI không bao giờ tự phán quyết luật cờ. |
+| **Client & Giao diện** | `client/*`, `desktop/*` | Cả GTK 4 (`client/main.c`) và CheckNet PySide6 (`desktop/main.py` qua `client/bridge.c`, kèm `desktop/widgets/{icons,common,elo_chart}.py`, `desktop/core/audio_manager.py`) đều dùng chung `client/net_worker.c` (C socket TCP+UDP + `GAsyncQueue`). GUI không bao giờ tự phán quyết luật cờ. |
 
 ---
 
@@ -97,6 +97,6 @@ stateDiagram-v2
 | **Backend Server (`chess-server`)** | **100% C11** | POSIX Socket / Winsock, `poll()`, `pthread`, OpenSSL (`-lcrypto`), SQLite 3 (`-lsqlite3`), `cJSON`. Không dùng ngôn ngữ backend khác. |
 | **Tầng Mạng phía Client (`net_worker.c`, `chess-bridge`)** | **100% C11** | Socket TCP + UDP non-blocking, framing 4-byte, tự động trả `PONG` khi server thăm dò. |
 | **Client GTK 4 (`chess-client`)** | **100% C11** | Giao diện Linux thuần C + GTK 4. |
-| **Client Desktop nâng cao (`desktop/`)** | **Python 3 + PySide6** | Chỉ làm lớp vỏ giao diện đồ họa (Kaio Material 3); **không tự mở socket game**, giao tiếp 100% qua tiến trình C `chess-bridge`. |
+| **Client Desktop nâng cao (`desktop/`)** | **Python 3 + PySide6** | Chỉ làm lớp vỏ giao diện đồ họa (CheckNet Dark/Light); **không tự mở socket game**, giao tiếp 100% qua tiến trình C `chess-bridge`. |
 | **Web Gateway cho lớp thử tải (`web_gateway/`)** | **Python 3 (`aiohttp`) + HTML/JS** | Protocol Adapter mỏng (không chứa luật cờ/DB): chuyển tiếp mỗi phiên WebSocket thành **1 kết nối raw TCP `:5555` + UDP `:5556` thật** vào `chess-server` C để cả lớp vào chơi chung qua trình duyệt mà không cần cài app. |
-| **Kiểm thử & Công cụ Demo (`tests/`, `scripts/`)** | **Python 3 / Lua / PowerShell** | Stress-test chịu tải, integration test, `demo_network_proof.py`, `start_public_demo.ps1` và Wireshark Lua dissector. |
+| **Kiểm thử & Công cụ Demo (`tests/`, `scripts/`)** | **Python 3 / Lua / PowerShell** | Stress-test chịu tải, integration test, `tests/regression_astra.py`, `demo_network_proof.py`, `scripts/start_public_demo.ps1` (và bản `.sh` trên nhánh demo macOS) và Wireshark Lua dissector. |

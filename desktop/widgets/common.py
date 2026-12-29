@@ -19,6 +19,7 @@ class AmbientBackdrop(QWidget):
     """Widget nền trang phẳng đồng nhất theo bảng màu Dark/Light của CheckNet."""
 
     def __init__(self, settings):
+        """Khởi tạo nền phẳng đồng bộ theo chế độ sáng/tối từ cấu hình."""
         super().__init__()
         self._settings = settings
         self.setObjectName("page")
@@ -26,6 +27,7 @@ class AmbientBackdrop(QWidget):
         settings.changed.connect(self.update)
 
     def paintEvent(self, _):
+        """Tô màu nền đồng nhất theo bảng màu giao diện đang chọn."""
         p = QPainter(self)
         pal = KAIO_PALETTES.get(self._settings.data.get("appearance", "dark"), KAIO_PALETTES["dark"])
         p.fillRect(self.rect(), QColor(pal["bg"]))

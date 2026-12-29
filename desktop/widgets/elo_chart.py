@@ -43,6 +43,7 @@ class EloChart(QWidget):
     """Widget biểu đồ đường hiển thị lịch sử biến động Elo của người chơi."""
 
     def __init__(self, settings, parent=None):
+        """Khởi tạo widget biểu đồ Elo và đăng ký cập nhật khi đổi chủ đề."""
         super().__init__(parent)
         self.settings = settings
         self.points = []
@@ -64,6 +65,7 @@ class EloChart(QWidget):
         self.update()
 
     def paintEvent(self, _):
+        """Vẽ khung nền, lưới tham chiếu và đường biến động điểm Elo."""
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         pal = KAIO_PALETTES.get(self.settings.data.get("appearance", "dark"), KAIO_PALETTES["dark"])

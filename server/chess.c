@@ -346,6 +346,13 @@ static int has_legal_ep_capture(const Chess *g) {
     return 0;
 }
 
+/**
+ * @brief Định dạng 4 trường đầu của thế cờ (mảng quân, lượt đi, quyền nhập thành, ô bắt tốt qua đường).
+ *
+ * @param g Con trỏ trạng thái bàn cờ cần xuất.
+ * @param out Bộ đệm đích nhận chuỗi kết quả.
+ * @param ep_only_if_legal Nếu khác 0, chỉ xuất ô bắt tốt qua đường khi có nước bắt hợp lệ.
+ */
 static void format_position_fields(const Chess *g, char out[96], int ep_only_if_legal) {
     char *p = out;
     for (int r = 0; r < 8; r++) {
