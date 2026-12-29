@@ -1,7 +1,7 @@
 """
-server.py - Cầu nối giao thức WebSocket <-> Raw TCP/UDP cho Chess Network Lab.
+server.py - Cầu nối giao thức WebSocket <-> Raw TCP/UDP cho Chess Network Lab (CheckNet).
 
-Chức năng:
+Chức năng & vai trò trong kiến trúc CheckNet:
 - Hoạt động như một adapter mỏng: KHÔNG chứa luật cờ vua, KHÔNG truy cập cơ sở
   dữ liệu và KHÔNG lưu trạng thái ván đấu.
 - Phục vụ giao diện Web demo công khai (`index.html`) cùng tài nguyên tĩnh
@@ -35,17 +35,22 @@ import struct
 import subprocess
 from aiohttp import web, WSMsgType
 
+# Thư mục gốc của toàn bộ dự án CheckNet và thư mục chứa Web Gateway hiện tại.
 ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = Path(__file__).resolve().parent
+# Thư mục chứa phông chữ và âm thanh dùng chung với client desktop để gateway phục vụ tĩnh.
 FONTS_DIR = ROOT / "desktop" / "assets" / "fonts"
 AUDIO_DIR = ROOT / "desktop" / "assets" / "audio"
+# Kích thước payload tối đa của mỗi frame TCP (64 KiB), khớp với bộ đệm phía chess-server C.
 FRAME_MAX = 65536
 
+# Cấu hình bộ ghi log chuẩn hóa cho toàn bộ tiến trình Web Gateway.
 logging.basicConfig(
     level=logging.INFO,
     format="[%(asctime)s] [GATEWAY] %(levelname)s %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+# Logger riêng cho module gateway để phân biệt thông điệp với aiohttp access log.
 log = logging.getLogger("chess-gateway")
 
 
@@ -62,17 +67,22 @@ def detect_wsl_ip():
         str: Chuỗi địa chỉ IPv4 hợp lệ của WSL2; trả về `"127.0.0.1"` trên
         Linux/macOS hoặc khi không dò được IP.
     """
+    # Bước 1: Trên Linux/macOS dùng trực tiếp loopback 127.0.0.1 vì cùng host với server.
     if os.name != "nt":
         return "127.0.0.1"
+    # Bước 2: Trên Windows, gọi WSL lấy IP đầu tiên của `hostname -I` với timeout ngắn (3s).
     try:
         out = subprocess.check_output(
             ["wsl", "bash", "-c", "hostname -I | awk '{print $1}'"],
             text=True, timeout=3, stderr=subprocess.DEVNULL,
         ).strip()
+        # Bước 3: Kiểm tra sơ bộ đúng dạng địa chỉ IPv4 (4 octet, 3 dấu chấm) trước khi trả về.
         if out and out.count(".") == 3:
             return out
     except Exception:
+        # Bỏ qua nếu máy không cài WSL hoặc WSL chưa khởi động; rơi về localhost bên dưới.
         pass
+    # Bước 4: Giá trị dự phòng an toàn khi không dò được IP của WSL2.
     return "127.0.0.1"
 
 
@@ -116,9 +126,13 @@ class UdpSpectatorProtocol(asyncio.DatagramProtocol):
             forward_cb (Callable[[dict], None]): Hàm gọi lại để đẩy bản tin
                 `UDP_STATE` hợp lệ sang WebSocket của trình duyệt.
         """
+        # Mã phòng đang xem trực tiếp để lọc bỏ gói UDP thuộc phòng khác.
         self.room_id = room_id
+        # Callback đẩy bản tin UDP_STATE hợp lệ sang WebSocket trình duyệt.
         self.forward_cb = forward_cb
+        # Số thứ tự gói lớn nhất đã nhận nhằm loại bỏ gói đến trễ/trùng lặp.
         self.last_seq = 0
+        # Tham chiếu DatagramTransport do asyncio gán trong connection_made().
         self.transport = None
 
     def connection_made(self, transport):
@@ -127,6 +141,7 @@ class UdpSpectatorProtocol(asyncio.DatagramProtocol):
         Tham số:
             transport (asyncio.DatagramTransport): Transport UDP đã sẵn sàng gửi/nhận.
         """
+        # Bước 1: Giữ tham chiếu transport để có thể đóng hoặc tái sử dụng khi cần.
         self.transport = transport
 
     def datagram_received(self, data, addr):
@@ -153,6 +168,7 @@ class UdpSpectatorProtocol(asyncio.DatagramProtocol):
         seq = int(msg.get("seq", 0))
         if seq <= self.last_seq:
             return
+        # Cập nhật mốc seq cao nhất đã xử lý hợp lệ.
         self.last_seq = seq
         # Bước 5: Chuyển tiếp trạng thái mới nhất lên giao diện Web qua callback.
         self.forward_cb(msg)
@@ -173,15 +189,21 @@ class ClientBridgeSession:
             tcp_host (str): Địa chỉ IP/hostname của `chess-server`.
             tcp_port (int): Cổng TCP chính của `chess-server`.
         """
+        # Đối tượng kết nối WebSocket phía trình duyệt.
         self.ws = ws
+        # Địa chỉ IP/hostname và cổng TCP của tiến trình chess-server C.
         self.tcp_host = tcp_host
         self.tcp_port = tcp_port
+        # Cặp asyncio StreamReader/StreamWriter cho kết nối TCP thô 1-1.
         self.reader = None
         self.writer = None
+        # Transport UDP Spectator và tác vụ nền gửi UDP_HELLO định kỳ.
         self.udp_transport = None
         self.udp_keepalive_task = None
+        # Mã phòng đang xem qua UDP và bộ đếm request_id khi tự động gia hạn WATCH_JOIN.
         self.watching_room_id = 0
         self.rejoin_seq = 0
+        # Cờ đảm bảo close() chỉ dọn tài nguyên đúng 1 lần (idempotent).
         self.closed = False
 
     async def start(self):
@@ -201,6 +223,7 @@ class ClientBridgeSession:
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
+                # Một số nền tảng/socket ảo có thể không hỗ trợ TCP_NODELAY; tiếp tục chạy bình thường.
                 pass
         log.info("Opened raw TCP -> %s:%d", self.tcp_host, self.tcp_port)
 
@@ -210,8 +233,10 @@ class ClientBridgeSession:
         Tham số:
             obj (dict): Bản tin giao thức cần chuyển tiếp xuống server C.
         """
+        # Bước 1: Bỏ qua nếu kết nối TCP chưa khởi tạo hoặc phiên đã đóng.
         if self.writer is None or self.closed:
             return
+        # Bước 2: Đóng gói 4-byte length-prefix, ghi vào stream và chờ xả bộ đệm (drain).
         self.writer.write(pack_tcp_frame(obj))
         await self.writer.drain()
 
@@ -221,6 +246,7 @@ class ClientBridgeSession:
         Được gọi khi rời phòng xem (`WATCH_LEAVE`), mở kênh xem phòng khác, hoặc
         khi đóng toàn bộ phiên cầu nối.
         """
+        # Bước 1: Hủy tác vụ keep-alive UDP nếu đang chạy và đợi nó kết thúc sạch.
         if self.udp_keepalive_task:
             self.udp_keepalive_task.cancel()
             try:
@@ -228,6 +254,7 @@ class ClientBridgeSession:
             except asyncio.CancelledError:
                 pass
             self.udp_keepalive_task = None
+        # Bước 2: Đóng UDP transport để giải phóng port ephemeral phía hệ điều hành.
         if self.udp_transport:
             self.udp_transport.close()
             self.udp_transport = None
@@ -254,6 +281,7 @@ class ClientBridgeSession:
             Tham số:
                 msg (dict): Bản tin trạng thái bàn cờ nhận qua UDP.
             """
+            # Chỉ tạo tác vụ gửi nếu cả phiên cầu nối lẫn WebSocket trình duyệt vẫn đang mở.
             if not self.closed and not self.ws.closed:
                 asyncio.create_task(self.ws.send_str(json.dumps(msg, separators=(",", ":"))))
 
@@ -278,9 +306,11 @@ class ClientBridgeSession:
                 try:
                     self.udp_transport.sendto(hello_bytes)
                 except OSError:
+                    # Thoát vòng lặp nếu socket UDP đã lỗi hoặc bị đóng.
                     break
                 await asyncio.sleep(5.0)
 
+        # Bước 4: Khởi chạy tác vụ keep-alive chạy nền song song với vòng lặp TCP/WS.
         self.udp_keepalive_task = asyncio.create_task(keepalive())
         log.info("Opened raw UDP spectator -> %s:%d room=%d", self.tcp_host, int(udp_port), room_id)
 
@@ -295,6 +325,7 @@ class ClientBridgeSession:
                 # Bước 1: Đọc đủ 4 byte header độ dài theo đúng chuẩn framing TCP.
                 header = await self.reader.readexactly(4)
                 length, = struct.unpack("!I", header)
+                # Ngắt kết nối nếu server gửi độ dài rỗng hoặc vượt ngưỡng FRAME_MAX.
                 if length == 0 or length > FRAME_MAX:
                     break
                 # Bước 2: Đọc chính xác `length` byte payload rồi giải mã JSON UTF-8.
@@ -304,6 +335,7 @@ class ClientBridgeSession:
                 # Bước 3: Tự động phản hồi PONG cho gói kiểm tra heartbeat PING từ server.
                 if obj.get("type") == "PING":
                     pong = {"type": "PONG"}
+                    # Bảo toàn request_id và ts nếu server đính kèm để đo RTT phía backend.
                     if obj.get("request_id"):
                         pong["request_id"] = obj["request_id"]
                     if "ts" in obj:
@@ -311,7 +343,7 @@ class ClientBridgeSession:
                     await self.send_tcp(pong)
                     continue
 
-                # Khi token UDP Spectator hết hạn, tự gửi WATCH_JOIN lại để nối tiếp luồng xem.
+                # Bước 4: Khi token UDP Spectator hết hạn, tự gửi WATCH_JOIN lại để nối tiếp luồng xem.
                 if obj.get("type") == "UDP_EXPIRED":
                     rid = int(obj.get("room_id") or 0)
                     if rid > 0 and rid == self.watching_room_id:
@@ -323,13 +355,13 @@ class ClientBridgeSession:
                         })
                     continue
 
-                # Khi trận đang xem kết thúc, đóng socket UDP Spectator và xóa room_id theo dõi.
+                # Bước 5: Khi trận đang xem kết thúc, đóng socket UDP Spectator và xóa room_id theo dõi.
                 if obj.get("type") == "GAME_OVER":
                     if int(obj.get("room_id") or 0) == self.watching_room_id:
                         self.watching_room_id = 0
                         await self.stop_udp()
 
-                # Bước 4: Khi nhận WATCH_OK có đủ thông tin phòng, mở socket UDP Spectator.
+                # Bước 6: Khi nhận WATCH_OK có đủ thông tin phòng, mở socket UDP Spectator.
                 if obj.get("type") == "WATCH_OK":
                     rid = obj.get("room_id")
                     uport = obj.get("udp_port")
@@ -339,14 +371,17 @@ class ClientBridgeSession:
                         try:
                             await self.start_udp(int(rid), int(uport), str(tok))
                         except OSError as exc:
+                            # Không làm sập phiên TCP nếu mở socket UDP thất bại.
                             log.warning("UDP spectator socket failed: %s", exc)
 
-                # Bước 5: Chuyển tiếp nguyên vẹn bản tin JSON lên trình duyệt qua WebSocket.
+                # Bước 7: Chuyển tiếp nguyên vẹn bản tin JSON lên trình duyệt qua WebSocket.
                 if not self.ws.closed:
                     await self.ws.send_str(json.dumps(obj, separators=(",", ":")))
         except (asyncio.IncompleteReadError, ConnectionError, OSError, json.JSONDecodeError):
+            # Kết thúc vòng đọc êm khi TCP đóng kết nối hoặc dữ liệu frame không hợp lệ.
             pass
         finally:
+            # Luôn đảm bảo đóng sạch toàn bộ phiên dù thoát bình thường hay ngoại lệ.
             await self.close()
 
     async def close(self):
@@ -355,16 +390,20 @@ class ClientBridgeSession:
         Cờ `self.closed` đảm bảo hàm có thể được gọi từ cả hai task mà không gây
         lỗi đóng trùng hoặc rò rỉ socket.
         """
+        # Bước 1: Thoát sớm nếu phiên đã được dọn dẹp trước đó.
         if self.closed:
             return
         self.closed = True
+        # Bước 2: Dừng task keep-alive và đóng socket UDP Spectator.
         await self.stop_udp()
+        # Bước 3: Đóng luồng ghi TCP tới chess-server và chờ đóng hẳn.
         if self.writer:
             try:
                 self.writer.close()
                 await self.writer.wait_closed()
             except Exception:
                 pass
+        # Bước 4: Đóng kết nối WebSocket với trình duyệt nếu chưa đóng.
         if not self.ws.closed:
             await self.ws.close()
 
@@ -399,15 +438,18 @@ async def handle_ws(request):
     reader_task = asyncio.create_task(session.tcp_to_ws_loop())
     try:
         async for msg in ws:
+            # Chỉ xử lý khung văn bản (JSON); bỏ qua frame lỗi/đóng để thoát vòng lặp.
             if msg.type == WSMsgType.TEXT:
                 try:
                     obj = json.loads(msg.data)
                     if isinstance(obj, dict):
+                        # Nếu client chủ động rời chế độ xem, dừng socket UDP ngay lập tức trước khi chuyển tiếp.
                         if obj.get("type") == "WATCH_LEAVE":
                             session.watching_room_id = 0
                             await session.stop_udp()
                         await session.send_tcp(obj)
                 except (ValueError, OSError):
+                    # Ngắt vòng lặp nếu JSON lỗi hoặc ghi xuống socket TCP thất bại.
                     break
             elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break

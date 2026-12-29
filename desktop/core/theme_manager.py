@@ -1,5 +1,21 @@
 """
-theme_manager.py - Hệ thống thiết kế CheckNet (Dark/Light tokens, typography, QSS và lưu cấu hình).
+desktop/core/theme_manager.py - Hệ thống thiết kế CheckNet (Dark/Light tokens, typography, QSS và lưu cấu hình).
+
+Vai trò trong kiến trúc CheckNet:
+  - Là nguồn chân lý duy nhất (single source of truth) về màu sắc, kiểu chữ, bộ QSS và
+    cấu hình cục bộ cho toàn bộ tầng giao diện desktop PySide6.
+  - Cung cấp bảng màu `KAIO_PALETTES` (Dark/Light), hàm sinh stylesheet `build_stylesheet()`,
+    bộ nạp font tiếng Việt `load_kaio_fonts()` và lớp `ThemeManager` để đọc/xác thực/lưu
+    cấu hình người dùng và phát tín hiệu `changed` đồng bộ lại toàn bộ widget đang chạy.
+
+Luồng xử lý chính:
+  1. Khởi tạo ứng dụng gọi `load_kaio_fonts()` một lần duy nhất để nạp font cục bộ và chọn
+     font hệ thống hỗ trợ tiếng Việt đầy đủ.
+  2. `ThemeManager.__init__()` đọc tệp `config.json`, trộn với `DEFAULTS` và gọi `validate()`
+     để bảo đảm mọi trường đều hợp lệ trước khi hiển thị UI.
+  3. Khi người dùng đổi thiết lập (chế độ sáng/tối, bộ bàn cờ, âm lượng, ngôn ngữ, host/port),
+     `ThemeManager.set()` chuẩn hóa giá trị, ghi nguyên tử bằng `QSaveFile` rồi phát tín hiệu
+     `changed` để cửa sổ chính áp dụng `build_stylesheet()` và cập nhật các thành phần liên quan.
 
 Mục đích:
   - Quy định tập trung toàn bộ bảng màu Dark Mode & Light Mode tối giản theo bản sắc cờ vua
@@ -14,58 +30,78 @@ from PySide6.QtCore import QObject, Signal, QStandardPaths, QSaveFile, QIODevice
 from PySide6.QtGui import QFontDatabase, QFont
 from PySide6.QtWidgets import QApplication
 
+# Bảng phối màu ô bàn cờ: khóa là tên theme, giá trị là cặp (màu ô sáng, màu ô tối) dạng hex
 THEMES = {
-    "green": ("#EEEED2", "#769656"),
-    "wood": ("#F0D9B5", "#B58863"),
-    "kaio": ("#EAE4D7", "#9C7B5C"),
-    "slate": ("#94A3B8", "#475569"),
+    "green": ("#EEEED2", "#769656"),  # Xanh ô-liu cổ điển
+    "wood": ("#F0D9B5", "#B58863"),   # Gỗ ấm truyền thống
+    "kaio": ("#EAE4D7", "#9C7B5C"),   # Nâu be tối giản CheckNet
+    "slate": ("#94A3B8", "#475569"),  # Xám đá trung tính
 }
+
+# Cấu hình mặc định của ứng dụng desktop (dùng làm fallback khi thiếu file hoặc giá trị lỗi)
 DEFAULTS = dict(
-    appearance="dark",
-    theme="green",
-    pieces="classic",
-    renderer="2d",
-    coordinates=True,
-    sound=True,
-    music=True,
-    music_volume=30,
-    sfx_volume=80,
-    highlights=True,
-    language="vi",
-    host="127.0.0.1",
-    port=5555,
+    appearance="dark",     # Chế độ giao diện tổng thể: "dark" hoặc "light"
+    theme="green",         # Bộ màu bàn cờ mặc định trong THEMES
+    pieces="classic",      # Bộ hình quân cờ: "classic" hoặc "neo"
+    renderer="2d",         # Bộ dựng bàn cờ (hiện hỗ trợ "2d")
+    coordinates=True,      # Bật/tắt hiển thị tọa độ a-h, 1-8 quanh bàn cờ
+    sound=True,            # Bật/tắt hiệu ứng âm thanh nước đi/chiếu/kết thúc
+    music=True,            # Bật/tắt nhạc nền
+    music_volume=30,       # Âm lượng nhạc nền (0..100)
+    sfx_volume=80,         # Âm lượng hiệu ứng âm thanh (0..100)
+    highlights=True,       # Bật/tắt tô sáng nước đi hợp lệ và nước vừa đi
+    language="vi",         # Ngôn ngữ giao diện: "vi" hoặc "en"
+    host="127.0.0.1",      # Địa chỉ máy chủ mặc định khi kết nối
+    port=5555,             # Cổng TCP máy chủ mặc định (1..65535)
 )
 
+# Cờ trạng thái toàn cục đảm bảo font chỉ được nạp một lần trong vòng đời tiến trình
 _FONTS_LOADED = False
 
 
 def load_kaio_fonts():
-    """Nạp font hệ thống và bộ font dự phòng hỗ trợ tiếng Việt đầy đủ một lần duy nhất."""
+    """Nạp font hệ thống và bộ font dự phòng hỗ trợ tiếng Việt đầy đủ một lần duy nhất.
+
+    Tham số:
+        Không có.
+
+    Trả về:
+        None
+    """
     global _FONTS_LOADED
+    # Bước 1: Thoát sớm nếu font đã được nạp ở lần gọi trước
     if _FONTS_LOADED:
         return
+    # Bước 2: Nạp toàn bộ tệp .ttf đóng gói sẵn trong thư mục desktop/assets/fonts
     fonts_dir = Path(__file__).resolve().parents[1] / "assets" / "fonts"
     if fonts_dir.is_dir():
         for ttf in sorted(fonts_dir.glob("*.ttf")):
             QFontDatabase.addApplicationFont(str(ttf))
+    # Bước 3: Nếu QApplication đã khởi tạo, chọn font ưu tiên có sẵn để đặt làm font mặc định
     app = QApplication.instance()
     if app is not None:
         families = set(QFontDatabase.families())
+        # Duyệt danh sách font ưu tiên hỗ trợ tốt dấu tiếng Việt
         for preferred in ("Segoe UI Variable", "Segoe UI", "Inter", "Be Vietnam Pro"):
             if preferred in families:
                 app.setFont(QFont(preferred, 10))
                 break
         else:
+            # Nhánh dự phòng trên Windows: nạp trực tiếp segoeui.ttf từ thư mục Fonts hệ thống
             if os.name == "nt":
                 QFontDatabase.addApplicationFont(
                     str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf")
                 )
                 app.setFont(QFont("Segoe UI", 10))
+    # Bước 4: Đánh dấu đã nạp xong để các lần gọi sau bỏ qua
     _FONTS_LOADED = True
 
 
+# Bảng token màu thiết kế cho hai chế độ Dark Mode và Light Mode của CheckNet
 KAIO_PALETTES = {
+    # Bảng màu chế độ tối (mặc định): nền ấm lì, bề mặt phân tầng và màu nhấn xanh ô-liu
     "dark": {
+        # Nhóm màu nền, thanh điều hướng và bề mặt thẻ/ô nhập
         "bg": "#242320",
         "sidebar": "#1D1C1A",
         "surface": "#302E2B",
@@ -74,6 +110,7 @@ KAIO_PALETTES = {
         "input_bg": "#262522",
         "border": "#45423D",
         "border_subtle": "#363430",
+        # Nhóm màu nhấn chính (primary) và biến thể nền dịu (primary_soft)
         "primary": "#81A64B",
         "primary_hover": "#95B85C",
         "primary_pressed": "#6D913B",
@@ -82,9 +119,11 @@ KAIO_PALETTES = {
         "primary_soft_hover": "rgba(129, 166, 75, 0.24)",
         "primary_soft_border": "rgba(129, 166, 75, 0.45)",
         "primary_soft_fg": "#C5E09B",
+        # Nhóm màu chữ phân cấp đậm/vừa/nhạt
         "text_primary": "#F5F5F4",
         "text_secondary": "#B5B2AC",
         "text_muted": "#96938D",
+        # Nhóm màu ngữ nghĩa: thành công, nguy hiểm/lỗi, cảnh báo và thông tin
         "success": "#81B765",
         "danger": "#D65A52",
         "danger_hover": "#E26C64",
@@ -96,12 +135,14 @@ KAIO_PALETTES = {
         "info": "#6AAED6",
         "info_soft": "rgba(106, 174, 214, 0.16)",
         "info_border": "rgba(106, 174, 214, 0.42)",
+        # Nhóm màu đồng hồ thi đấu theo trạng thái: chờ, đang chạy, sắp hết giờ
         "clock_idle_bg": "#2A2825",
         "clock_idle_fg": "#9E9B95",
         "clock_active_bg": "#F5F5F4",
         "clock_active_fg": "#1D1C1A",
         "clock_low_bg": "#B83E37",
         "clock_low_fg": "#FFFFFF",
+        # Nhóm màu avatar, thanh cuộn và hàng xen kẽ trong bảng
         "avatar_bg": "#3F3D38",
         "avatar_fg": "#F5F5F4",
         "scroll_handle": "#524F49",
@@ -114,7 +155,9 @@ KAIO_PALETTES = {
         "on_surface_variant": "#B5B2AC",
         "secondary": "#81A64B",
     },
+    # Bảng màu chế độ sáng: nền giấy ấm dịu mắt kết hợp xanh ô-liu đậm tạo độ tương phản
     "light": {
+        # Nhóm màu nền, thanh điều hướng và bề mặt thẻ/ô nhập
         "bg": "#F2F1ED",
         "sidebar": "#E8E7E2",
         "surface": "#FFFFFF",
@@ -123,6 +166,7 @@ KAIO_PALETTES = {
         "input_bg": "#FAFAF8",
         "border": "#DAD8D2",
         "border_subtle": "#EAE8E2",
+        # Nhóm màu nhấn chính (primary) và biến thể nền dịu (primary_soft)
         "primary": "#587D37",
         "primary_hover": "#496B2E",
         "primary_pressed": "#3C5925",
@@ -131,9 +175,11 @@ KAIO_PALETTES = {
         "primary_soft_hover": "rgba(88, 125, 55, 0.19)",
         "primary_soft_border": "rgba(88, 125, 55, 0.36)",
         "primary_soft_fg": "#3E5B24",
+        # Nhóm màu chữ phân cấp đậm/vừa/nhạt
         "text_primary": "#292824",
         "text_secondary": "#615F59",
         "text_muted": "#86837C",
+        # Nhóm màu ngữ nghĩa: thành công, nguy hiểm/lỗi, cảnh báo và thông tin
         "success": "#4B8236",
         "danger": "#C4473F",
         "danger_hover": "#B03B34",
@@ -145,12 +191,14 @@ KAIO_PALETTES = {
         "info": "#2C739E",
         "info_soft": "rgba(44, 115, 158, 0.11)",
         "info_border": "rgba(44, 115, 158, 0.34)",
+        # Nhóm màu đồng hồ thi đấu theo trạng thái: chờ, đang chạy, sắp hết giờ
         "clock_idle_bg": "#E6E4DD",
         "clock_idle_fg": "#615F59",
         "clock_active_bg": "#292824",
         "clock_active_fg": "#FFFFFF",
         "clock_low_bg": "#C4473F",
         "clock_low_fg": "#FFFFFF",
+        # Nhóm màu avatar, thanh cuộn và hàng xen kẽ trong bảng
         "avatar_bg": "#D9D6CE",
         "avatar_fg": "#292824",
         "scroll_handle": "#C4C1B8",
@@ -175,7 +223,9 @@ def build_stylesheet(appearance="dark"):
     Trả về:
         str: Toàn bộ stylesheet QSS dùng cho `QMainWindow.setStyleSheet()`.
     """
+    # Bước 1: Tra cứu bảng màu theo `appearance`, fallback về `"dark"` nếu không khớp
     p = KAIO_PALETTES.get(appearance, KAIO_PALETTES["dark"])
+    # Bước 2: Nội suy các token màu từ `p` vào mẫu QSS chuẩn cho toàn bộ widget Qt
     return f"""
 QMainWindow, QDialog, QMessageBox {{
     background: {p['bg']};
@@ -744,6 +794,7 @@ QToolTip {{
 """
 
 
+# Stylesheet QSS mặc định (chế độ tối) được tạo sẵn ở thời điểm import module
 STYLE = build_stylesheet("dark")
 
 
@@ -753,6 +804,7 @@ class ThemeManager(QObject):
     Phát tín hiệu `changed` mỗi khi cấu hình được cập nhật qua `set()` để toàn bộ
     cửa sổ, widget và AudioManager đồng bộ lại ngay lập tức.
     """
+    # Tín hiệu Qt phát ra sau mỗi lần `set()` để báo các thành phần UI/âm thanh cập nhật lại
     changed = Signal()
 
     def __init__(self, path=None):
@@ -761,24 +813,41 @@ class ThemeManager(QObject):
         Tham số:
             path: Đường dẫn tùy chỉnh tới tệp config JSON. Nếu để None sẽ ưu tiên
                 biến môi trường `CHESS_CONFIG`, sau đó đến `AppConfigLocation/config.json`.
+
+        Trả về:
+            None
         """
         super().__init__()
+        # Bước 1: Xác định đường dẫn tệp cấu hình (tham số truyền vào -> CHESS_CONFIG -> AppConfigLocation)
         base = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
         self.path = Path(path or os.environ.get("CHESS_CONFIG", base / "config.json"))
+        # Bước 2: Khởi tạo bản sao cấu hình mặc định và xóa thông báo lỗi trước đó
         self.data = DEFAULTS.copy()
         self.last_error = ""
+        # Bước 3: Đọc và trộn các khóa hợp lệ từ tệp JSON trên ổ đĩa nếu tệp tồn tại
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 self.data.update({k: v for k, v in raw.items() if k in DEFAULTS})
         except FileNotFoundError:
+            # Lần đầu chạy chưa có tệp cấu hình thì giữ nguyên DEFAULTS
             pass
         except (OSError, ValueError) as exc:
+            # Lưu lại lý do lỗi I/O hoặc JSON hỏng nhưng vẫn cho ứng dụng chạy tiếp với mặc định
             self.last_error = str(exc)
+        # Bước 4: Chuẩn hóa kiểu dữ liệu và miền giá trị của toàn bộ cấu hình
         self.validate()
 
     def validate(self):
-        """Kiểm tra kiểu dữ liệu và miền giá trị hợp lệ cho toàn bộ khóa cấu hình."""
+        """Kiểm tra kiểu dữ liệu và miền giá trị hợp lệ cho toàn bộ khóa cấu hình.
+
+        Tham số:
+            Không có.
+
+        Trả về:
+            None
+        """
+        # Bước 1: Kiểm tra các trường chuỗi nằm trong tập lựa chọn cho phép
         for key, options in {
             "appearance": ("light", "dark"),
             "theme": THEMES,
@@ -788,39 +857,73 @@ class ThemeManager(QObject):
         }.items():
             if not isinstance(self.data[key], str) or self.data[key] not in options:
                 self.data[key] = DEFAULTS[key]
+        # Bước 2: Kiểm tra chính xác kiểu bool (dùng `type(...) is not bool` để loại trừ int như 0/1)
         for k in ("coordinates", "sound", "music", "highlights"):
             if type(self.data[k]) is not bool:
                 self.data[k] = DEFAULTS[k]
+        # Bước 3: Kiểm tra âm lượng là số nguyên thực thụ trong đoạn [0, 100]
         for k in ("music_volume", "sfx_volume"):
             if type(self.data[k]) is not int or not 0 <= self.data[k] <= 100:
                 self.data[k] = DEFAULTS[k]
+        # Bước 4: Kiểm tra địa chỉ host là chuỗi hợp lệ
         if not isinstance(self.data["host"], str):
             self.data["host"] = DEFAULTS["host"]
+        # Bước 5: Kiểm tra cổng TCP là số nguyên trong dải [1, 65535], sai thì đưa về 5555
         if type(self.data["port"]) is not int or not 1 <= self.data["port"] <= 65535:
             self.data["port"] = 5555
 
     def palette(self):
-        """Trả về từ điển mã màu hiện hành theo chế độ sáng/tối."""
+        """Trả về từ điển mã màu hiện hành theo chế độ sáng/tối.
+
+        Tham số:
+            Không có.
+
+        Trả về:
+            dict: Bảng token màu tương ứng trong `KAIO_PALETTES` (mặc định fallback `"dark"`).
+        """
+        # Tra bảng màu theo giá trị `appearance` hiện tại trong `self.data`
         return KAIO_PALETTES.get(self.data.get("appearance", "dark"), KAIO_PALETTES["dark"])
 
     def set(self, **values):
-        """Cập nhật cấu hình, kiểm tra hợp lệ, ghi nguyên tử xuống JSON và phát tín hiệu `changed`."""
+        """Cập nhật cấu hình, kiểm tra hợp lệ, ghi nguyên tử xuống JSON và phát tín hiệu `changed`.
+
+        Tham số:
+            **values: Các cặp khóa=giá trị cần thay đổi (chỉ nhận các khóa nằm trong `DEFAULTS`).
+
+        Trả về:
+            bool: True nếu ghi tệp cấu hình thành công, False nếu có lỗi I/O (`self.last_error`).
+        """
+        # Bước 1: Cập nhật các khóa hợp lệ vào bộ nhớ đệm rồi chuẩn hóa qua `validate()`
         self.data.update({k: v for k, v in values.items() if k in DEFAULTS})
         self.validate()
+        # Bước 2: Đảm bảo thư mục cha tồn tại và ghi tệp nguyên tử qua QSaveFile để tránh hỏng JSON
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             f = QSaveFile(str(self.path))
             if not f.open(QIODevice.WriteOnly):
                 raise OSError(f.errorString())
+            # Tuần tự hóa JSON UTF-8 giữ nguyên dấu tiếng Việt để dễ đọc/kiểm tra
             payload = json.dumps(self.data, ensure_ascii=False, indent=2).encode("utf-8")
+            # Chỉ commit khi toàn bộ byte đã được ghi đầy đủ xuống tệp tạm
             if f.write(payload) != len(payload) or not f.commit():
                 raise OSError(f.errorString())
             self.last_error = ""
         except OSError as exc:
+            # Ghi nhận lỗi để UI có thể cảnh báo nếu cần, nhưng vẫn đồng bộ trạng thái trên RAM
             self.last_error = str(exc)
+        # Bước 3: Phát tín hiệu `changed` để các widget và âm thanh áp dụng ngay giá trị mới
         self.changed.emit()
         return not self.last_error
 
     def tr(self, vi, en):
-        """Trả về chuỗi tiếng Việt hoặc tiếng Anh theo cài đặt ngôn ngữ hiện tại."""
+        """Trả về chuỗi tiếng Việt hoặc tiếng Anh theo cài đặt ngôn ngữ hiện tại.
+
+        Tham số:
+            vi (str): Chuỗi hiển thị tiếng Việt.
+            en (str): Chuỗi hiển thị tiếng Anh.
+
+        Trả về:
+            str: `en` nếu `language == "en"`, ngược lại trả về `vi`.
+        """
+        # Chọn chuỗi bản địa hóa dựa theo khóa `language` đã được chuẩn hóa
         return en if self.data["language"] == "en" else vi

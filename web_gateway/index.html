@@ -1,7 +1,7 @@
 <!--
-  index.html - Giao diện Web demo công khai cho Chess Network Lab
+  index.html - Giao diện Web demo công khai cho Chess Network Lab (CheckNet)
 
-  Mục đích:
+  Mục đích & vai trò trong kiến trúc CheckNet:
   - Cung cấp trình khách cờ vua chạy trực tiếp trên trình duyệt cho phép đăng nhập,
     thách đấu 1–1, đấu AI, xem trực tiếp (UDP Spectator), giải đấu Knockout, xem
     bảng xếp hạng/biểu đồ Elo và phát lại (replay) từng nước đi.
@@ -277,6 +277,7 @@
 </head>
 <body>
   <div class="wrap">
+    <!-- Thanh điều hướng trên cùng: hiển thị danh tính, độ trễ RTT và các nút âm thanh/giao diện -->
     <div class="topbar">
       <div class="brand">
         <span class="eyebrow">Chess Network Lab · C11 TCP/UDP Gateway</span>
@@ -295,6 +296,7 @@
 
     <!-- Màn hình đăng nhập, đăng ký, vào khách và khôi phục phiên -->
     <section id="viewAuth" class="auth-grid">
+      <!-- Khối giới thiệu kiến trúc gateway TCP/UDP và bàn cờ xem trước -->
       <div class="card">
         <span class="eyebrow">KẾT NỐI TRỰC TIẾP SERVER C</span>
         <h2 style="margin-top:6px;">Thách đấu cả lớp ngay trên trình duyệt</h2>
@@ -307,6 +309,7 @@
         <div id="previewBoard" class="board" style="max-width:360px;margin:0 auto;pointer-events:none;"></div>
       </div>
 
+      <!-- Biểu mẫu đăng nhập, tạo tài khoản, vào khách nhanh và khôi phục phiên -->
       <div class="float-card">
         <span class="eyebrow">ĐĂNG NHẬP</span>
         <h2 style="margin-top:4px;">Tham gia sàn đấu</h2>
@@ -329,6 +332,7 @@
 
     <!-- Màn hình sảnh chờ gồm 4 tab: Sàn đấu, Đấu AI, Xem Live/Giải đấu, Hồ sơ/BXH -->
     <section id="viewLobby" class="hidden">
+      <!-- Thanh chuyển đổi 4 tab chính trong sảnh chờ -->
       <div class="row" style="margin-bottom:14px;">
         <button class="tab-active" data-tab="arena">Sàn đấu</button>
         <button data-tab="ai">Đấu AI</button>
@@ -336,6 +340,7 @@
         <button data-tab="profile">Hồ sơ &amp; BXH</button>
       </div>
 
+      <!-- Tab 1: Sàn đấu trực tuyến, thách đấu 1–1, ghép cặp theo Elo và hàng đợi lời mời -->
       <div id="tabArena" class="lobby-grid">
         <div class="card">
           <div class="row" style="justify-content:space-between;margin-bottom:10px;">
@@ -345,6 +350,7 @@
           <div id="playersList" class="list"></div>
         </div>
 
+        <!-- Biểu mẫu tạo thách đấu 1–1, ghép cặp Elo và danh sách lời mời -->
         <div class="float-card">
           <span class="eyebrow">THÁCH ĐẤU 1–1</span>
           <h2 style="margin-top:4px;">Tạo ván mới</h2>
@@ -381,6 +387,7 @@
         </div>
       </div>
 
+      <!-- Tab 2: Luyện tập cùng AI pthread Alpha-Beta phía server C -->
       <div id="tabAi" class="hidden">
         <div class="float-card" style="max-width:520px;">
           <span class="eyebrow">PTHREAD ALPHA-BETA WORKER</span>
@@ -407,6 +414,7 @@
         </div>
       </div>
 
+      <!-- Tab 3: Danh sách phòng đang đấu trực tiếp (UDP Spectator) và giải đấu Knockout -->
       <div id="tabLive" class="lobby-grid hidden">
         <div class="card">
           <div class="row" style="justify-content:space-between;margin-bottom:10px;">
@@ -432,6 +440,7 @@
         </div>
       </div>
 
+      <!-- Tab 4: Hồ sơ kỳ thủ, biểu đồ biến động Elo, lịch sử replay và bảng xếp hạng -->
       <div id="tabProfile" class="lobby-grid hidden">
         <div class="card">
           <div class="row" style="margin-bottom:10px;">
@@ -444,6 +453,7 @@
           <span class="eyebrow">LỊCH SỬ VÁN ĐẤU (CHẠM ĐỂ XEM LẠI REPLAY)</span>
           <div id="historyList" class="list" style="margin-top:8px;"></div>
         </div>
+        <!-- Bảng xếp hạng Elo toàn server và thách đấu nhanh -->
         <div class="float-card">
           <div class="row" style="justify-content:space-between;margin-bottom:8px;">
             <div>
@@ -474,6 +484,7 @@
       </div>
 
       <div class="match-grid">
+        <!-- Cột trái: thông tin hai kỳ thủ, thanh đánh giá thế trận, bàn cờ 8×8 và đồng hồ -->
         <div>
           <div class="strip">
             <div class="row"><div id="topAvatar" class="avatar">?</div><strong id="topName">—</strong></div>
@@ -489,6 +500,7 @@
           </div>
         </div>
 
+        <!-- Cột phải: kết quả ván đấu, thanh tua replay, biên bản, chat và các nút điều khiển -->
         <div class="float-card" style="display:flex;flex-direction:column;gap:12px;">
           <div id="matchResult" class="pill elo hidden" style="justify-content:center;font-size:14px;"></div>
           <div id="replayWrap" class="hidden">
@@ -528,6 +540,7 @@
     </section>
   </div>
 
+  <!-- Hộp thoại chọn quân phong cấp tốt khi đi đến hàng cuối -->
   <div id="promoModal" class="modal-bg hidden">
     <div class="modal" style="text-align:center;">
       <span class="eyebrow">PHONG CẤP TỐT</span>
@@ -541,6 +554,7 @@
     </div>
   </div>
 
+  <!-- Hộp thoại hiển thị thông tin tổng hợp (thống kê tải server) -->
   <div id="infoModal" class="modal-bg hidden">
     <div class="modal">
       <h2 id="infoTitle" style="margin-bottom:10px;">Thông tin</h2>
@@ -549,10 +563,13 @@
     </div>
   </div>
 
+  <!-- Thông báo nổi (toast) hiển thị ngắn ở cuối màn hình -->
   <div id="toast" class="toast hidden"></div>
 
   <script>
+    // Chuỗi bàn cờ phẳng 64 ô chuẩn ban đầu (từ a8 đến h1; dấu '.' biểu thị ô trống).
     const INITIAL = "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR";
+    // Bảng path SVG nội tuyến cho 6 loại quân cờ (P, R, N, B, Q, K); giữ nguyên tọa độ viewBox 100×100.
     const PATHS = {
       P: '<circle cx="50" cy="27" r="12"/><path d="M40 40 Q32 46 41 53 L37 68 H63 L59 53 Q68 46 60 40 Z"/>',
       R: '<path d="M25 19 H37 V31 H45 V19 H55 V31 H63 V19 H75 V40 L65 48 V68 H35 V48 L25 40 Z"/><path d="M35 45 H65 M35 57 H65" fill="none"/>',
@@ -561,6 +578,7 @@
       Q: '<path d="M28 35 L38 66 H62 L72 35 L59 49 L50 27 L41 49 Z"/><circle cx="26" cy="30" r="5"/><circle cx="50" cy="22" r="5"/><circle cx="74" cy="30" r="5"/><path d="M36 59 H64" fill="none"/>',
       K: '<path d="M45 15 H55 V23 H63 V31 H55 V39 H45 V31 H37 V23 H45 Z"/><path d="M50 42 Q28 27 28 47 Q29 58 38 66 H62 Q71 58 72 47 Q72 27 50 42 Z"/><path d="M50 42 V60 M35 59 H65" fill="none"/>'
     };
+    // Bộ đệm chuỗi SVG theo ký tự quân cờ để tránh tạo lại chuỗi ở mỗi lần vẽ lại 64 ô.
     const svgCache = {};
     /**
      * Sinh và lưu đệm chuỗi SVG biểu diễn một quân cờ theo ký hiệu FEN.
@@ -569,10 +587,13 @@
      * @returns {string} Mã SVG nội tuyến hoàn chỉnh của quân cờ.
      */
     function pieceSvg(ch) {
+      // Bước 1: Chỉ tạo chuỗi SVG khi ký tự quân cờ chưa có trong bộ đệm.
       if (!svgCache[ch]) {
+        // Bước 2: Phân biệt quân Trắng (chữ hoa) và quân Đen (chữ thường) để tô màu nền/viền.
         const w = ch === ch.toUpperCase();
         const fill = w ? "#fff6df" : "#303940";
         const edge = w ? "#3a332c" : "#a8b4b9";
+        // Bước 3: Thay placeholder màu viền trong path quân Mã và ghép đế quân cờ hoàn chỉnh.
         const d = PATHS[ch.toUpperCase()].replace("{edge}", edge);
         svgCache[ch] = `<svg viewBox="0 0 100 100"><ellipse cx="50" cy="84" rx="31" ry="5" fill="#000" opacity=".2"/><g fill="${fill}" stroke="${edge}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">${d}<path d="M33 68 H67 L72 77 H28 Z"/><path d="M27 78 H73 V84 H27 Z"/></g></svg>`;
       }
@@ -581,7 +602,9 @@
 
     // Các hàm tiện ích truy xuất phần tử DOM và chuyển đổi chỉ số ô 0..63 ↔ ký hiệu cờ.
     const $ = id => document.getElementById(id);
+    // Đổi chỉ số 0..63 thành tọa độ đại số (ví dụ: 0 -> "a8", 63 -> "h1").
     const sqName = idx => "abcdefgh"[idx % 8] + (8 - Math.floor(idx / 8));
+    // Đổi tọa độ đại số (ví dụ: "e2") thành chỉ số mảng 0..63.
     const sqIndex = s => (8 - Number(s[1])) * 8 + (s.charCodeAt(0) - 97);
     /**
      * Chuyển phần bố trí quân trong chuỗi FEN thành chuỗi bàn cờ phẳng 64 ký tự.
@@ -591,28 +614,55 @@
      */
     function fenToBoard(fen) {
       let out = "";
+      // Bước 1: Duyệt phần đầu tiên của chuỗi FEN (trước dấu cách) chứa các hàng cờ từ 8 xuống 1.
       for (const ch of (fen || "").split(" ")[0]) {
+        // Bước 2: Chữ số 1..8 biểu diễn số ô trống liên tiếp; ký tự '/' ngăn cách các hàng nên bỏ qua.
         if (ch >= "1" && ch <= "8") out += ".".repeat(Number(ch));
         else if (ch !== "/") out += ch;
       }
+      // Bước 3: Chỉ trả về chuỗi giải mã khi đủ 64 ô, ngược lại dùng thế cờ chuẩn ban đầu.
       return out.length === 64 ? out : INITIAL;
     }
 
+    // Trạng thái toàn cục của phiên Web Client (kết nối, tài khoản, bàn cờ, UDP và replay).
     const S = {
-      ws: null, reqSeq: 0, connected: false, username: "", elo: 1200,
-      token: sessionStorage.getItem("chess_token") || "",
-      rtt: 0, pingSent: 0, room: -1, state: null, playing: false, watching: false, replaying: false,
-      flipped: false, selected: -1, legal: [], hint: "", udpSeq: 0, udpViewers: 0,
-      invites: [], replayFrames: [], syncedAt: performance.now(), pendingPromo: null,
-      pendingExitRoom: -1, pendingExitSide: "", pendingSyncMovesRoom: -1, lastLegalReqId: "",
-      musicOn: false,
-      soundOn: localStorage.getItem("chess_sfx") !== "off"
+      ws: null,             // Đối tượng WebSocket đang kết nối tới Web Gateway (/ws).
+      reqSeq: 0,            // Bộ đếm tăng dần để sinh mã request_id cho mỗi lệnh gửi đi.
+      connected: false,     // Cờ xác nhận đã bắt tay WELCOME / AUTH_OK thành công.
+      username: "",         // Tên người chơi đang đăng nhập.
+      elo: 1200,            // Điểm Elo hiện tại của người chơi.
+      token: sessionStorage.getItem("chess_token") || "", // Token khôi phục phiên (15s) lưu theo tab.
+      rtt: 0,               // Độ trễ khứ hồi đo được gần nhất (ms) từ cặp PING/PONG.
+      pingSent: 0,          // Mốc performance.now() lúc gửi gói PING gần nhất.
+      room: -1,             // Mã phòng/ván đang mở (-1 khi ở ngoài sảnh).
+      state: null,          // Đối tượng trạng thái bàn cờ hiện tại (board, turn, clocks, ...).
+      playing: false,       // Đang trực tiếp thi đấu trong phòng.
+      watching: false,      // Đang xem trực tiếp qua luồng UDP Spectator.
+      replaying: false,     // Đang ở chế độ phát lại (Replay) các nước đã lưu.
+      flipped: false,       // true nếu xoay bàn cờ nhìn từ phía quân Đen.
+      selected: -1,         // Chỉ số ô cờ đang chọn (-1 nếu chưa chọn ô nào).
+      legal: [],            // Danh sách nước đi hợp lệ (UCI) nhận từ server cho lượt hiện tại.
+      hint: "",             // Nước đi gợi ý (UCI) trả về từ lệnh HINT.
+      udpSeq: 0,            // Số thứ tự gói UDP_STATE mới nhất khi xem live.
+      udpViewers: 0,        // Số khán giả đang theo dõi phòng qua UDP.
+      invites: [],          // Hàng đợi các lời mời thách đấu gửi tới người chơi.
+      replayFrames: [],     // Mảng các frame trạng thái bàn cờ dựng sẵn để tua replay tức thời.
+      syncedAt: performance.now(), // Mốc thời gian nhận trạng thái để nội suy đồng hồ mượt.
+      pendingPromo: null,   // Tiền tố 4 ký tự nước phong cấp (ví dụ "a7a8") chờ chọn quân.
+      pendingExitRoom: -1,  // Mã phòng vừa chủ động thoát/đầu hàng để cập nhật Elo khi GAME_OVER về trễ.
+      pendingExitSide: "",  // Màu quân ("white"/"black") tương ứng với pendingExitRoom.
+      pendingSyncMovesRoom: -1, // Mã phòng cần nạp bù biên bản từ REPLAY khi vào giữa ván.
+      lastLegalReqId: "",   // request_id của lệnh LEGAL_MOVES gần nhất nhằm bỏ qua lỗi NOT_IN_GAME muộn.
+      musicOn: false,       // Trạng thái bật/tắt nhạc nền (mặc định tắt để tôn trọng trình duyệt).
+      soundOn: localStorage.getItem("chess_sfx") !== "off" // Trạng thái hiệu ứng âm thanh lưu bền.
     };
 
+    // Đối tượng phát nhạc nền lặp vòng và tập theo dõi các hiệu ứng SFX đang phát.
     const bgmAudio = new Audio("/audio/bgm_kaio_chess.mp3");
     bgmAudio.loop = true;
     bgmAudio.volume = 0.28;
     const activeSfx = new Set();
+    // Ánh xạ tên sự kiện ván đấu sang tệp âm thanh phục vụ qua endpoint /audio.
     const sfxMap = {
       move: "/audio/sfx_move.mp3",
       capture: "/audio/sfx_capture.mp3",
@@ -626,9 +676,11 @@
      * @param {string} name Khóa âm thanh trong `sfxMap` (`move`, `capture`, `check`, `gameover`, `invite`).
      */
     function playSfx(name) {
+      // Bước 1: Kiểm tra cờ bật âm thanh và ánh xạ tệp hợp lệ.
       if (!S.soundOn) return;
       const src = sfxMap[name];
       if (!src) return;
+      // Bước 2: Tạo Audio mới để cho phép phát chồng âm nhanh và tự dọn khỏi activeSfx khi xong.
       try {
         const a = new Audio(src);
         a.volume = 0.78;
@@ -643,9 +695,11 @@
      * Dừng ngay toàn bộ hiệu ứng âm thanh (SFX) đang phát và dọn tập theo dõi.
      */
     function stopAllSfx() {
+      // Bước 1: Tạm dừng và tua về đầu mọi đối tượng Audio đang phát dở.
       for (const a of activeSfx) {
         try { a.pause(); a.currentTime = 0; } catch {}
       }
+      // Bước 2: Xóa sạch tập theo dõi để giải phóng tham chiếu.
       activeSfx.clear();
     }
     /**
@@ -675,19 +729,23 @@
      * @param {Array<Object>} hist Danh sách bản ghi lịch sử Elo trả về từ server.
      */
     function renderEloChart(elo, hist) {
+      // Bước 1: Chuẩn bị chuỗi điểm gồm mốc khởi đầu và tối đa 14 biến động Elo gần nhất.
       const pts = hist && hist.length
         ? [{ l: "Start", v: Number(hist[0].old_elo || elo) }, ...hist.slice(-14).map(h => ({ l: "#" + h.game_id, v: Number(h.new_elo || elo) }))]
         : [{ l: "Start", v: Number(elo || 1200) }];
+      // Bước 2: Tính biên độ trục tung (lo..hi) có khoảng đệm tối thiểu 60 điểm để đồ thị dễ nhìn.
       const vals = pts.map(p => p.v);
       let lo = Math.min(...vals) - 20, hi = Math.max(...vals) + 20;
       if (hi - lo < 60) { const m = (hi + lo) / 2; lo = m - 30; hi = m + 30; }
       const W = 420, H = 128, pl = 42, pr = 16, pt = 18, pb = 22;
       const pw = W - pl - pr, ph = H - pt - pb;
+      // Bước 3: Chiếu từng mốc Elo sang tọa độ (x, y) trên khung SVG.
       const coords = pts.map((p, i) => ({
         x: pts.length > 1 ? pl + (pw * i) / (pts.length - 1) : pl + pw / 2,
         y: pt + ph - ((p.v - lo) / (hi - lo)) * ph,
         v: p.v
       }));
+      // Bước 4: Chọn màu đường (xanh nếu tăng/giữ nguyên, đỏ nếu giảm) và dựng chuỗi path SVG.
       const up = vals[vals.length - 1] >= vals[0];
       const stroke = up ? "var(--secondary)" : "var(--primary)";
       const lineD = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
@@ -695,6 +753,7 @@
       const dots = coords.map((c, i) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${i === coords.length - 1 ? 4.5 : 3}" fill="${i === coords.length - 1 ? stroke : 'var(--surface-lowest)'}" stroke="${stroke}" stroke-width="2"/>`).join("");
       const delta = vals[vals.length - 1] - vals[0];
       const dTxt = vals.length > 1 ? ` (${delta >= 0 ? "+" : ""}${delta})` : "";
+      // Bước 5: Kết xuất SVG gồm lưới ngang, nhãn min/max, vùng tô mờ, đường nối và các điểm dữ liệu.
       $("eloChartBox").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:128px;display:block;">
         <line x1="${pl}" y1="${pt}" x2="${W - pr}" y2="${pt}" stroke="var(--outline)" stroke-dasharray="3 3"/>
         <line x1="${pl}" y1="${pt + ph / 2}" x2="${W - pr}" y2="${pt + ph / 2}" stroke="var(--outline)" stroke-dasharray="3 3"/>
@@ -708,6 +767,7 @@
       </svg>`;
     }
 
+    // Bộ đếm thời gian tự ẩn cho thông báo toast hiện hành.
     let toastTimer = null;
     /**
      * Hiển thị thông báo nhanh (toast) ở cuối màn hình trong 3,2 giây.
@@ -715,8 +775,10 @@
      * @param {string} msg Nội dung thông báo cần hiển thị.
      */
     function toast(msg) {
+      // Bước 1: Cập nhật nội dung và hiện thẻ toast.
       $("toast").textContent = msg;
       $("toast").classList.remove("hidden");
+      // Bước 2: Đặt lại timer để tránh toast mới bị tắt sớm bởi hẹn giờ cũ.
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => $("toast").classList.add("hidden"), 3200);
     }
@@ -740,7 +802,9 @@
      * @returns {string} Mã `request_id` đã sinh; chuỗi rỗng nếu WebSocket chưa mở.
      */
     function send(type, fields = {}) {
+      // Bước 1: Chỉ gửi khi WebSocket đang ở trạng thái OPEN (readyState === 1).
       if (!S.ws || S.ws.readyState !== 1) return "";
+      // Bước 2: Tăng bộ đếm request_id và tuần tự hóa gói tin gửi tới gateway.
       S.reqSeq += 1;
       const reqId = `web-${S.reqSeq}`;
       S.ws.send(JSON.stringify({ type, request_id: reqId, ...fields }));
@@ -762,13 +826,16 @@
      * Đồng bộ thanh tiêu đề trên cùng (định danh, Elo, RTT) và huy hiệu phòng đấu/UDP.
      */
     function updateHeader() {
+      // Bước 1: Cập nhật màu và giá trị nhãn RTT trên thanh đầu trang.
       const rttEl = $("topRtt");
       rttEl.className = "pill " + rttClass();
       rttEl.textContent = S.connected ? `RTT · ${S.rtt} ms` : "Offline";
+      // Bước 2: Ẩn/hiện định danh kỳ thủ và các nút chỉ dùng sau khi đăng nhập.
       $("topIdentity").classList.toggle("hidden", !S.connected);
       $("btnStats").classList.toggle("hidden", !S.connected);
       $("btnSignOut").classList.toggle("hidden", !S.connected);
       if (S.connected) $("topIdentity").textContent = `${S.username} · ${S.elo} · ${tierLabel(S.elo)}`;
+      // Bước 3: Cập nhật huy hiệu trạng thái ở màn hình bàn cờ (UDP Live / Replay / RTT TCP).
       const mb = $("matchBadge");
       if (S.watching) {
         mb.className = "pill udp";
@@ -798,15 +865,18 @@
     function connectAndAuth(mode) {
       const name = $("authName").value.trim();
       const pass = $("authPass").value;
+      // Kiểm tra định dạng tên người chơi (trừ chế độ RESUME dùng trực tiếp session_token).
       if (mode !== "RESUME" && !/^[A-Za-z0-9_]{1,24}$/.test(name)) {
         $("authErr").textContent = "Tên cần 1–24 ký tự ASCII, số hoặc dấu _.";
         return;
       }
+      // Với đăng nhập/đăng ký tài khoản có mật khẩu, bắt buộc không để trống ô mật khẩu.
       if ((mode === "LOGIN" || mode === "REGISTER") && !pass) {
         $("authErr").textContent = "Vui lòng nhập mật khẩu.";
         return;
       }
       $("authErr").textContent = "Đang kết nối tới chess-server...";
+      // Đóng kết nối WebSocket cũ (nếu còn) trước khi mở phiên mới.
       if (S.ws) { try { S.ws.close(); } catch {} }
       // Bước 1: Mở kết nối WebSocket động theo đúng giao thức HTTP/HTTPS hiện tại của trang.
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -841,7 +911,9 @@
      */
     function onEvent(ev) {
       const t = ev.type || "";
+      // Nhánh 1: Xác thực thành công (HELLO -> WELCOME hoặc LOGIN/REGISTER/RESUME -> AUTH_OK).
       if (t === "WELCOME" || t === "AUTH_OK") {
+        // Bước 1: Lưu thông tin phiên, điểm Elo và token khôi phục (nếu server cấp).
         S.connected = true;
         S.username = ev.username || $("authName").value.trim();
         S.elo = ev.elo || 1200;
@@ -849,6 +921,7 @@
           S.token = ev.session_token;
           sessionStorage.setItem("chess_token", S.token);
         }
+        // Bước 2: Chuyển vào màn hình sảnh chờ, đo RTT ban đầu và tải danh sách người chơi.
         $("authErr").textContent = "";
         $("profUser").value = S.username;
         updateHeader();
@@ -857,28 +930,34 @@
         send("LIST");
         return;
       }
+      // Nhánh 2: Phản hồi đo độ trễ heartbeat PONG -> cập nhật RTT (ms).
       if (t === "PONG") {
         S.rtt = Math.max(0, Math.round(performance.now() - S.pingSent));
         updateHeader();
         return;
       }
+      // Nhánh 3: Thông báo lỗi nghiệp vụ/giao thức từ server C.
       if (t === "ERROR") {
+        // Bỏ qua lỗi NOT_IN_GAME đến muộn của yêu cầu LEGAL_MOVES sau khi người chơi vừa thoát trận.
         if (ev.code === "NOT_IN_GAME" && ev.request_id && ev.request_id === S.lastLegalReqId && !S.playing) {
           return;
         }
         const msg = `${ev.code || "ERROR"}${ev.detail ? ": " + ev.detail : ""}`;
         toast(msg);
+        // Nếu lỗi xảy ra khi chưa vào sảnh (ví dụ sai mật khẩu), hiện lỗi ở form và đóng socket.
         if (!S.connected) {
           $("authErr").textContent = msg;
           if (S.ws) S.ws.close();
         }
         return;
       }
+      // Nhánh 4: Gateway báo không kết nối được TCP tới chess-server C.
       if (t === "DISCONNECTED") {
         $("authErr").textContent = ev.detail || "Ngắt kết nối server";
         toast(ev.detail || "Mất kết nối server");
         return;
       }
+      // Nhánh 5: Danh sách người chơi trực tuyến tại sảnh chờ (LOBBY).
       if (t === "LOBBY") {
         const list = $("playersList");
         list.innerHTML = "";
@@ -886,11 +965,13 @@
           const d = document.createElement("div");
           d.className = "list-item";
           d.innerHTML = `<span><b>${p.name}</b> · ${p.elo || 1200} Elo</span><span class="pill" style="padding:3px 9px;">${p.status} · ${p.latency_ms || 0}ms</span>`;
+          // Chạm vào dòng người chơi để điền nhanh tên vào ô thách đấu.
           d.onclick = () => { $("chalTarget").value = p.name; };
           list.appendChild(d);
         }
         return;
       }
+      // Nhánh 6: Nhận lời mời thách đấu mới -> đưa vào hàng đợi và phát âm báo.
       if (t === "INVITE") {
         S.invites.push(ev);
         renderInvites();
@@ -898,27 +979,33 @@
         toast(`Lời mời #${ev.queue_pos || S.invites.length} từ ${ev.from}`);
         return;
       }
+      // Nhánh 7: Lời mời đã bị hủy/hết hạn/xử lý -> loại khỏi hàng đợi.
       if (t === "INVITE_CLOSED") {
         S.invites = S.invites.filter(x => x.invite_id !== ev.invite_id);
         renderInvites();
         return;
       }
+      // Nhánh 8: Cập nhật trạng thái ván đấu qua TCP cho kỳ thủ đang chơi.
       if (t === "STATE") {
         acceptState(ev, false);
         return;
       }
+      // Nhánh 9: Danh sách nước đi hợp lệ (UCI) cho lượt hiện tại -> vẽ các chấm/vòng gợi ý nước đi.
       if (t === "LEGAL_MOVES_LIST" && ev.room_id === S.room) {
         S.legal = ev.moves || [];
         renderBoard($("matchBoard"), S.state, S.flipped);
         return;
       }
+      // Nhánh 10: Kết quả gợi ý nước đi tốt nhất từ AI server.
       if (t === "HINT_RESULT") {
         S.hint = ev.best_uci || "";
         renderBoard($("matchBoard"), S.state, S.flipped);
         toast("Gợi ý nước đi: " + S.hint);
         return;
       }
+      // Nhánh 11: Kết thúc ván đấu -> cập nhật Elo, hiện biểu ngữ kết quả và phát SFX.
       if (t === "GAME_OVER") {
+        // Nếu người chơi vừa chủ động thoát trận (đầu hàng), vẫn cập nhật Elo mới khi GAME_OVER về tới.
         if (ev.room_id === S.pendingExitRoom && S.pendingExitSide) {
           const a = ev[S.pendingExitSide + "_elo_after"] ?? S.elo;
           S.elo = a;
@@ -931,6 +1018,7 @@
         const isSpec = Boolean(ev.spectator) || S.watching;
         S.playing = false; S.selected = -1; S.legal = [];
         if (S.state) { S.state.terminal = true; S.state.result = ev.result || ""; }
+        // Chỉ kỳ thủ trực tiếp thi đấu mới tính biến động Elo hiển thị trên biểu ngữ.
         let delta = "";
         if (!isSpec) {
           const side = S.state && S.state.white === S.username ? "white" : "black";
@@ -947,6 +1035,7 @@
         renderBoard($("matchBoard"), S.state, S.flipped);
         return;
       }
+      // Nhánh 12: Yêu cầu tương tác từ đối thủ (mời hòa / xin tạm dừng / mời đấu lại).
       if (t === "DRAW_OFFERED" || t === "PAUSE_OFFERED" || t === "REMATCH_OFFERED") {
         const label = t === "DRAW_OFFERED" ? "mời hòa" : (t === "PAUSE_OFFERED" ? "xin tạm dừng" : "mời đấu lại");
         const yes = confirm(`${ev.from || "Đối thủ"} ${label}. Bạn đồng ý không?`);
@@ -955,11 +1044,13 @@
         else send("REMATCH_RES", { room_id: ev.room_id, accept: yes });
         return;
       }
+      // Nhánh 13: Tin nhắn chat trong phòng đấu hoặc kênh khán giả.
       if (t === "CHAT_MSG" && ev.room_id === S.room) {
         $("chatLog").textContent += `${ev.from}: ${ev.text}\n`;
         $("chatLog").scrollTop = $("chatLog").scrollHeight;
         return;
       }
+      // Nhánh 14: Danh sách phòng đang đấu trực tiếp có thể vào xem qua UDP Spectator.
       if (t === "ROOMS_LIST") {
         const list = $("roomsList");
         list.innerHTML = "";
@@ -973,6 +1064,7 @@
         if (!list.children.length) list.innerHTML = '<p class="sub">Chưa có phòng nào đang đấu.</p>';
         return;
       }
+      // Nhánh 15: Vào xem phòng thành công -> bật cờ watching và nạp snapshot bàn cờ ban đầu.
       if (t === "WATCH_OK") {
         S.watching = true; S.playing = false; S.replaying = false;
         S.udpSeq = 0; S.udpViewers = (ev.state && ev.state.spectators_count) || 1;
@@ -982,6 +1074,7 @@
         updateHeader();
         return;
       }
+      // Nhánh 16: Gói trạng thái bàn cờ thời gian thực đẩy qua socket UDP Spectator (:5556).
       if (t === "UDP_STATE" && S.watching) {
         S.udpSeq = ev.seq || S.udpSeq;
         S.udpViewers = ev.spectators_count ?? S.udpViewers;
@@ -993,6 +1086,7 @@
         }
         return;
       }
+      // Nhánh 17: Danh sách các giải đấu Knockout hiện có và nút Tham gia / Bắt đầu.
       if (t === "TOURNAMENT_LIST_DATA") {
         const list = $("tourneyList");
         list.innerHTML = "";
@@ -1002,6 +1096,7 @@
           d.innerHTML = `<span><b>#${tr.tournament_id}</b> ${tr.name} (${tr.status})</span>
             <span class="row"><button data-act="TOURNAMENT_JOIN" style="padding:4px 10px;font-size:12px;">Vào</button>
             <button data-act="TOURNAMENT_START" class="tonal" style="padding:4px 10px;font-size:12px;">Bắt đầu</button></span>`;
+          // Ngăn sự kiện click nổi bọt lên thẻ cha và gửi hành động tương ứng (JOIN/START).
           d.querySelectorAll("button").forEach(b => b.onclick = e => {
             e.stopPropagation();
             send(b.dataset.act, { tournament_id: tr.tournament_id });
@@ -1010,6 +1105,7 @@
         }
         return;
       }
+      // Nhánh 18: Sơ đồ nhánh đấu (bracket) và kết quả từng cặp của giải Knockout.
       if (t === "TOURNAMENT_STATE") {
         const lines = [`${ev.name || "Tournament"} · ${ev.status} · Round ${ev.round || ""}`];
         for (const m of ev.matches || []) {
@@ -1020,6 +1116,7 @@
         $("tourneyBracket").textContent = lines.join("\n");
         return;
       }
+      // Nhánh 19: Hồ sơ kỳ thủ -> cập nhật tóm tắt chỉ số, biểu đồ Elo SVG và chuỗi biến động.
       if (t === "PROFILE_DATA") {
         const elo = Number(ev.elo || 1200);
         const w = Number(ev.wins || 0), l = Number(ev.losses || 0), d = Number(ev.draws || 0);
@@ -1033,6 +1130,7 @@
           : "Chưa có biến động Elo.";
         return;
       }
+      // Nhánh 20: Lịch sử các ván đã kết thúc (nhấn vào từng ván để mở Replay).
       if (t === "HISTORY_DATA") {
         const list = $("historyList");
         list.innerHTML = "";
@@ -1046,6 +1144,7 @@
         }
         return;
       }
+      // Nhánh 21: Dữ liệu phát lại toàn bộ nước đi của một ván (dùng cho Replay hoặc đồng bộ biên bản).
       if (t === "REPLAY_DATA") {
         // Nếu đang trong trận/xem live và trùng `pendingSyncMovesRoom`, chỉ dùng REPLAY_DATA để đồng bộ biên bản nước đi.
         if (ev.game_id === S.pendingSyncMovesRoom && (S.playing || S.watching) && ev.game_id === S.room) {
@@ -1091,6 +1190,7 @@
         updateHeader();
         return;
       }
+      // Nhánh 22: Bảng xếp hạng Elo toàn server -> dựng bảng và cho phép chạm để thách đấu nhanh.
       if (t === "LEADERBOARD_DATA") {
         const body = $("lbBody");
         body.innerHTML = "";
@@ -1102,6 +1202,7 @@
           const wr = p.win_rate ?? (tot ? Math.floor((w * 100) / tot) : 0);
           const tr = document.createElement("tr");
           tr.innerHTML = `<td><b>${medals[p.rank] || p.rank}</b></td><td><b>${p.username}</b></td><td><span class="pill elo" style="padding:2px 8px;">${tierLabel(elo)}</span></td><td><b>${elo}</b></td><td>${w}/${l}/${d}</td><td>${wr}%</td>`;
+          // Chạm một hàng kỳ thủ để điền sẵn đối thủ và chuyển về tab Sàn đấu.
           tr.onclick = () => {
             $("chalTarget").value = p.username;
             document.querySelector('[data-tab="arena"]').click();
@@ -1112,6 +1213,7 @@
         if (!body.children.length) body.innerHTML = '<tr><td colspan="6" class="sub">Chưa có kỳ thủ xếp hạng.</td></tr>';
         return;
       }
+      // Nhánh 23: Thống kê tải tức thời của chess-server (kết nối, phòng, khán giả UDP, uptime).
       if (t === "STATS_DATA") {
         showInfo("Thống kê tải Server", [
           `Kết nối TCP hiện tại: ${ev.connections} / ${ev.max_clients || 128}`,
@@ -1122,6 +1224,7 @@
         ].join("\n"));
         return;
       }
+      // Nhánh 24: Các phản hồi xác nhận ngắn chỉ cần báo toast cho người dùng.
       if (["CHALLENGE_SENT", "MATCHMAKE_STATUS", "REMATCH_CLOSED", "PAUSE_DECLINED", "DRAW_DECLINED"].includes(t)) {
         toast(`${t}: ${ev.status || ev.reason || "OK"}`);
       }
@@ -1131,8 +1234,10 @@
      * Vẽ lại danh sách lời mời thách đấu đang chờ và gắn sự kiện Nhận/Từ chối.
      */
     function renderInvites() {
+      // Bước 1: Làm trống danh sách hiện tại trước khi dựng lại từ mảng S.invites.
       const box = $("invitesList");
       box.innerHTML = "";
+      // Bước 2: Tạo từng dòng lời mời kèm 2 nút ACCEPT / DECLINE gắn với invite_id tương ứng.
       for (const inv of S.invites) {
         const d = document.createElement("div");
         d.className = "list-item";
@@ -1142,6 +1247,7 @@
         d.querySelectorAll("button").forEach(b => b.onclick = () => send(b.dataset.a, { invite_id: inv.invite_id }));
         box.appendChild(d);
       }
+      // Bước 3: Hiển thị dòng gợi ý khi không có lời mời nào đang chờ.
       if (!box.children.length) box.innerHTML = '<p class="sub">Chưa có lời mời nào.</p>';
     }
 
@@ -1152,20 +1258,24 @@
      * @param {boolean} spectator `true` nếu người dùng đang ở chế độ khán giả (chỉ xem, không gửi nước).
      */
     function acceptState(ev, spectator) {
+      // Bước 1: Bỏ qua nếu gói tin không chứa bàn cờ 64 ký tự hợp lệ.
       if (!ev.board || ev.board.length !== 64) return;
       const isNew = S.room !== ev.room_id || !S.state;
       const prevPly = isNew ? -1 : (S.state.ply ?? -1);
+      // Bước 2: Nếu chuyển sang phòng mới, dọn biên bản/chat cũ và tự xoay bàn cờ nếu cầm quân Đen.
       if (isNew) {
         $("movesLog").textContent = "";
         $("chatLog").textContent = "";
         $("matchResult").classList.add("hidden");
         S.flipped = !spectator && ev.black === S.username;
       }
+      // Bước 3: So sánh ô đích với bàn cờ trước đó để nhận biết nước ăn quân (phát âm thanh capture).
       let captured = false;
       if (!isNew && ev.last_move && ev.last_move.length >= 4 && (ev.ply || 0) > prevPly && S.state && S.state.board) {
         const dst = sqIndex(ev.last_move.slice(2, 4));
         if (S.state.board[dst] && S.state.board[dst] !== ".") captured = true;
       }
+      // Bước 4: Cập nhật snapshot trạng thái mới và mốc thời gian đồng bộ cho đồng hồ nội suy.
       S.room = ev.room_id;
       S.state = { ...ev };
       S.syncedAt = performance.now();
@@ -1174,16 +1284,19 @@
       $("replayWrap").classList.add("hidden");
       $("matchControls").classList.toggle("hidden", spectator);
       $("matchExtra").classList.toggle("hidden", spectator);
+      // Bước 5: Ghi thêm nước đi mới nhất vào biên bản và phát hiệu ứng âm thanh tương ứng.
       if (ev.last_move && (ev.ply || 0) > prevPly) {
         const ply = ev.ply || 0;
         $("movesLog").textContent += `${Math.ceil(ply / 2)}${ply % 2 ? "." : "…"} ${ev.last_move}\n`;
         $("movesLog").scrollTop = $("movesLog").scrollHeight;
         playSfx(ev.check ? "check" : (captured ? "capture" : "move"));
       }
+      // Bước 6: Nếu vừa tham gia/xem giữa ván (ply > 1), hỏi REPLAY để bù toàn bộ biên bản trước đó.
       if (isNew && (ev.ply || 0) > 1) {
         S.pendingSyncMovesRoom = S.room;
         send("REPLAY", { game_id: S.room });
       }
+      // Bước 7: Hiển thị màn hình bàn cờ, cập nhật thanh thông tin và xin LEGAL_MOVES nếu tới lượt mình.
       showSection("match");
       updateMatchMeta();
       renderBoard($("matchBoard"), S.state, S.flipped);
@@ -1201,6 +1314,7 @@
      */
     function updateMatchMeta() {
       if (!S.state) return;
+      // Bước 1: Đặt tiêu đề và phân bố tên + avatar trên/dưới theo chiều lật bàn cờ.
       const w = S.state.white || "White", b = S.state.black || "Black";
       $("matchTitle").textContent = `${w} · ${b}`;
       const topU = S.flipped ? w : b, botU = S.flipped ? b : w;
@@ -1208,6 +1322,7 @@
       $("botName").textContent = `${botU} (${S.flipped ? "Đen" : "Trắng"})`;
       $("topAvatar").textContent = (topU[0] || "?").toUpperCase();
       $("botAvatar").textContent = (botU[0] || "?").toUpperCase();
+      // Bước 2: Quy đổi điểm centipawn sang tỷ lệ % thanh đánh giá bằng hàm sigmoid mượt.
       const cp = S.state.eval_cp || 0;
       const frac = 1 / (1 + Math.exp(-Math.max(-3000, Math.min(3000, cp)) / 350));
       $("evalWhite").style.height = `${Math.round(frac * 100)}%`;
@@ -1222,6 +1337,7 @@
      * @param {boolean} flipped `true` để xoay góc nhìn về phía quân Đen.
      */
     function renderBoard(el, st, flipped) {
+      // Bước 1: Tách tọa độ nước đi cuối, nước gợi ý và xác định ô Vua đang bị chiếu (nếu có).
       const board = (st && st.board) || INITIAL;
       const last = (st && st.last_move) || "";
       const lastA = last.length >= 4 ? sqIndex(last.slice(0, 2)) : -1;
@@ -1233,28 +1349,34 @@
         const k = st.turn === "white" ? "K" : "k";
         checkSq = board.indexOf(k);
       }
+      // Bước 2: Lọc tập ô đích hợp lệ xuất phát từ ô đang được chọn (S.selected).
       const targets = new Set();
       if (S.selected >= 0) {
         const from = sqName(S.selected);
         for (const m of S.legal) if (m.startsWith(from)) targets.add(sqIndex(m.slice(2, 4)));
       }
+      // Bước 3: Vẽ lần lượt 64 ô cờ theo thứ tự hiển thị (đảo ngược 63 - v khi lật bàn).
       el.innerHTML = "";
       for (let v = 0; v < 64; v++) {
         const idx = flipped ? 63 - v : v;
         const r = Math.floor(idx / 8), c = idx % 8;
         const sq = document.createElement("div");
         sq.className = "sq " + ((r + c) % 2 === 0 ? "light" : "dark");
+        // Áp dụng các lớp tô màu trạng thái ô cờ.
         if (idx === lastA || idx === lastB) sq.classList.add("last");
         if (idx === S.selected) sq.classList.add("sel");
         if (idx === hintA || idx === hintB) sq.classList.add("hint");
         if (idx === checkSq) sq.classList.add("check");
+        // Chèn quân cờ SVG nếu ô không trống.
         const ch = board[idx];
         if (ch !== ".") sq.innerHTML = pieceSvg(ch);
+        // Hiển thị chấm tròn (ô trống) hoặc vòng đỏ (ô ăn quân) cho các nước đi hợp lệ.
         if (targets.has(idx)) {
           const mark = document.createElement("div");
           mark.className = ch === "." ? "dot" : "ring";
           sq.appendChild(mark);
         }
+        // Gắn nhãn hàng (1..8) ở mép trái và nhãn cột (a..h) ở mép dưới.
         if (v % 8 === 0) {
           const lb = document.createElement("span");
           lb.className = "coord rank"; lb.textContent = String(8 - r);
@@ -1265,6 +1387,7 @@
           lb.className = "coord file"; lb.textContent = "abcdefgh"[c];
           sq.appendChild(lb);
         }
+        // Chỉ bàn cờ thi đấu chính (matchBoard) mới lắng nghe sự kiện chạm/bấm nước đi.
         if (el.id === "matchBoard") sq.onclick = () => onSquareClick(idx);
         el.appendChild(sq);
       }
@@ -1276,25 +1399,30 @@
      * @param {number} idx Chỉ số ô cờ chuẩn từ 0 (a8) đến 63 (h1).
      */
     function onSquareClick(idx) {
+      // Bước 1: Chặn thao tác nếu không phải người chơi trực tiếp, ván đang tạm dừng hoặc chưa tới lượt.
       if (!S.playing || S.watching || S.replaying || !S.state || S.state.paused) return;
       const mySide = S.state.white === S.username ? "white" : "black";
       if (S.state.turn !== mySide) return;
       const ch = S.state.board[idx];
       const mine = ch !== "." && ((mySide === "white") === (ch === ch.toUpperCase()));
+      // Bước 2: Nếu đã chọn một quân trước đó, kiểm tra xem ô mới bấm có tạo thành nước hợp lệ không.
       if (S.selected >= 0) {
         const prefix = sqName(S.selected) + sqName(idx);
         const matches = S.legal.filter(m => m.startsWith(prefix));
+        // Có nhiều biến thể cùng tiền tố (q/r/b/n) => mở hộp thoại chọn quân phong cấp tốt.
         if (matches.length > 1) {
           S.pendingPromo = prefix;
           $("promoModal").classList.remove("hidden");
           return;
         }
+        // Khớp duy nhất 1 nước UCI => gửi MOVE lên server và bỏ chọn.
         if (matches.length === 1) {
           send("MOVE", { room_id: S.room, uci: matches[0] });
           S.selected = -1;
           return;
         }
       }
+      // Bước 3: Chọn lại quân mình nếu bấm vào quân hợp lệ của bản thân, ngược lại bỏ chọn.
       S.selected = mine ? idx : -1;
       renderBoard($("matchBoard"), S.state, S.flipped);
     }
@@ -1303,13 +1431,16 @@
      * Cập nhật đếm ngược đồng hồ hai bên theo nội suy cục bộ mỗi 150ms giữa hai gói `STATE`.
      */
     function tickClocks() {
+      // Bước 1: Không chạy đồng hồ nếu chưa có trạng thái ván hoặc đang ở chế độ Replay.
       if (!S.state || S.replaying) return;
       const running = (S.playing || S.watching) && !S.state.paused && !S.state.terminal && !S.state.result;
+      // Bước 2: Duyệt lần lượt đồng hồ Trắng/Đen khớp với hướng bàn cờ (top/bot) và định dạng MM:SS.
       for (const [side, el] of [["white", S.flipped ? $("topClock") : $("botClock")], ["black", S.flipped ? $("botClock") : $("topClock")]]) {
         const active = running && S.state.turn === side;
         el.classList.toggle("active", active);
         if ((S.state.time_control || "untimed") === "untimed") { el.textContent = "∞"; continue; }
         let ms = S.state[side + "_time_ms"] || 0;
+        // Trừ thời gian trôi qua kể từ mốc S.syncedAt cho bên đang có lượt chạy đồng hồ.
         if (active) ms -= (performance.now() - S.syncedAt);
         const sec = Math.max(0, Math.ceil(ms / 1000));
         el.textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
@@ -1325,7 +1456,7 @@
       send("PING", { ts: Date.now(), last_rtt_ms: S.rtt });
     }
 
-    // Gắn sự kiện tương tác cho các nút điều khiển giao diện
+    // Nhóm 1: Gắn sự kiện điều khiển âm thanh, giao diện sáng/tối và thanh đầu trang.
     syncAudioButtons();
     $("btnMusic").onclick = () => {
       S.musicOn = !S.musicOn;
@@ -1345,6 +1476,8 @@
     };
     $("btnStats").onclick = () => send("SERVER_STATS");
     $("btnSignOut").onclick = () => { if (S.ws) S.ws.close(); };
+
+    // Nhóm 2: Gắn sự kiện xác thực và các thao tác ở sảnh chờ (thách đấu, matchmaking, AI, live, hồ sơ).
     $("btnLogin").onclick = () => connectAndAuth("LOGIN");
     $("btnRegister").onclick = () => connectAndAuth("REGISTER");
     $("btnGuest").onclick = () => connectAndAuth("HELLO");
@@ -1372,10 +1505,13 @@
       send("HISTORY", { username: u, page: 1, limit: 30 });
     };
     $("btnLeaderboard").onclick = () => send("LEADERBOARD", { limit: 20 });
+
+    // Nhóm 3: Gắn sự kiện trong màn hình thi đấu / xem trực tiếp (thoát trận, đầu hàng, hòa, chat, gợi ý).
     $("btnLeaveMatch").onclick = () => {
       if (S.watching) send("WATCH_LEAVE", { room_id: S.room });
       else if (S.playing) {
         if (!confirm("Thoát trận sẽ tính đầu hàng. Tiếp tục?")) return;
+        // Ghi nhớ phòng/màu quân để cập nhật Elo nếu gói GAME_OVER về sau khi đã chuyển về sảnh.
         S.pendingExitRoom = S.room;
         S.pendingExitSide = S.state && S.state.white === S.username ? "white" : "black";
         send("RESIGN", { room_id: S.room });
@@ -1399,6 +1535,7 @@
       $("chatInput").value = "";
     };
     $("chatInput").onkeydown = e => { if (e.key === "Enter") $("btnChatSend").click(); };
+
     /**
      * Di chuyển con trỏ phát lại tới chỉ số nước đi `idx` và vẽ lại trạng thái bàn cờ tương ứng.
      *
@@ -1406,6 +1543,7 @@
      */
     function setReplayIndex(idx) {
       if (!S.replaying || !S.replayFrames.length) return;
+      // Bước 1: Kẹp chỉ số frame hợp lệ trong [0, maxIdx] và cập nhật thanh trượt cùng nhãn ARIA.
       const maxIdx = S.replayFrames.length - 1;
       const clamped = Math.max(0, Math.min(maxIdx, Number.isFinite(idx) ? Math.trunc(idx) : 0));
       const slider = $("replaySlider");
@@ -1414,18 +1552,22 @@
       $("replayStepLabel").textContent = `${clamped} / ${maxIdx}`;
       $("btnReplayPrev").disabled = clamped <= 0;
       $("btnReplayNext").disabled = clamped >= maxIdx;
+      // Bước 2: Nạp frame tại vị trí clamped vào S.state và dựng lại bàn cờ + thanh đánh giá.
       S.state = S.replayFrames[clamped];
       updateMatchMeta();
       renderBoard($("matchBoard"), S.state, S.flipped);
     }
+    // Nhóm 4: Điều khiển tua Replay bằng thanh trượt, nút bấm và phím mũi tên Trái/Phải.
     $("replaySlider").oninput = e => setReplayIndex(Number(e.target.value));
     $("btnReplayPrev").onclick = () => setReplayIndex(Number($("replaySlider").value) - 1);
     $("btnReplayNext").onclick = () => setReplayIndex(Number($("replaySlider").value) + 1);
     document.addEventListener("keydown", e => {
+      // Chỉ xử lý phím mũi tên khi đang ở chế độ Replay, không giữ phím bổ trợ và không mở modal.
       if (!S.replaying || !S.replayFrames.length) return;
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       if (!$("infoModal").classList.contains("hidden") || !$("promoModal").classList.contains("hidden")) return;
+      // Không chặn phím mũi tên nếu người dùng đang gõ chữ trong ô nhập liệu (ngoại trừ replaySlider).
       const target = e.target;
       if (target && target.id !== "replaySlider") {
         const tag = (target.tagName || "").toUpperCase();
@@ -1435,6 +1577,8 @@
       e.preventDefault();
       setReplayIndex(Number($("replaySlider").value) + (e.key === "ArrowRight" ? 1 : -1));
     });
+
+    // Nhóm 5: Đóng hộp thoại thông tin, chọn quân phong cấp và chuyển tab sảnh chờ.
     $("btnInfoClose").onclick = () => $("infoModal").classList.add("hidden");
     document.querySelectorAll("#promoModal [data-promo]").forEach(b => {
       b.onclick = () => {
@@ -1451,11 +1595,13 @@
         $("tabAi").classList.toggle("hidden", t !== "ai");
         $("tabLive").classList.toggle("hidden", t !== "live");
         $("tabProfile").classList.toggle("hidden", t !== "profile");
+        // Tự động làm mới dữ liệu khi chuyển sang tab Live/Giải đấu hoặc Hồ sơ/BXH.
         if (t === "live") { send("LIST_ROOMS"); send("TOURNAMENT_LIST"); }
         if (t === "profile") { $("btnLoadProfile").click(); send("LEADERBOARD", { limit: 50 }); }
       };
     });
 
+    // Khởi tạo giao diện ban đầu: hiện nút Resume nếu có token, vẽ bàn cờ mẫu và bật 2 bộ đếm định kỳ.
     $("btnResume").classList.toggle("hidden", !S.token);
     renderBoard($("previewBoard"), { board: INITIAL }, false);
     setInterval(tickClocks, 150);
