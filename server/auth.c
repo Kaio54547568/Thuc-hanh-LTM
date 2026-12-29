@@ -224,7 +224,7 @@ static void send_auth_ok(int i, const cJSON *req, int active_room_id) {
  * @return 1 khi hoàn tất gắn phiên.
  */
 static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
-    /* Bước 1: Sao chép thông tin định danh, chỉ số và token từ phiên vào Client. */
+    // Bước 1: Sao chép thông tin định danh, Elo, thành tích và session_token từ phiên sang Client đang kết nối
     Client *c = &clients[i];
     snprintf(c->name, sizeof(c->name), "%s", se->username);
     c->user_id = se->user_id;
@@ -234,7 +234,7 @@ static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
     c->draws = se->draws;
     snprintf(c->session_token, sizeof(c->session_token), "%s", se->token);
 
-    /* Bước 2: Nếu phiên còn liên kết với phòng hợp lệ và ghế đó đang trống thì nối lại. */
+    // Bước 2: Nếu phiên đang giữ chỗ trong phòng hợp lệ (khớp cả room_idx lẫn game_id) và ghế còn trống -> nối lại phòng cũ
     int resumed_room = -1;
     int resumed_side = -1;
     int active_room_id = -1;
@@ -243,6 +243,7 @@ static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
         Room *room = &rooms[r];
         if (room->active && room->game == se->game_id &&
             (se->side == 0 || se->side == 1) && room->players[se->side] < 0) {
+            // Gắn lại kết nối TCP mới vào ghế cũ và xóa mốc rớt mạng (dừng đếm 15s grace period)
             room->players[se->side] = i;
             room->disconnect_at[se->side] = 0;
             c->room = r;
@@ -258,23 +259,23 @@ static int attach_session_to_client(int i, SessionEntry *se, const cJSON *req) {
         }
     }
 
-    /* Bước 3: Xóa cờ chờ reconnect và gia hạn thời gian sống của phiên. */
+    // Bước 3: Xóa cờ chờ reconnect và gia hạn thời gian sống token thêm 24 giờ
     se->room_idx = -1;
     se->game_id = 0;
     se->side = -1;
     se->disconnected_at = 0;
     se->expires_at = time(NULL) + SESSION_TTL_SEC;
 
-    /* Đồng bộ lại client_slot trong các giải đấu đang chạy khi người chơi RESUME/LOGIN. */
+    // Cập nhật lại slot mới của người chơi trong các giải đấu Knockout đang diễn ra (nếu có)
     tournament_on_client_resume(i, c->user_id, c->name);
 
-    /* Bước 4: Phản hồi AUTH_OK, cập nhật sảnh và phát STATE nếu vừa khôi phục ván đấu. */
+    // Bước 4: Gửi AUTH_OK, đẩy Lobby mới và phát lại toàn bộ STATE bàn cờ nếu vừa khôi phục ván đấu
     send_auth_ok(i, req, active_room_id);
     lobby();
     if (resumed_room >= 0) {
         Room *room = &rooms[resumed_room];
         state(resumed_room, room->last_move, json_string(req, "request_id"));
-        /* Phat lai loi de nghi tam dung / hoa dang cho (neu co) de tranh bi ket sau RESUME. */
+        // Phát lại lời đề nghị tạm dừng / xin hòa đang chờ đối phương phản hồi (nếu có) để không bị kẹt sau RESUME
         if (room->pause_offer_side == 1 - resumed_side) {
             cJSON *pev = message("PAUSE_OFFERED");
             cJSON_AddNumberToObject(pev, "room_id", room->game);
@@ -360,6 +361,7 @@ int auth_name_in_grace(const char *name) {
     return find_grace_session_by_name(name) != NULL;
 }
 
+// Ghi lại biên nhận idempotency (request_id gần nhất đã commit) vào phiên để chống xử lý lặp MOVE/RESIGN qua RESUME
 void auth_record_receipt(int i, int game_id, const char *req_id, const char *type) {
     if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return;
     SessionEntry *se = find_session_by_token(clients[i].session_token);
@@ -369,6 +371,7 @@ void auth_record_receipt(int i, int game_id, const char *req_id, const char *typ
     snprintf(se->receipt_type, sizeof(se->receipt_type), "%s", type);
 }
 
+// Kiểm tra xem lệnh (game_id, request_id, type) đã được thực thi thành công trước đó chưa
 int auth_has_receipt(int i, int game_id, const char *req_id, const char *type) {
     if (i < 0 || i >= MAX_CLIENTS || game_id <= 0 || !req_id || !*req_id || !type || !*type) return 0;
     SessionEntry *se = find_session_by_token(clients[i].session_token);
@@ -398,13 +401,13 @@ void auth_handle(int i, const cJSON *req) {
     Client *c = &clients[i];
     const char *type = json_string(req, "type");
 
-    /* Bước 1: Ngăn một kết nối đã xác thực gửi lại lệnh đăng nhập/đăng ký để chiếm tên. */
+    // Bước 1: Chặn một kết nối đã đăng nhập gửi lại lệnh xác thực để đổi tên giữa phiên
     if (c->name[0]) {
         error(i, "ALREADY_JOINED", req);
         return;
     }
 
-    /* Bước 2: Luồng RESUME khôi phục phiên bằng session_token (áp dụng cho cả user và guest). */
+    // Bước 2: Luồng RESUME — khôi phục phiên bằng session_token 64 hex (hỗ trợ cả tài khoản lẫn khách)
     if (strcmp(type, "RESUME") == 0) {
         const char *tok = json_string(req, "session_token");
         SessionEntry *se = find_session_by_token(tok);
@@ -412,10 +415,12 @@ void auth_handle(int i, const cJSON *req) {
             error(i, "SESSION_EXPIRED", req);
             return;
         }
+        // Không cho phép mở 2 kết nối song song dùng chung 1 tên đang online
         if (find_online_slot_by_name(se->username) >= 0) {
             error(i, "ALREADY_JOINED", req);
             return;
         }
+        // Đồng bộ lại điểm Elo và thắng/thua/hòa mới nhất từ SQLite trước khi gắn lại phiên
         if (se->user_id > 0) {
             StorageUser u;
             if (storage_find_user(&db, se->username, &u)) {
@@ -438,13 +443,13 @@ void auth_handle(int i, const cJSON *req) {
         return;
     }
 
-    /* Bước 3: Luồng REGISTER tạo tài khoản mới sau khi kiểm tra tên không bị chiếm. */
+    // Bước 3: Luồng REGISTER — kiểm tra hợp lệ, chặn trùng tên, băm mật khẩu PBKDF2 rồi lưu SQLite
     if (strcmp(type, "REGISTER") == 0) {
         if (strlen(password) < 6 || strlen(password) > 128) {
             error(i, "BAD_PASSWORD", req);
             return;
         }
-        /* Chặn trùng cả 3 nguồn: đang online, đang giữ chỗ grace 15s và đã lưu trong DB. */
+        // Chặn trùng tên trên cả 3 nguồn: đang online, đang giữ chỗ grace 15s và đã tồn tại trong DB
         StorageUser existing;
         if (find_online_slot_by_name(username) >= 0 ||
             auth_name_in_grace(username) ||
@@ -453,6 +458,7 @@ void auth_handle(int i, const cJSON *req) {
             return;
         }
 
+        // Băm mật khẩu bằng OpenSSL PBKDF2-HMAC-SHA256 kèm salt ngẫu nhiên 16 byte (không lưu plaintext)
         char hash[CRYPTO_HASH_MAX];
         if (!crypto_hash_password(password, hash, sizeof(hash))) {
             error(i, "STORAGE_ERROR", req);
@@ -463,6 +469,7 @@ void auth_handle(int i, const cJSON *req) {
             error(i, "NAME_TAKEN", req);
             return;
         }
+        // Tạo phiên mới trong RAM và đăng nhập luôn cho người dùng vừa đăng ký
         SessionEntry *se = alloc_session_for_user(username, uid, ELO_DEFAULT, 0, 0, 0);
         if (!se) {
             error(i, "STORAGE_ERROR", req);
@@ -473,14 +480,14 @@ void auth_handle(int i, const cJSON *req) {
         return;
     }
 
-    /* Bước 4: Luồng LOGIN xác thực mật khẩu với DB và cập nhật thời điểm last_login_at. */
+    // Bước 4: Luồng LOGIN — tra DB, xác minh mật khẩu bằng PBKDF2 constant-time, cập nhật last_login_at và cấp token
     StorageUser user;
     if (!storage_find_user(&db, username, &user) ||
         !crypto_verify_password(password, user.password_hash)) {
         error(i, "AUTH_FAILED", req);
         return;
     }
-    /* Không cho phép hai kết nối đồng thời dùng chung một tài khoản đang online. */
+    // Chặn hai kết nối đồng thời đăng nhập cùng một tài khoản đang online
     if (find_online_slot_by_name(username) >= 0) {
         error(i, "ALREADY_JOINED", req);
         return;

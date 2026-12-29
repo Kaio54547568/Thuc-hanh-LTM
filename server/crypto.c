@@ -83,10 +83,10 @@ static int hex_to_bytes(const char *hex, size_t hex_len, unsigned char *out, siz
  */
 int crypto_random_hex(char *out, size_t byte_len) {
     if (!out || byte_len == 0 || byte_len > 64) return 0;
-    /* Bước 1: Lấy byte ngẫu nhiên mật mã từ CSPRNG của OpenSSL. */
+    // Bước 1: Lấy byte ngẫu nhiên an toàn mật mã từ bộ sinh CSPRNG của OpenSSL
     unsigned char buf[64];
     if (RAND_bytes(buf, (int)byte_len) != 1) return 0;
-    /* Bước 2: Mã hóa sang chuỗi hex và xóa sạch bộ đệm thô trên stack bằng OPENSSL_cleanse. */
+    // Bước 2: Chuyển sang chuỗi hex và xóa sạch bộ đệm nhị phân trên stack để tránh rò rỉ
     bytes_to_hex(buf, byte_len, out);
     OPENSSL_cleanse(buf, byte_len);
     return 1;
@@ -106,25 +106,25 @@ int crypto_random_hex(char *out, size_t byte_len) {
 int crypto_hash_password(const char *password, char *out, size_t out_cap) {
     if (!password || !*password || !out || out_cap < 120) return 0;
 
-    /* Bước 1: Sinh salt ngẫu nhiên 16 byte bằng RAND_bytes để mỗi mật khẩu có hash khác nhau. */
+    // Bước 1: Sinh salt ngẫu nhiên 16 byte để hai tài khoản đặt cùng mật khẩu vẫn có hash khác nhau
     unsigned char salt[SALT_BYTES];
     unsigned char dk[HASH_BYTES];
     if (RAND_bytes(salt, SALT_BYTES) != 1) return 0;
 
-    /* Bước 2: Dẫn xuất khóa 32 byte bằng PKCS5_PBKDF2_HMAC (HMAC-SHA256, 100.000 vòng). */
+    // Bước 2: Chạy PBKDF2-HMAC-SHA256 lặp 100.000 vòng (cố tình làm chậm kẻ tấn công brute-force nếu lộ DB)
     int ok = PKCS5_PBKDF2_HMAC(password, (int)strlen(password),
                                salt, SALT_BYTES, PBKDF2_ITERATIONS,
                                EVP_sha256(), HASH_BYTES, dk);
     if (ok != 1) return 0;
 
-    /* Bước 3: Chuyển salt/khóa sang hex và xóa sạch bản nhị phân dk khỏi stack để tránh rò rỉ. */
+    // Bước 3: Chuyển salt và khóa dẫn xuất sang hex, sau đó xóa sạch mảng byte nhạy cảm trong RAM
     char salt_hex[SALT_BYTES * 2 + 1];
     char dk_hex[HASH_BYTES * 2 + 1];
     bytes_to_hex(salt, SALT_BYTES, salt_hex);
     bytes_to_hex(dk, HASH_BYTES, dk_hex);
     OPENSSL_cleanse(dk, sizeof(dk));
 
-    /* Bước 4: Đóng gói thành chuỗi tự mô tả "pbkdf2$<iter>$<salt_hex>$<hash_hex>". */
+    // Bước 4: Đóng gói thành chuỗi tự mô tả "pbkdf2$<số_vòng>$<salt_hex>$<hash_hex>" để lưu vào SQLite
     int n = snprintf(out, out_cap, "pbkdf2$%d$%s$%s", PBKDF2_ITERATIONS, salt_hex, dk_hex);
     return (n > 0 && (size_t)n < out_cap) ? 1 : 0;
 }
@@ -141,7 +141,7 @@ int crypto_hash_password(const char *password, char *out, size_t out_cap) {
  */
 int crypto_verify_password(const char *password, const char *stored_hash) {
     if (!password || !stored_hash) return 0;
-    /* Bước 1: Kiểm tra tiền tố và tách số vòng lặp, salt_hex, hash_hex từ stored_hash. */
+    // Bước 1: Kiểm tra tiền tố và tách số vòng lặp, salt_hex, hash_hex từ chuỗi đã lưu trong DB
     if (strncmp(stored_hash, "pbkdf2$", 7) != 0) return 0;
 
     const char *p_iter = stored_hash + 7;
@@ -157,21 +157,21 @@ int crypto_verify_password(const char *password, const char *stored_hash) {
     const char *p_dk = sep + 1;
     size_t dk_hex_len = strlen(p_dk);
 
-    /* Bước 2: Giải mã salt (16 byte) và digest kỳ vọng (32 byte) từ dạng hex. */
+    // Bước 2: Giải mã salt (16 byte) và digest kỳ vọng (32 byte) từ dạng hex về nhị phân
     unsigned char salt[SALT_BYTES];
     unsigned char expected[HASH_BYTES];
     unsigned char actual[HASH_BYTES];
     if (!hex_to_bytes(p_salt, salt_hex_len, salt, SALT_BYTES)) return 0;
     if (!hex_to_bytes(p_dk, dk_hex_len, expected, HASH_BYTES)) return 0;
 
-    /* Bước 3: Băm lại mật khẩu đầu vào bằng đúng salt và số vòng lặp đã lưu. */
+    // Bước 3: Băm lại mật khẩu người dùng vừa nhập với đúng salt và số vòng lặp đã lưu
     if (PKCS5_PBKDF2_HMAC(password, (int)strlen(password),
                           salt, SALT_BYTES, (int)iter,
                           EVP_sha256(), HASH_BYTES, actual) != 1) {
         return 0;
     }
 
-    /* Bước 4: So sánh hằng thời gian bằng CRYPTO_memcmp (chống timing attack) rồi xóa bộ đệm actual. */
+    // Bước 4: So sánh hằng thời gian bằng CRYPTO_memcmp (chống tấn công đo thời gian) rồi xóa bộ đệm tạm
     int match = (CRYPTO_memcmp(actual, expected, HASH_BYTES) == 0) ? 1 : 0;
     OPENSSL_cleanse(actual, sizeof(actual));
     return match;

@@ -67,7 +67,7 @@ void log_close(void) {
  * @param fmt Chuỗi định dạng kiểu printf.
  */
 void log_write(LogLevel level, const char *fmt, ...) {
-    /* Bước 1: Lấy thời gian cục bộ an toàn (không dùng vùng nhớ tĩnh dùng chung). */
+    // Bước 1: Lấy mốc thời gian hiện tại bằng hàm an toàn đa luồng (localtime_r trên Linux / localtime_s trên Windows)
     time_t now = time(NULL);
     struct tm tm_now;
 #ifdef _WIN32
@@ -78,14 +78,14 @@ void log_write(LogLevel level, const char *fmt, ...) {
     char ts[32];
     strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm_now);
 
-    /* Bước 2: Định dạng thông điệp log vào bộ đệm giới hạn kích thước. */
+    // Bước 2: Định dạng nội dung log vào bộ đệm stack cố định 1024 byte (vsnprintf chống tràn bộ nhớ)
     char msg[1024];
     va_list args;
     va_start(args, fmt);
     vsnprintf(msg, sizeof(msg), fmt, args);
     va_end(args);
 
-    /* Bước 3: Ghi đồng bộ ra stderr + file và ép fflush() để không mất log khi crash. */
+    // Bước 3: Ghi đồng bộ ra cả terminal (stderr) lẫn file server.log và fflush ngay để không mất dòng log cuối
     const char *tag = level_tag(level);
     fprintf(stderr, "[%s] [%s] %s\n", ts, tag, msg);
     fflush(stderr);

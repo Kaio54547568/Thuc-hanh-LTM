@@ -33,10 +33,11 @@
  */
 int net_init(void) {
 #ifdef _WIN32
+    // Trên Windows cần gọi WSAStartup(2.2) trước khi dùng bất kỳ hàm Winsock nào
     WSADATA data;
     return WSAStartup(MAKEWORD(2, 2), &data);
 #else
-    /* Bỏ qua SIGPIPE để lỗi ghi vào socket đã đóng trả về -1/EPIPE thay vì làm sập server. */
+    // Bỏ qua tín hiệu SIGPIPE trên Linux để gửi vào socket đã đóng chỉ trả -1/EPIPE thay vì làm sập cả server
     signal(SIGPIPE, SIG_IGN);
     return 0;
 #endif
@@ -150,14 +151,14 @@ int net_resolve_ipv4(struct sockaddr_in *out, const char *host, unsigned short p
     if (!out || !host || !*host) return -1;
     memset(out, 0, sizeof(*out));
 
-    /* Bước 1: Chuyển cổng bằng htons() và thử phân tích nhanh chuỗi IPv4 số (tránh tốn truy vấn DNS). */
+    // Bước 1: Đổi cổng sang network byte order (htons) và thử phân tích nhanh địa chỉ IPv4 dạng số
     out->sin_family = AF_INET;
     out->sin_port = htons(port);
     if (inet_pton(AF_INET, host, &out->sin_addr) == 1) {
         return 0;
     }
 
-    /* Bước 2: Nếu là hostname (ví dụ "localhost"), dùng getaddrinfo() để phân giải địa chỉ IPv4. */
+    // Bước 2: Nếu đầu vào là tên miền/hostname (vd "localhost"), gọi getaddrinfo() để phân giải sang IPv4
     struct addrinfo hints;
     struct addrinfo *res = NULL;
     char port_str[16];
@@ -189,15 +190,15 @@ socket_t net_listen(const char *host, unsigned short port) {
     struct sockaddr_in addr;
     if (net_resolve_ipv4(&addr, host, port) != 0) return NET_INVALID;
 
-    /* Bước 1: Tạo socket TCP IPv4. */
+    // Bước 1: Tạo socket TCP IPv4 (AF_INET, SOCK_STREAM)
     socket_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == NET_INVALID) return NET_INVALID;
 
-    /* Bước 2: Bật SO_REUSEADDR để khởi động lại server ngay mà không bị báo cổng bận (TIME_WAIT). */
+    // Bước 2: Bật SO_REUSEADDR để khởi động lại server ngay không bị báo lỗi Address already in use (TIME_WAIT)
     int yes = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof(yes));
 
-    /* Bước 3: Gán địa chỉ, mở hàng đợi kết nối và bật O_NONBLOCK để accept() không chặn event loop. */
+    // Bước 3: Gán IP/cổng (bind), mở hàng đợi kết nối tối đa 64 (listen) và chuyển sang non-blocking cho vòng poll()
     if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
         listen(s, 64) != 0 ||
         net_nonblock(s) != 0) {
@@ -224,7 +225,7 @@ socket_t net_connect(const char *host, unsigned short port, int timeout_ms) {
     struct sockaddr_in addr;
     if (net_resolve_ipv4(&addr, host, port) != 0) return NET_INVALID;
 
-    /* Bước 1: Tạo socket TCP và bật O_NONBLOCK trước khi gọi connect() để khống chế timeout. */
+    // Bước 1: Tạo socket TCP và chuyển sang non-blocking trước khi gọi connect() để kiểm soát được timeout
     socket_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == NET_INVALID) return NET_INVALID;
     if (net_nonblock(s) != 0) {
@@ -232,7 +233,7 @@ socket_t net_connect(const char *host, unsigned short port, int timeout_ms) {
         return NET_INVALID;
     }
 
-    /* Bước 2: Kết nối; với socket non-blocking, EINPROGRESS nghĩa là bắt tay TCP đang chạy nền. */
+    // Bước 2: Bắt đầu kết nối TCP; với non-blocking, EINPROGRESS nghĩa là bắt tay 3 bước đang chạy ở nền
     if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         if (!net_would_block()) {
             net_close(s);
@@ -245,7 +246,7 @@ socket_t net_connect(const char *host, unsigned short port, int timeout_ms) {
             net_close(s);
             return NET_INVALID;
         }
-        /* Bước 3: POLLOUT vẫn bật cả khi kết nối bị từ chối, nên phải kiểm tra SO_ERROR để xác nhận. */
+        // Bước 3: POLLOUT vẫn sáng kể cả khi bị từ chối kết nối nên bắt buộc kiểm tra SO_ERROR để xác nhận thành công
         int error = 0;
 #ifdef _WIN32
         int len = sizeof(error);
